@@ -200,4 +200,4 @@ output registryServer string = registry.properties.loginServer
 output storageAccount string = storage.name
 output databaseContainer string = databaseContainer
 output databaseBlob string = databaseBlob
-output appUrl string = deployApp ? 'https://${app.properties.configuration.ingress.fqdn}' : ''
+output appUrl string = deployApp ? 'https://${app!.properties.configuration.ingress.fqdn}' : ''
