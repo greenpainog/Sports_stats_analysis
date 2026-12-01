@@ -18,6 +18,8 @@ COPY agent/ agent/
 COPY analysis/ analysis/
 COPY api/ api/
 COPY database/ database/
+# analysis/ uses play-by-play constants from ingestion/ (the loaders themselves don't run here).
+COPY ingestion/ ingestion/
 COPY llm/ llm/
 
 # Run as a normal user, not root. On Azure the app downloads the database into
