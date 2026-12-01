@@ -17,6 +17,11 @@ langgraph-checkpoint==4.3.2  # InMemorySaver, for /agent follow-ups
 langchain-openai==1.8.5
 langchain-core==1.8.4
 
+# Azure (phase 7): the app downloads the database from Blob Storage at startup,
+# signed in with its managed identity. azure-core, cryptography and msal come with them.
+azure-identity==1.27.0
+azure-storage-blob==12.31.1
+
 # Tests
 pytest==9.2.0
 httpx==0.28.1

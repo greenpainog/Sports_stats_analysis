@@ -4,6 +4,7 @@ Run locally from the project root:
     uvicorn api.main:app --reload
 then open http://127.0.0.1:8000/docs for interactive documentation.
 """
+from contextlib import asynccontextmanager
 from datetime import date
 from functools import lru_cache
 from typing import Literal
@@ -54,12 +55,22 @@ from api.models import (
 )
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
+from database.db import get_connection
+from database.remote import download_database
 from llm.question_parser import OpenAILLM, parse_question
+
+@asynccontextmanager
+async def lifespan(app):
+    """Before the first request: on Azure, download the database (see database/remote.py)."""
+    download_database()
+    yield
+
 
 app = FastAPI(
     title="European basketball stats",
     description="Answers stat questions about Euroleague games from a structured QuerySpec.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 
@@ -75,7 +86,17 @@ def query_error_handler(request: Request, exc: QueryError):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    """The app is up, and the date of each competition's newest game (is the data current?)."""
+    connection = get_connection()
+    try:
+        rows = connection.execute(
+            """SELECT c.name, MAX(g.start_time) FROM games g
+               JOIN seasons s ON s.id = g.season_id
+               JOIN competitions c ON c.id = s.competition_id
+               GROUP BY c.name ORDER BY c.name""").fetchall()
+    finally:
+        connection.close()
+    return {"status": "ok", "latest_games": {name: start[:10] for name, start in rows if start}}
 
 
 @app.get("/stats")
