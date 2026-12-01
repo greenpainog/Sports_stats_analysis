@@ -19,6 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from openai import OpenAIError
 
 from analysis.stat_query import (
+    COMPETITIONS,
     COUNTING_STATS,
     PERCENTAGE_STATS,
     RESULT_STATS,
@@ -60,7 +61,7 @@ from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 from database.db import get_connection
 from database.remote import download_database
-from llm.question_parser import OpenAILLM, parse_question
+from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 
 # On Azure every request (except /health, which Azure's probes call) must carry the key in
 # an X-API-Key header, so strangers can't use the app or spend the OpenAI budget. The key is
@@ -104,6 +105,23 @@ def query_error_handler(request: Request, exc: QueryError):
         candidates=[{"id": i, "name": n} for i, n in exc.candidates],
     )
     return JSONResponse(status_code=400, content=body.model_dump())
+
+
+# --- This season by default -----------------------------------------------------
+# A ranking call with no season and no time span means this season, the same rule
+# as for questions sent to /ask. Send ?all_seasons=true to rank over every loaded
+# season. The spec models themselves keep "no season = all seasons": /ask and the
+# agent fill in the season themselves and rely on that for "career"/"all-time".
+ALL_SEASONS = Query(False, description="Rank over every loaded season. Otherwise a request "
+                                       "with no season, seasons or last_n means this season.")
+
+
+def this_season_by_default(spec, all_seasons: bool):
+    """The spec with season set to the competition's latest loaded season, unless it sets its own span."""
+    if all_seasons or spec.season or getattr(spec, "seasons", None) or spec.last_n:
+        return spec
+    seasons = loaded_seasons(COMPETITIONS[spec.competition])
+    return spec.model_copy(update={"season": seasons[-1]}) if seasons else spec
 
 
 @app.get("/health")
@@ -154,9 +172,12 @@ def run_query(spec: QuerySpec):
 
 
 @app.post("/rankings", response_model=RankingsResponse)
-def rankings(spec: RankingSpec):
-    """Every team's value and rank for each stat, e.g. free throws made per game this season."""
-    return rankings_spec(spec)
+def rankings(spec: RankingSpec, all_seasons: bool = ALL_SEASONS):
+    """Every team's value and rank for each stat, e.g. free throws made per game.
+
+    No season means this season (?all_seasons=true for every season).
+    """
+    return rankings_spec(this_season_by_default(spec, all_seasons))
 
 
 @app.post(
@@ -164,15 +185,15 @@ def rankings(spec: RankingSpec):
     response_model=MatchupResponse,
     responses={400: {"model": ErrorResponse, "description": "Unknown or ambiguous team, or no games"}},
 )
-def team_matchup(spec: MatchupSpec):
+def team_matchup(spec: MatchupSpec, all_seasons: bool = ALL_SEASONS):
     """Two teams side by side with their league rank for every stat, e.g. before they play each other."""
-    return matchup_spec(spec)
+    return matchup_spec(this_season_by_default(spec, all_seasons))
 
 
 @app.post("/player-rankings", response_model=PlayerRankingsResponse)
-def rank_players(spec: PlayerRankingSpec):
+def rank_players(spec: PlayerRankingSpec, all_seasons: bool = ALL_SEASONS):
     """Every qualified player's value and rank for each stat: traditional, advanced, scoring and misc."""
-    return player_rankings_spec(spec)
+    return player_rankings_spec(this_season_by_default(spec, all_seasons))
 
 
 @app.post(
@@ -180,9 +201,9 @@ def rank_players(spec: PlayerRankingSpec):
     response_model=PlayerProfileResponse,
     responses={400: {"model": ErrorResponse, "description": "Unknown or ambiguous player, or no games"}},
 )
-def profile(spec: PlayerProfileSpec):
+def profile(spec: PlayerProfileSpec, all_seasons: bool = ALL_SEASONS):
     """One player's value and league rank in every stat."""
-    return player_profile_spec(spec)
+    return player_profile_spec(this_season_by_default(spec, all_seasons))
 
 
 @app.post(
@@ -190,13 +211,13 @@ def profile(spec: PlayerProfileSpec):
     response_model=LineupsResponse,
     responses={400: {"model": ErrorResponse, "description": "Unknown or ambiguous team or player"}},
 )
-def lineups(spec: LineupSpec):
+def lineups(spec: LineupSpec, all_seasons: bool = ALL_SEASONS):
     """A team's duos, trios or 5-man lineups ranked by plus-minus per 40 minutes together (or another sort).
 
     No minimum-minutes cutoff: every group that shared the floor is listed, and
     groups under 40 minutes together are flagged small_sample.
     """
-    return lineups_spec(spec)
+    return lineups_spec(this_season_by_default(spec, all_seasons))
 
 
 @lru_cache
