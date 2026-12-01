@@ -335,7 +335,7 @@ class AgentRequest(BaseModel):
         "Is Panathinaikos rebounding better in its last 6 games than over the season?"])
     conversation_id: Optional[str] = Field(None, pattern=r"^[A-Za-z0-9_-]{1,64}$", description=(
         "Leave out to start a conversation; send back the id from the response to ask a follow-up "
-        "(\"and Zalgiris?\"). Conversations are kept in memory and lost when the server restarts."))
+        "(\"and Zalgiris?\"). Conversations keep their last 5 questions and are deleted after 30 days."))
 
 
 class AgentStep(BaseModel):

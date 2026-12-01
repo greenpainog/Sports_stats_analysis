@@ -2,10 +2,12 @@
 // Deployed by infra/deploy.ps1 (see docs/AZURE.md); never create these by hand in the portal.
 //
 //   Log Analytics workspace  the app's logs (Container Apps sends them here)
-//   Storage account          a private blob container holding the SQLite database
+//   Storage account          private blob containers: the SQLite database, and /agent
+//                            conversations (deleted after 30 days)
 //   Container Registry       our Docker images
-//   Managed identity         the app's own Azure identity: it may pull images and read the
-//                            database, and nothing else. No passwords or keys are stored.
+//   Managed identity         the app's own Azure identity: it may pull images, read the
+//                            database and write conversations, nothing else. No passwords
+//                            or keys are stored.
 //   Container Apps env + app runs the image, HTTPS address, scales to zero when idle
 //
 // The first run has deployApp=false: the registry is still empty, so the script pushes the
@@ -40,6 +42,8 @@ var storageName = take('${appName}data${suffix}', 24)
 var registryName = take('${appName}acr${suffix}', 50)
 var databaseContainer = 'data'
 var databaseBlob = 'sports_analytics.db'
+var conversationsContainer = 'conversations'
+var conversationDays = 30
 
 // Built-in Azure role ids (the same in every subscription).
 var roles = {
@@ -82,6 +86,33 @@ resource dataContainer 'Microsoft.Storage/storageAccounts/blobServices/container
   properties: { publicAccess: 'None' }
 }
 
+resource conversations 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: conversationsContainer
+  properties: { publicAccess: 'None' }
+}
+
+// Old conversations delete themselves: nobody follows up a month later, and they hold questions.
+resource cleanup 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = {
+  parent: storage
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [
+        {
+          name: 'delete-old-conversations'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: { blobTypes: ['blockBlob'], prefixMatch: ['${conversationsContainer}/'] }
+            actions: { baseBlob: { delete: { daysAfterModificationGreaterThan: conversationDays } } }
+          }
+        }
+      ]
+    }
+  }
+}
+
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: registryName
   location: location
@@ -109,6 +140,17 @@ resource appReadsDatabase 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   scope: storage
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.blobReader)
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Write access to the conversations container only: the database stays read-only for the app.
+resource appWritesConversations 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(conversations.id, identity.id, roles.blobContributor)
+  scope: conversations
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.blobContributor)
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
   }
@@ -170,6 +212,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           resources: { cpu: json('0.5'), memory: '1Gi' }
           env: [
             { name: 'SPORTS_DB_BLOB_URL', value: '${storage.properties.primaryEndpoints.blob}${databaseContainer}/${databaseBlob}' }
+            { name: 'SPORTS_CONVERSATIONS_URL', value: '${storage.properties.primaryEndpoints.blob}${conversationsContainer}' }
             { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId } // which identity to sign in as
             { name: 'OPENAI_API_KEY', secretRef: 'openai-api-key' }
             { name: 'SPORTS_API_KEY', secretRef: 'app-api-key' }
@@ -192,7 +235,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
       }
     }
   }
-  dependsOn: [appPullsImages, appReadsDatabase]
+  dependsOn: [appPullsImages, appReadsDatabase, appWritesConversations]
 }
 
 output registryName string = registry.name
