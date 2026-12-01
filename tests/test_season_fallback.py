@@ -90,3 +90,42 @@ def test_agent_tools_follow_the_question():
     assert "SMALL SAMPLE" not in run_tool("query_stats", args, season_named=True)
     ranked = run_tool("team_rankings", {"stats": ["total_rebounds"], "season": "2025-26"}, season_named=False)
     assert "Last season (2024-25)" in ranked
+
+
+# --- Direct ranking endpoints: no season means this season ---------------------
+
+def test_rankings_endpoint_defaults_to_this_season():
+    client = TestClient(app)
+    body = client.post("/rankings", json={"stats": ["win_pct"]}).json()
+    assert body["filters"]["season"] == "2025-26"
+    alpha = next(t for t in body["teams"] if t["team"] == "Alpha")
+    assert alpha["games"] == 1
+
+
+def test_all_seasons_last_n_and_a_named_season_are_left_alone():
+    client = TestClient(app)
+    every = client.post("/rankings?all_seasons=true", json={"stats": ["win_pct"]}).json()
+    assert "season" not in every["filters"]
+    assert next(t for t in every["teams"] if t["team"] == "Alpha")["games"] > 1
+    recent = client.post("/rankings", json={"stats": ["win_pct"], "last_n": 2}).json()
+    assert "season" not in recent["filters"]
+    named = client.post("/rankings", json={"stats": ["win_pct"], "season": "2024-25"}).json()
+    assert named["filters"]["season"] == "2024-25"
+
+
+def test_player_specs_get_this_season():
+    # The hand-made league has no player minutes, so call the helper the routes use.
+    from api.main import this_season_by_default
+    from api.models import PlayerProfileSpec, PlayerRankingSpec
+    assert this_season_by_default(PlayerRankingSpec(), False).season == "2025-26"
+    assert this_season_by_default(PlayerProfileSpec(player="Shooter"), False).season == "2025-26"
+    assert this_season_by_default(PlayerRankingSpec(), True).season is None
+
+
+def test_lineup_spec_gets_this_season_unless_seasons_are_given():
+    from api.main import this_season_by_default
+    from api.models import LineupSpec
+    assert this_season_by_default(LineupSpec(team="Alpha"), False).season == "2025-26"
+    several = LineupSpec(team="Alpha", seasons=["2024-25", "2025-26"])
+    assert this_season_by_default(several, False).season is None
+

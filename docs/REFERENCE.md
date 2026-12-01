@@ -119,6 +119,11 @@ counts either team, so teammates too). `seasons` takes several seasons at once, 
 ```
 `/ask` builds these from questions like "Panathinaikos turnovers when Nunn is out vs playing".
 
+**This season by default.** `/rankings`, `/matchup`, `/player-rankings`, `/player-profile` and
+`/lineups` use this season (the competition's latest loaded one) when the request sets no
+`season`, `seasons` or `last_n`, the same as questions sent to `/ask`. Add `?all_seasons=true`
+to the URL to rank over every loaded season.
+
 **Team rankings.** `POST /rankings` ranks every team on each stat (every team stat when `stats`
 is left out). `POST /matchup` puts two teams side by side with their league rank for every stat:
 
