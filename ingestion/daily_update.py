@@ -15,8 +15,11 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    and load finished games that aren't saved yet.
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
+7. Azure: if the data changed, upload the database and restart the app
+   (see ingestion/azure_upload.py; only on a PC where it is set up in .env).
 
-Exit code 0 = all fine, 1 = some games failed, 2 = another run holds the lock.
+Exit code 0 = all fine, 1 = some games failed, 2 = another run holds the lock,
+3 = the local update is fine but Azure was not updated.
 """
 import logging
 import os
@@ -28,7 +31,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import esake, euroleague
+from ingestion import azure_upload, esake, euroleague
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -163,6 +166,17 @@ def run(today=None):
     return failures
 
 
+def update_azure():
+    """Send the new data to Azure. False if that failed (the local update is kept either way)."""
+    try:
+        azure_upload.publish()
+    except Exception:
+        log.exception("Azure upload failed; the next run tries again. If the error says to sign in, "
+                      "run `az login` on this PC.")
+        return False
+    return True
+
+
 def main():
     os.chdir(PROJECT_ROOT)  # the loaders save raw pages under data/raw/ relative to here
     LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -177,9 +191,10 @@ def main():
         sys.exit(2)
     try:
         failures = run()
+        azure_ok = update_azure()  # inside the lock: nothing changes the database meanwhile
     finally:
         LOCK_FILE.unlink(missing_ok=True)
-    sys.exit(1 if failures else 0)
+    sys.exit(1 if failures else 0 if azure_ok else 3)
 
 
 if __name__ == "__main__":
