@@ -4,14 +4,17 @@ Run locally from the project root:
     uvicorn api.main:app --reload
 then open http://127.0.0.1:8000/docs for interactive documentation.
 """
+import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import date
 from functools import lru_cache
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from langgraph.checkpoint.memory import InMemorySaver
 from openai import OpenAIError
 
@@ -59,6 +62,24 @@ from database.db import get_connection
 from database.remote import download_database
 from llm.question_parser import OpenAILLM, parse_question
 
+# On Azure every request (except /health, which Azure's probes call) must carry the key in
+# an X-API-Key header, so strangers can't use the app or spend the OpenAI budget. The key is
+# a Container App secret. Without SPORTS_API_KEY (on a PC) nothing is checked. In /docs,
+# click "Authorize" and paste the key.
+API_KEY_SETTING = "SPORTS_API_KEY"
+OPEN_PATHS = {"/health"}
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_api_key(request: Request, key: str | None = Security(api_key_header)):
+    expected = os.environ.get(API_KEY_SETTING)
+    if not expected or request.url.path in OPEN_PATHS:
+        return
+    # compare_digest takes the same time however much of the key matches (no timing hints).
+    if not key or not secrets.compare_digest(key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header.")
+
+
 @asynccontextmanager
 async def lifespan(app):
     """Before the first request: on Azure, download the database (see database/remote.py)."""
@@ -71,6 +92,7 @@ app = FastAPI(
     description="Answers stat questions about Euroleague games from a structured QuerySpec.",
     version="0.1.0",
     lifespan=lifespan,
+    dependencies=[Depends(require_api_key)],
 )
 
 

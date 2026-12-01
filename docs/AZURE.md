@@ -1,0 +1,58 @@
+# Running the API on Azure
+
+The API runs as a container in **Azure Container Apps**. Everything is described in
+[`infra/main.bicep`](../infra/main.bicep) and deployed with [`infra/deploy.ps1`](../infra/deploy.ps1);
+nothing is created by hand in the portal.
+
+## What gets created (resource group `basketball-stats`, region North Europe)
+
+| Resource | What it does |
+| --- | --- |
+| Container App `stats-api` | Runs the Docker image with an HTTPS address. Scales to zero when idle (the first request after a quiet spell waits a few seconds while it starts) and to at most one copy. |
+| Container Apps environment `stats-env` | The space the app runs in; sends its logs to Log Analytics. |
+| Container Registry `statsacr…` | Our Docker images, tagged with the git commit. No admin password. |
+| Storage account `statsdata…` | A private blob container `data` with `sports_analytics.db`. No public access, no storage keys: only Microsoft Entra sign-in. |
+| Managed identity `stats-identity` | The app's own identity. It may pull images and read the database, nothing else. |
+| Log Analytics `stats-logs` | The app's logs, kept 30 days, capped at 0.2 GB a day. |
+
+At startup the app downloads the database from the blob container to its own disk
+(`database/remote.py`), so SQLite reads a local file.
+
+## Access
+
+Every request except `/health` needs the header `X-API-Key: <SPORTS_API_KEY>`. The key is a
+Container App secret; you keep a copy in `.env`. In `/docs`, click **Authorize** and paste it.
+
+```powershell
+$key = "<SPORTS_API_KEY from .env>"
+Invoke-RestMethod https://<app address>/ask -Method Post -Headers @{"X-API-Key" = $key} `
+    -ContentType "application/json" -Body '{"question": "Vezenkov points last 5 games"}'
+```
+
+## First deploy
+
+1. Install the Azure CLI and sign in: `winget install Microsoft.AzureCLI`, then `az login`.
+2. Add an app key to `.env`: 36 random bytes from Windows' secure random generator, written
+   straight into the file without being shown:
+   ```powershell
+   $b = New-Object byte[] 36; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); Add-Content .env "SPORTS_API_KEY=$([Convert]::ToBase64String($b))"
+   ```
+3. Start Docker Desktop, then from the project root:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File infra\deploy.ps1
+   ```
+   It prints the app's address at the end. Run the same command to deploy new code;
+   add `-SkipDatabase` to keep the database already in Azure.
+
+## Cost
+
+New accounts get the registry (Standard) free for 12 months, and Container Apps has a monthly
+free allowance (180,000 vCPU-seconds, 2 million requests) that an idle-most-of-the-day app stays
+within. Storage and logs cost cents. A budget alert in Cost Management warns by email.
+
+## Removing everything
+
+```powershell
+az group delete --name basketball-stats
+```
+deletes every resource above (and stops all costs). Running `deploy.ps1` again recreates them.
