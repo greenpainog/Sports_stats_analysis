@@ -263,6 +263,15 @@ means this season. When this season has fewer than 5 matching games (`FEW_GAMES`
 The database path defaults to `data/sports_analytics.db` in the project folder;
 set the `SPORTS_DB_PATH` environment variable to use another file.
 
+**On Azure** the container has no `data/` folder. Set `SPORTS_DB_BLOB_URL` to the database's
+Blob Storage URL and the API downloads it when it starts (`database/remote.py`), signed in with
+the Container App's managed identity (`az login` on a PC). The copy goes to a `.partial` file and
+replaces the database only once it is complete and has games in it; if the download fails the
+app doesn't start. Without the setting nothing is downloaded.
+
+`GET /health` returns `{"status": "ok", "latest_games": {"EuroLeague": "2026-11-25", ...}}`:
+the date of each competition's newest game, to see at a glance whether the data is current.
+
 ## Layout
 
 | Path | What it holds |

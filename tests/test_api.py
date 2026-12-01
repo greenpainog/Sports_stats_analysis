@@ -70,7 +70,9 @@ def test_stat_list_matches_what_ingestion_stores():
 # --- Endpoints ---------------------------------------------------------------
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["latest_games"] and all(len(day) == 10 for day in body["latest_games"].values())
 
 
 def test_stats_endpoint(client):

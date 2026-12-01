@@ -25,3 +25,13 @@ jobs:
           cache: pip  # reuse downloaded packages between runs
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
+
+  docker:
+    # Builds the image and loads the app inside it, so a folder missing from the
+    # Dockerfile (an import that only fails in the container) fails CI.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t stats-api .
+      - run: docker run --rm stats-api python -c "import api.main"
