@@ -1,0 +1,203 @@
+// Everything the stats API needs on Azure, in one resource group.
+// Deployed by infra/deploy.ps1 (see docs/AZURE.md); never create these by hand in the portal.
+//
+//   Log Analytics workspace  the app's logs (Container Apps sends them here)
+//   Storage account          a private blob container holding the SQLite database
+//   Container Registry       our Docker images
+//   Managed identity         the app's own Azure identity: it may pull images and read the
+//                            database, and nothing else. No passwords or keys are stored.
+//   Container Apps env + app runs the image, HTTPS address, scales to zero when idle
+//
+// The first run has deployApp=false: the registry is still empty, so the script pushes the
+// image and uploads the database first, then runs this file again with deployApp=true.
+
+@description('Azure region for every resource.')
+param location string = resourceGroup().location
+
+@description('Short name used in resource names.')
+param appName string = 'stats'
+
+@description('false on the first run (creates storage and registry only), true to run the app.')
+param deployApp bool = true
+
+@description('Image tag to run, e.g. the git commit.')
+param imageTag string = 'latest'
+
+@description('Object id of the person running the deploy: may upload the database.')
+param deployerPrincipalId string
+
+@secure()
+@description('OpenAI API key for /ask and /agent.')
+param openAiApiKey string = ''
+
+@secure()
+@description('Key every request must send in the X-API-Key header.')
+param appApiKey string = ''
+
+// Globally unique names: the same resource group always gives the same suffix.
+var suffix = uniqueString(resourceGroup().id)
+var storageName = take('${appName}data${suffix}', 24)
+var registryName = take('${appName}acr${suffix}', 50)
+var databaseContainer = 'data'
+var databaseBlob = 'sports_analytics.db'
+
+// Built-in Azure role ids (the same in every subscription).
+var roles = {
+  acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
+  blobReader: '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
+  blobContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+}
+
+resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+  name: '${appName}-logs'
+  location: location
+  properties: {
+    sku: { name: 'PerGB2018' }
+    retentionInDays: 30
+    workspaceCapping: { dailyQuotaGb: json('0.2') } // a runaway log loop can't cost much
+  }
+}
+
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: storageName
+  location: location
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  properties: {
+    allowBlobPublicAccess: false // the database is never public
+    allowSharedKeyAccess: false // only Microsoft Entra sign-in (the app's identity, az login)
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+  }
+}
+
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: storage
+  name: 'default'
+}
+
+resource dataContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: databaseContainer
+  properties: { publicAccess: 'None' }
+}
+
+resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+  name: registryName
+  location: location
+  sku: { name: 'Standard' } // free for 12 months on a new account
+  properties: { adminUserEnabled: false } // no registry password: identities only
+}
+
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${appName}-identity'
+  location: location
+}
+
+resource appPullsImages 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(registry.id, identity.id, roles.acrPull)
+  scope: registry
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull)
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource appReadsDatabase 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, identity.id, roles.blobReader)
+  scope: storage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.blobReader)
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource deployerUploadsDatabase 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, deployerPrincipalId, roles.blobContributor)
+  scope: storage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.blobContributor)
+    principalId: deployerPrincipalId
+    principalType: 'User'
+  }
+}
+
+resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = if (deployApp) {
+  name: '${appName}-env'
+  location: location
+  properties: {
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
+        customerId: logs.properties.customerId
+        sharedKey: logs.listKeys().primarySharedKey
+      }
+    }
+  }
+}
+
+resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
+  name: '${appName}-api'
+  location: location
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${identity.id}': {} }
+  }
+  properties: {
+    managedEnvironmentId: environment.id
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: {
+        external: true
+        targetPort: 8000
+        allowInsecure: false // HTTPS only
+      }
+      registries: [
+        { server: registry.properties.loginServer, identity: identity.id }
+      ]
+      secrets: [
+        { name: 'openai-api-key', value: openAiApiKey }
+        { name: 'app-api-key', value: appApiKey }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'api'
+          image: '${registry.properties.loginServer}/${appName}-api:${imageTag}'
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+          env: [
+            { name: 'SPORTS_DB_BLOB_URL', value: '${storage.properties.primaryEndpoints.blob}${databaseContainer}/${databaseBlob}' }
+            { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId } // which identity to sign in as
+            { name: 'OPENAI_API_KEY', secretRef: 'openai-api-key' }
+            { name: 'SPORTS_API_KEY', secretRef: 'app-api-key' }
+          ]
+          probes: [
+            {
+              // The app answers only after the database download, so allow up to ~2 minutes.
+              type: 'Startup'
+              httpGet: { path: '/health', port: 8000 }
+              initialDelaySeconds: 10
+              periodSeconds: 10
+              failureThreshold: 10
+            }
+          ]
+        }
+      ]
+      scale: {
+        minReplicas: 0 // no requests, no running container, (almost) no cost
+        maxReplicas: 1 // one copy is plenty, and caps the cost
+      }
+    }
+  }
+  dependsOn: [appPullsImages, appReadsDatabase]
+}
+
+output registryName string = registry.name
+output registryServer string = registry.properties.loginServer
+output storageAccount string = storage.name
+output databaseContainer string = databaseContainer
+output databaseBlob string = databaseBlob
+output appUrl string = deployApp ? 'https://${app!.properties.configuration.ingress.fqdn}' : ''

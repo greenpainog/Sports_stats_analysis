@@ -11,7 +11,7 @@ the LLM, builds the SQL.
   agent's own eval; 263 tests.
 - **Two ways to ask:** `POST /ask` for one lookup, and `POST /agent`, a LangGraph agent that
   plans several lookups and remembers the conversation for follow-ups.
-- **Runs** in Docker. Next: Azure.
+- **Runs** in Docker, and on Azure Container Apps (see [docs/AZURE.md](docs/AZURE.md)).
 
 ## Demo
 
