@@ -371,8 +371,10 @@ copy is over 20 hours old, and loads only games that are finished and not saved 
 as finished 3 hours after its start; a Euroleague game whose header still says live is not cached
 and is tried the next day. A quiet day costs 2-3 requests. Each run logs to
 `data/logs/update-<date>.log`, including new Greek players that look like a Euroleague player
-(`REVIEW` lines: link them in `MANUAL_PLAYER_LINKS` if they are the same person). Exit code 1 means
-some games failed, 2 that another run was in progress. To run it every day at 10:00 (or as soon as
+(`REVIEW` lines: link them in `MANUAL_PLAYER_LINKS` if they are the same person). When the data changed and
+the PC's `.env` has the Azure settings, it then uploads the database to Azure and restarts the app
+(see [AZURE.md](AZURE.md#keeping-the-data-current)). Exit code 1 means some games failed, 2 that
+another run was in progress, 3 that the local update worked but Azure wasn't updated. To run it every day at 10:00 (or as soon as
 the PC is on), run `.\scripts\register_daily_update.ps1` once in PowerShell. The Greek playoffs and
 a new season's esake championship id still need adding by hand.
 

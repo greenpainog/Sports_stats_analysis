@@ -44,6 +44,29 @@ Invoke-RestMethod https://<app address>/ask -Method Post -Headers @{"X-API-Key" 
    It prints the app's address at the end. Run the same command to deploy new code;
    add `-SkipDatabase` to keep the database already in Azure.
 
+## Keeping the data current
+
+The daily update (`ingestion/daily_update.py`, 10:00 on the work PC) ends by sending the
+database to Azure when the data changed (`ingestion/azure_upload.py`):
+
+1. It takes a SQLite snapshot of the database, checks it and uploads it over the blob.
+2. It restarts the app's revision, so the app downloads the new file (about a minute without
+   answers). If the app is asleep, it skips the restart: the app loads the new file when it wakes.
+
+It signs in as the `az login` account on the PC, so no key is stored. It runs only on a PC
+whose `.env` has both settings below; tests, CI and other PCs never upload.
+
+```
+SPORTS_UPLOAD_BLOB_URL=https://<storage account>.blob.core.windows.net/data/sports_analytics.db
+SPORTS_AZURE_APP_ID=/subscriptions/<id>/resourceGroups/basketball-stats/providers/Microsoft.App/containerapps/stats-api
+```
+
+`data/azure-upload.json` records what was last uploaded. A day with no new data uploads
+nothing, and a failed upload is retried the next day. When Azure wasn't updated, the task
+ends with exit code 3 and the error is in `data/logs/update-<date>.log`. If the error asks you to
+sign in, run `az login` again: the sign-in lapses after a long time unused. To upload by
+hand: `python -m ingestion.azure_upload` (add `--force` to upload even with no new data).
+
 ## Cost
 
 New accounts get the registry (Standard) free for 12 months, and Container Apps has a monthly
