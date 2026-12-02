@@ -15,7 +15,6 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
-from langgraph.checkpoint.memory import InMemorySaver
 from openai import OpenAIError
 
 from analysis.stat_query import (
@@ -57,6 +56,7 @@ from api.models import (
     RankingsResponse,
     ResolveResponse,
 )
+from agent.conversations import conversation_store
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 from database.db import get_connection
@@ -287,15 +287,16 @@ def _without_nulls(value):
     return value
 
 
-# Every /agent conversation, by conversation_id. Shared by each day's graph so
-# a conversation survives the daily rebuild. In memory: one server process
-# only, and lost on restart.
-CONVERSATIONS = InMemorySaver()
+@lru_cache(maxsize=1)
+def _agent_for(today):
+    return build_graph(openai_llm(), today=today)
 
 
 @lru_cache(maxsize=1)
-def _agent_for(today):
-    return build_graph(openai_llm(), today=today, checkpointer=CONVERSATIONS)
+def get_conversations():
+    """Every /agent conversation, by conversation_id (agent/conversations.py): in Blob Storage
+    on Azure, so follow-ups survive restarts; in memory on a PC. Tests replace it."""
+    return conversation_store()
 
 
 def get_agent():
@@ -308,7 +309,7 @@ def get_agent():
 
 
 @app.post("/agent", response_model=AgentResponse, responses={503: {"model": AgentResponse}})
-def agent(request: AgentRequest, graph=Depends(get_agent)):
+def agent(request: AgentRequest, graph=Depends(get_agent), conversations=Depends(get_conversations)):
     """Answer a question that may need several lookups (multi-step agent).
 
     The LLM plans tool calls (the same validated queries as the other
@@ -320,7 +321,7 @@ def agent(request: AgentRequest, graph=Depends(get_agent)):
     """
     conversation_id = request.conversation_id or uuid4().hex
     try:
-        result = run_agent(graph, request.question, conversation_id)
+        result = run_agent(graph, request.question, conversation_id, store=conversations)
     except OpenAIError as exc:  # network, rate limit, bad key: the LLM's fault, not the question's
         body = AgentResponse(question=request.question, conversation_id=conversation_id, status="error",
                              answer=f"The agent's LLM is unavailable right now ({type(exc).__name__}). Try /ask.")

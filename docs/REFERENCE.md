@@ -67,10 +67,12 @@ call fails.
     returned instead).
   - It doesn't check numbers written as words, or a real number attached to the wrong player.
 - **Conversations:**
-  - Kept in LangGraph's `InMemorySaver`, keyed by `conversation_id` (made for you when left out).
-  - The LLM sees the last 5 questions.
-  - They live in the server process: lost on restart, not shared between several servers, and not
-    capped in number yet.
+  - Kept by `conversation_id` (made for you when left out) in `agent/conversations.py`: on Azure,
+    one JSON file per conversation in the private `conversations` blob container
+    (`SPORTS_CONVERSATIONS_URL`), so follow-ups survive restarts and deleted after 30 days; on a
+    PC, in memory (lost on restart).
+  - Only the last 5 questions are kept, and the LLM sees those.
+  - If storage can't be reached, the question is still answered, just without the earlier ones.
 - **Compare sides must ask for different games** once the top-level filters are added. A `last_n`
   at the top level applies to every side, so a "season vs last 6" compare puts `last_n` only in
   its own side. This rule also applies to `POST /query` and `/ask`.

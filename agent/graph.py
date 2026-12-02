@@ -8,14 +8,15 @@
     check fails again             -> END with the raw tool results instead
 
 The state is the list of messages (questions, LLM turns, tool results) and how
-the last number check ended. With a checkpointer, each conversation_id keeps
-its messages between questions, so a follow-up ("and Zalgiris?") is read with
+the last number check ended. With a conversation store (agent/conversations.py)
+or a checkpointer, each conversation_id keeps its messages between questions, so a follow-up ("and Zalgiris?") is read with
 the earlier questions and results. The step limit and the number check count
 only the current question's messages.
 The LLM is passed in, so tests use a scripted fake and never call OpenAI. The
 tools are agent/tools.py: the LLM only picks one and fills in its validated
 arguments; it never writes SQL.
 """
+import logging
 from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, TypedDict
@@ -28,6 +29,8 @@ from langgraph.graph.message import add_messages
 from agent.tools import TOOLS, run_tool
 from agent.verify import unsupported_numbers
 from api.service import names_season
+
+log = logging.getLogger(__name__)
 
 MAX_TOOL_CALLS = 6  # per question; past this the agent must answer with what it has
 MAX_TURNS = 5  # questions of a conversation the LLM sees: older ones cost tokens and rarely matter
@@ -203,13 +206,39 @@ class AgentResult:
     check: str  # "passed", "fixed" or "fallback"
 
 
-def run(graph, question, conversation_id=None):
-    """Ask one question (a follow-up if conversation_id was used before) and return its AgentResult."""
-    config = {"configurable": {"thread_id": conversation_id}} if conversation_id else None
-    state = graph.invoke({"messages": [HumanMessage(question)], "check": ""}, config)
+def run(graph, question, conversation_id=None, store=None):
+    """Ask one question (a follow-up if conversation_id was used before) and return its AgentResult.
+
+    The earlier messages come from `store` (agent/conversations.py) when the graph has no
+    checkpointer of its own, or from the graph's checkpointer (tests and the eval use one).
+    """
+    if store is not None and conversation_id and graph.checkpointer is None:
+        history = _load(store, conversation_id)
+        state = graph.invoke({"messages": [*history, HumanMessage(question)], "check": ""})
+        _save(store, conversation_id, recent(state["messages"]))
+    else:
+        config = {"configurable": {"thread_id": conversation_id}} if conversation_id else None
+        state = graph.invoke({"messages": [HumanMessage(question)], "check": ""}, config)
     # .text joins the text parts (newer models return content as a list of blocks).
     turn = this_turn(state["messages"])
     return AgentResult(turn[-1].text, tool_steps(turn), state["check"])
+
+
+def _load(store, conversation_id):
+    """The conversation so far; [] if the store can't be read (the question is then answered alone)."""
+    try:
+        return store.load(conversation_id)
+    except Exception:
+        log.warning("Could not load conversation %s; answering without it", conversation_id, exc_info=True)
+        return []
+
+
+def _save(store, conversation_id, messages):
+    """Keep the conversation for a follow-up; a failure loses only the memory, not the answer."""
+    try:
+        store.save(conversation_id, messages)
+    except Exception:
+        log.warning("Could not save conversation %s", conversation_id, exc_info=True)
 
 
 def openai_llm(model=None, reasoning_effort="low"):

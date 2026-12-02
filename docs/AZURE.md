@@ -11,8 +11,8 @@ nothing is created by hand in the portal.
 | Container App `stats-api` | Runs the Docker image with an HTTPS address. Scales to zero when idle (the first request after a quiet spell waits a few seconds while it starts) and to at most one copy. |
 | Container Apps environment `stats-env` | The space the app runs in; sends its logs to Log Analytics. |
 | Container Registry `statsacr…` | Our Docker images, tagged with the git commit. No admin password. |
-| Storage account `statsdata…` | A private blob container `data` with `sports_analytics.db`. No public access, no storage keys: only Microsoft Entra sign-in. |
-| Managed identity `stats-identity` | The app's own identity. It may pull images and read the database, nothing else. |
+| Storage account `statsdata…` | Private blob containers: `data` with `sports_analytics.db`, and `conversations` with one JSON file per `/agent` conversation (deleted after 30 days by a lifecycle rule). No public access, no storage keys: only Microsoft Entra sign-in. |
+| Managed identity `stats-identity` | The app's own identity. It may pull images, read the database and write conversations, nothing else. |
 | Log Analytics `stats-logs` | The app's logs, kept 30 days, capped at 0.2 GB a day. |
 
 At startup the app downloads the database from the blob container to its own disk
@@ -50,8 +50,9 @@ The daily update (`ingestion/daily_update.py`, 10:00 on the work PC) ends by sen
 database to Azure when the data changed (`ingestion/azure_upload.py`):
 
 1. It takes a SQLite snapshot of the database, checks it and uploads it over the blob.
-2. It restarts the app's revision, so the app downloads the new file (about a minute without
-   answers). If the app is asleep, it skips the restart: the app loads the new file when it wakes.
+2. It restarts the app's revision: Azure starts a new copy, which downloads the new file, while
+   the old copy keeps answering until it's ready (about a minute). If the app is asleep, it skips
+   the restart: the app loads the new file when it wakes.
 
 It signs in as the `az login` account on the PC, so no key is stored. It runs only on a PC
 whose `.env` has both settings below; tests, CI and other PCs never upload.

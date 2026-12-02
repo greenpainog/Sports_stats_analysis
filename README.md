@@ -169,7 +169,7 @@ flowchart LR
 - **Every step is in the response:** each tool, its arguments and its result, so any answer can
   be traced.
 - **Follow-ups:** send back the `conversation_id`, and "And Zalgiris?" keeps the earlier stats
-  and filters. Conversations are kept in memory (lost on restart).
+  and filters. On Azure, conversations are kept in Blob Storage, so they survive restarts, for 30 days.
 
 It is slower than `/ask` (several LLM calls, usually 5-15 s), so `/ask` stays the fast path for
 one-lookup questions.
