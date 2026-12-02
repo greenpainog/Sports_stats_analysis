@@ -2,7 +2,8 @@
 
 The API runs as a container in **Azure Container Apps**. Everything is described in
 [`infra/main.bicep`](../infra/main.bicep) and deployed with [`infra/deploy.ps1`](../infra/deploy.ps1);
-nothing is created by hand in the portal.
+nothing is created by hand in the portal. After that, code merged to `main` deploys itself
+([GitHub Actions](#deploying-code-changes)).
 
 ## What gets created (resource group `basketball-stats`, region North Europe)
 
@@ -13,6 +14,7 @@ nothing is created by hand in the portal.
 | Container Registry `statsacr…` | Our Docker images, tagged with the git commit. No admin password. |
 | Storage account `statsdata…` | Private blob containers: `data` with `sports_analytics.db`, and `conversations` with one JSON file per `/agent` conversation (deleted after 30 days by a lifecycle rule). No public access, no storage keys: only Microsoft Entra sign-in. |
 | Managed identity `stats-identity` | The app's own identity. It may pull images, read the database and write conversations, nothing else. |
+| Managed identity `stats-github-deploy` | What GitHub Actions signs in as. It may push images and switch `stats-api` to a new one, nothing else: no storage, no secrets, no other resources. |
 | Log Analytics `stats-logs` | The app's logs, kept 30 days, capped at 0.2 GB a day. |
 
 At startup the app downloads the database from the blob container to its own disk
@@ -41,8 +43,34 @@ Invoke-RestMethod https://<app address>/ask -Method Post -Headers @{"X-API-Key" 
    ```powershell
    powershell -ExecutionPolicy Bypass -File infra\deploy.ps1
    ```
-   It prints the app's address at the end. Run the same command to deploy new code;
-   add `-SkipDatabase` to keep the database already in Azure.
+   It prints the app's address at the end. Run it again (with `-SkipDatabase` to keep the
+   database already in Azure) after changing `infra/main.bicep` or a key in `.env`.
+4. Give GitHub the deploy identity's ids, from the `infra` deployment's outputs:
+   ```powershell
+   $o = az deployment group show -g basketball-stats -n infra --query properties.outputs | ConvertFrom-Json
+   gh secret set AZURE_CLIENT_ID --body $o.deployClientId.value
+   gh secret set AZURE_TENANT_ID --body $o.tenantId.value
+   gh secret set AZURE_SUBSCRIPTION_ID --body $o.subscriptionId.value
+   ```
+
+## Deploying code changes
+
+Merging app code to `main` deploys it: [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)
+runs the tests, builds the image (tagged with the commit), pushes it to the registry, switches
+the app to it and waits until the new revision is ready and `/health` answers. The old copy keeps
+answering until then. A docs-only merge doesn't deploy; the **Run workflow** button on the
+Actions tab deploys `main` by hand.
+
+GitHub signs in with OpenID Connect, so no password or key is stored in GitHub:
+
+- Each run asks GitHub for a short-lived signed token naming the repository and branch.
+- Azure trusts that token only from this repository's `main` branch (the `github-main` federated
+  credential on `stats-github-deploy`), so pull requests, forks and other repositories can't
+  deploy.
+- The three `AZURE_*` repository secrets are identifiers, not passwords; they're secrets only to
+  keep them out of the public logs.
+- The workflow never sees the app's OpenAI key or API key: the app keeps the ones it has.
+  New keys still go through `deploy.ps1`.
 
 ## Keeping the data current
 

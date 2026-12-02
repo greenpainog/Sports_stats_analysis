@@ -3,6 +3,9 @@ Deploys the stats API to Azure (see docs/AZURE.md). Run from the project root, a
 
     powershell -ExecutionPolicy Bypass -File infra\deploy.ps1
 
+Code changes merged to main deploy themselves (.github/workflows/deploy.yml); run this
+for the first deploy, after changing infra/main.bicep, or to change a key in .env.
+
 Safe to run again: it updates what exists. Steps:
   1. select the subscription and make sure the Azure services we use are enabled on it
   2. create the resource group, the storage account and the registry (infra/main.bicep, deployApp=false)

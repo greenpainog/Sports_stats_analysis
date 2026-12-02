@@ -1,0 +1,88 @@
+# Deploy the app to Azure when its code changes on main (see docs/AZURE.md).
+#
+#   tests -> build the Docker image (tagged with the commit) -> push it to the registry
+#         -> switch the Container App to it -> wait for /health
+#
+# GitHub signs in to Azure with OIDC: each run gets a short-lived token that Azure accepts
+# only from this repository's main branch (infra/main.bicep, "githubMainBranch"). No
+# password or key is stored here; the three AZURE_* secrets are just identifiers.
+# The app keeps its own secrets (OpenAI key, API key): this workflow never sees them.
+# Infra changes and new keys still go through infra/deploy.ps1.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths:  # app code only: a docs-only merge doesn't deploy
+      - "api/**"
+      - "agent/**"
+      - "analysis/**"
+      - "database/**"
+      - "ingestion/**"
+      - "llm/**"
+      - "Dockerfile"
+      - "requirements.txt"
+  workflow_dispatch:  # the "Run workflow" button (works from main only)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy  # one deploy at a time; a newer one waits for the running one
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: basketball-stats
+  APP_NAME: stats-api
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  deploy:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write  # lets this job (only) ask GitHub for the sign-in token
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Find the registry
+        run: |
+          server=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+            --query "properties.configuration.registries[0].server" -o tsv)
+          echo "IMAGE=$server/$APP_NAME:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "REGISTRY=${server%%.*}" >> "$GITHUB_ENV"
+
+      - name: Build and push the image
+        run: |
+          docker build -t "$IMAGE" .
+          az acr login --name "$REGISTRY"
+          docker push "$IMAGE"
+
+      - name: Switch the app to the new image
+        run: az containerapp update -g "$RESOURCE_GROUP" -n "$APP_NAME" --image "$IMAGE" --only-show-errors -o none
+
+      - name: Wait for the new revision and /health
+        run: |
+          show() { az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query "$1" -o tsv; }
+          url="https://$(show properties.configuration.ingress.fqdn)"
+          # The new copy downloads the database before it's ready: allow a few minutes.
+          # Until it is, the old copy keeps answering, so /health alone proves nothing.
+          for try in $(seq 1 30); do
+            if [ "$(show properties.latestReadyRevisionName)" = "$(show properties.latestRevisionName)" ] \
+               && curl --fail --silent --max-time 60 "$url/health"; then
+              echo; echo "Deployed $IMAGE as revision $(show properties.latestRevisionName)"; exit 0
+            fi
+            sleep 15
+          done
+          echo "The new revision didn't become ready; see the Revisions page in the Azure portal" >&2; exit 1
