@@ -9,6 +9,8 @@
 //                            database and write conversations, nothing else. No passwords
 //                            or keys are stored.
 //   Container Apps env + app runs the image, HTTPS address, scales to zero when idle
+//   Deploy identity          what GitHub Actions signs in as (OIDC, no stored password) to
+//                            push a new image and switch the app to it, nothing else
 //
 // The first run has deployApp=false: the registry is still empty, so the script pushes the
 // image and uploads the database first, then runs this file again with deployApp=true.
@@ -27,6 +29,9 @@ param imageTag string = 'latest'
 
 @description('Object id of the person running the deploy: may upload the database.')
 param deployerPrincipalId string
+
+@description('GitHub repository whose main branch may deploy (.github/workflows/deploy.yml).')
+param githubRepo string = 'greenpainog/Sports_stats_analysis'
 
 @secure()
 @description('OpenAI API key for /ask and /agent.')
@@ -50,6 +55,9 @@ var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   blobReader: '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
   blobContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+  acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
+  containerAppsContributor: '358470bc-b998-42bd-ab17-a7e34c199c0f'
+  managedIdentityOperator: 'f1a07417-d97a-45cb-824c-7a7467783830'
 }
 
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -166,6 +174,46 @@ resource deployerUploadsDatabase 'Microsoft.Authorization/roleAssignments@2022-0
   }
 }
 
+// GitHub Actions signs in as this identity. Azure trusts GitHub's short-lived token only
+// when it was issued to a run on this repository's main branch: pull requests, forks and
+// other repositories can't use it. Its roles are below; it has none on the resource group,
+// so it can't change this rule or give itself more.
+resource deployIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${appName}-github-deploy'
+  location: location
+}
+
+resource githubMainBranch 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
+  parent: deployIdentity
+  name: 'github-main'
+  properties: {
+    issuer: 'https://token.actions.githubusercontent.com'
+    subject: 'repo:${githubRepo}:ref:refs/heads/main'
+    audiences: ['api://AzureADTokenExchange']
+  }
+}
+
+resource deployPushesImages 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(registry.id, deployIdentity.id, roles.acrPush)
+  scope: registry
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPush)
+    principalId: deployIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Azure checks this when an app that runs as `identity` is updated.
+resource deployAssignsAppIdentity 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(identity.id, deployIdentity.id, roles.managedIdentityOperator)
+  scope: identity
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.managedIdentityOperator)
+    principalId: deployIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = if (deployApp) {
   name: '${appName}-env'
   location: location
@@ -238,9 +286,24 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
   dependsOn: [appPullsImages, appReadsDatabase, appWritesConversations]
 }
 
+// Only this app: the deploy identity can switch its image, not touch other resources.
+resource deployUpdatesApp 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployApp) {
+  name: guid(resourceId('Microsoft.App/containerApps', '${appName}-api'), deployIdentity.id, roles.containerAppsContributor)
+  scope: app
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.containerAppsContributor)
+    principalId: deployIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 output registryName string = registry.name
 output registryServer string = registry.properties.loginServer
 output storageAccount string = storage.name
 output databaseContainer string = databaseContainer
 output databaseBlob string = databaseBlob
+// For the GitHub repository secrets (identifiers, not passwords: see docs/AZURE.md).
+output deployClientId string = deployIdentity.properties.clientId
+output tenantId string = subscription().tenantId
+output subscriptionId string = subscription().subscriptionId
 output appUrl string = deployApp ? 'https://${app!.properties.configuration.ingress.fqdn}' : ''

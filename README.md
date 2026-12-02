@@ -315,7 +315,9 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
 - **LLM:** OpenAI Structured Outputs (`/ask`); LangGraph with `langchain-openai` tool calling
   (`/agent`).
 - **Data:** pandas, from the `euroleague-api` package.
-- **Tests and running:** pytest, Docker.
+- **Tests and running:** pytest, Docker, GitHub Actions.
+- **Hosting:** Azure Container Apps, deployed from `main` by GitHub Actions
+  ([docs/AZURE.md](docs/AZURE.md)).
 
 ## Data sources
 

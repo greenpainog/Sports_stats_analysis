@@ -9,6 +9,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:  # deploy.yml runs these first
 
 permissions:
   contents: read  # read-only: the workflow only checks code out and runs tests
