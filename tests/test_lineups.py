@@ -12,7 +12,7 @@ from pathlib import Path
 
 import database.db as db
 from agent.tools import run_tool
-from analysis.lineups import lineup_rankings
+from analysis.lineups import RANKED_FIRST_MINUTES, Lineup, lineup_rankings, rank
 from analysis.stat_query import QueryError
 from api.models import LineupSpec
 from api.service import lineups_spec
@@ -60,6 +60,25 @@ class LineupTests(unittest.TestCase):
                       "+30 in 30.0 min over 2 games (+40.0 per 40 min", text)
         self.assertIn("[SMALL SAMPLE: under 40 minutes together]", text)
         self.assertIn("1 of these 1 lineups played under 40 minutes", text)
+
+    def test_groups_with_real_minutes_are_ranked_first(self):
+        # A 1-minute +3 has a far higher net rating than a 50-minute +10, but the 50 minutes say more.
+        fluke = Lineup(["A", "B"], 1, 1.0, 5, 2, 1.0)
+        steady = Lineup(["C", "D"], 5, 50.0, 110, 100, 100.0)
+        poor = Lineup(["E", "F"], 4, 45.0, 90, 100, 100.0)
+        short_poor = Lineup(["G", "H"], 1, 2.0, 0, 6, 2.0)
+        lineups = [fluke, poor, short_poor, steady]
+        self.assertEqual(rank(lineups, 2, "net_rating", "highest"), ([steady, poor, fluke, short_poor], 40))
+        self.assertEqual(rank(lineups, 2, "net_rating", "lowest")[0], [poor, steady, short_poor, fluke])
+        # The bar is lower for bigger groups, and sorting by minutes needs none.
+        self.assertEqual(rank(lineups, 5, "plus_minus", "highest")[0][:2], [steady, poor])
+        self.assertEqual(RANKED_FIRST_MINUTES[5], 10)
+        self.assertEqual(rank(lineups, 2, "minutes", "lowest"), ([fluke, short_poor, poor, steady], None))
+
+    def test_the_split_is_noted_only_when_it_changes_the_order(self):
+        # The test league's only duo has 30 minutes: under the bar, so nothing is ranked ahead of it.
+        result = lineup_rankings("Alpha", size=2)
+        self.assertFalse(any("ranked first" in note for note in result.notes))
 
     def test_named_player_comes_first_and_bigger_groups_need_more_players(self):
         result = lineup_rankings("Alpha", size=2, with_players=["Sid Kick"])

@@ -317,7 +317,8 @@ and `API_KEY=...` in `frontend/.env.local`, which is git-ignored.
   side by side; a player's rank in all 47 player stats.
 - **Lineups:** a team's best duos, trios or 5-man lineups by net rating per 100 possessions together
   ("Panathinaikos' best duo", "most used lineup", "best trio with Campazzo"). No minutes cutoff:
-  groups under 40 minutes together are listed and flagged as small samples.
+  groups with real minutes together (40 for duos down to 10 for 5-man lineups) are ranked first,
+  and the shorter ones follow, flagged as small samples when under 40 minutes.
 - **Advanced stats:**
   - team: pace, offensive, defensive and net rating, eFG%, TS%, turnover %, rebound %, forced
     turnovers
