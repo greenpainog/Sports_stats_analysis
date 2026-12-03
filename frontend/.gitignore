@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# API_URL / API_KEY for the dev server (see vite.config.js): never committed
+.env.local
+.env.*.local
