@@ -61,6 +61,11 @@ class SimilarStat(BaseModel):
         "team", description="'team' for the team's own number, 'opponent' for what it allowed "
                             "(e.g. fg3_attempted with 'opponent' = threes it lets opponents take).")
 
+    @field_validator("side", mode="before")
+    @classmethod
+    def default_side(cls, value):
+        return "team" if value is None else value  # the /ask LLM sends null for "not said"
+
 
 class SimilarTo(BaseModel):
     """Teams like one team on a few stats; code picks them, nearest first (analysis/similar.py)."""
@@ -71,6 +76,11 @@ class SimilarTo(BaseModel):
     stats: list[SimilarStat] = Field(min_length=1, max_length=4,
                                      description="What 'like' means: the stats to compare teams on.")
     count: int = Field(5, ge=2, le=10, description="How many similar teams besides that one (default 5).")
+
+    @field_validator("count", mode="before")
+    @classmethod
+    def default_count(cls, value):
+        return 5 if value is None else value
 
     @model_validator(mode="after")
     def check_stats(self):
