@@ -271,6 +271,26 @@ uvicorn api.main:app --reload     # then open http://127.0.0.1:8000/docs
 python -m pytest
 ```
 
+## Web app (GreenStats)
+
+A Vue app in `frontend/`: ask a question, get the answer sentence on top and the game-by-game
+table under it, with Average and Total rows and related searches. Ranking questions show a
+ranking table. Questions `/ask` can't turn into one query go to `/agent`. "GreenStats" and its
+logo are placeholder names. Needs Node 22.12 or newer.
+
+```powershell
+uvicorn api.main:app --port 8000   # the API, in one terminal
+cd frontend
+npm install                        # once
+npm run dev                        # then open http://localhost:5173
+npm test                           # unit tests (Vitest)
+```
+
+The browser only talks to the Vite dev server. The dev server forwards `/api/...` to the API and
+adds the `X-API-Key` header itself (`SPORTS_API_KEY` from `.env`), so the key never reaches browser
+code. To point it at another API (for example the Azure one, or a different port), put `API_URL=...`
+and `API_KEY=...` in `frontend/.env.local`, which is git-ignored.
+
 ## What you can ask
 
 - **Filters:**
@@ -318,6 +338,7 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
 - **LLM:** OpenAI Structured Outputs (`/ask`); LangGraph with `langchain-openai` tool calling
   (`/agent`).
 - **Data:** pandas, from the `euroleague-api` package.
+- **Web app:** Vue 3, Vue Router and Vite, plain CSS; Vitest for its tests.
 - **Tests and running:** pytest, Docker, GitHub Actions.
 - **Hosting:** Azure Container Apps, deployed from `main` by GitHub Actions
   ([docs/AZURE.md](docs/AZURE.md)).
@@ -345,3 +366,4 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
 5. LLM question → validated `QuerySpec`, with an eval set ✅
 6. Greek league and EuroCup ✅
 7. Docker ✅ · README demo ✅ · LangGraph agent for multi-step questions ✅ · Azure deployment
+8. Web app: A. layout + search ✅ · B. scores and calendar · C. league pages · D. logos and photos

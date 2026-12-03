@@ -27,6 +27,24 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
 
+  frontend:
+    # The Vue app (frontend/): its unit tests, and a build so a broken page fails CI.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   docker:
     # Builds the image and loads the app inside it, so a folder missing from the
     # Dockerfile (an import that only fails in the container) fails CI.

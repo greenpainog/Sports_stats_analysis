@@ -1,0 +1,71 @@
+/* GreenStats colors. Every color comes from a variable, so the dark and light
+   themes only differ here. The theme is set on <html data-theme="..."> (index.html). */
+:root,
+[data-theme='light'] {
+  --bg: #eef3f0;
+  --surface: #ffffff;
+  --surface-2: #e4ece7;
+  --border: #d3ddd7;
+  --text: #102019;
+  --muted: #5b6e65;
+  --accent: #17784f;          /* links, active items, focus */
+  --accent-soft: #d5ebe0;
+  --brand: #0f3b2c;           /* navy green: the answer box, the logo badge */
+  --brand-2: #1a5a43;
+  --on-brand: #ffffff;
+  --win: #17784f;
+  --loss: #b0413e;
+  --disabled: #9aa9a2;
+  --warn: #8a5a00;            /* small-sample badges */
+  --warn-soft: #fbedc8;
+  --shadow: 0 1px 3px rgb(16 32 25 / 0.08);
+}
+
+[data-theme='dark'] {
+  --bg: #0b1310;
+  --surface: #13201b;
+  --surface-2: #1a2b24;
+  --border: #253a31;
+  --text: #e6efea;
+  --muted: #8fa69b;
+  --accent: #3cc489;
+  --accent-soft: #173a2c;
+  --brand: #13452f;
+  --brand-2: #1d6146;
+  --on-brand: #f2fbf6;
+  --win: #3cc489;
+  --loss: #e0716c;
+  --disabled: #51645b;
+  --warn: #f2c46b;
+  --warn-soft: #3d3216;
+  --shadow: none;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+button { font: inherit; color: inherit; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.card {
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.muted { color: var(--muted); }
+
+h1, h2, h3 { margin: 0; line-height: 1.2; }

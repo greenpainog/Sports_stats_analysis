@@ -1,0 +1,126 @@
+<!-- The results page for /search?q=...: the answer box, the tables, related searches. -->
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import AnswerBox from '../components/AnswerBox.vue'
+import ExampleList from '../components/ExampleList.vue'
+import GamesTable from '../components/GamesTable.vue'
+import StatTable from '../components/StatTable.vue'
+import { search } from '../lib/api.js'
+import { relatedSearches } from '../lib/related.js'
+import { comparisonTable, firstLine, headline, rankingHeadline, rankingTable } from '../lib/results.js'
+import { agentHtml } from '../lib/text.js'
+
+const route = useRoute()
+const loading = ref(false)
+const outcome = ref(null)   // what lib/api.js search() returned
+let controller = null
+
+async function run(question) {
+  controller?.abort()       // a newer question replaces one still loading
+  if (!question) return
+  controller = new AbortController()
+  loading.value = true
+  outcome.value = null
+  try {
+    outcome.value = await search(question, controller.signal)
+  } catch (error) {
+    if (error.name === 'AbortError') return
+    outcome.value = { error: 'The stats API is not reachable. Is it running (uvicorn api.main:app)?' }
+  }
+  loading.value = false
+}
+
+watch(() => route.query.q, (q) => run(q), { immediate: true })
+onBeforeUnmount(() => controller?.abort())
+
+const ask = computed(() => (outcome.value?.source === 'ask' ? outcome.value.ask : null))
+const agent = computed(() => (outcome.value?.source === 'agent' ? outcome.value.agent : null))
+const result = computed(() => ask.value?.result ?? null)
+
+const box = computed(() => {
+  if (outcome.value?.error) return { text: outcome.value.error, notes: [] }
+  if (agent.value) {
+    return { text: agentHtml(agent.value.answer), html: true, notes: [], source: 'Answered by the agent' }
+  }
+  const a = ask.value
+  if (!a) return null
+  if (a.status === 'needs_clarification') return { text: a.message, notes: [] }
+  const notes = [...(result.value?.notes ?? [])]
+  if (a.season_fallback === 'previous_season') notes.unshift(`No games this season, so these are from ${a.fallback_season}.`)
+  if (a.season_fallback === 'with_previous_season') notes.unshift(`Small sample this season: ${a.fallback_season} is shown below too.`)
+  if (result.value) {
+    const text = result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec)
+    return { text, notes }
+  }
+  return { text: rankingHeadline(a.ranking_kind, a.ranking_result, a.message), notes: a.ranking_result?.notes ?? [] }
+})
+
+const ranking = computed(() => (ask.value?.ranking_result ? rankingTable(ask.value.ranking_kind, ask.value.ranking_result) : null))
+const comparison = computed(() => (result.value?.comparison ? comparisonTable(result.value) : null))
+const related = computed(() => relatedSearches(ask.value))
+const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 'TEAM', matchup: 'TEAM',
+  player_profile: 'STAT', lineups: 'LINEUP' })[ask.value?.ranking_kind] ?? 'NAME')
+</script>
+
+<template>
+  <div class="results">
+    <div v-if="loading" class="loading card" aria-live="polite">
+      <span class="dot" /><span class="dot" /><span class="dot" />
+      <span class="muted">Looking that up…</span>
+    </div>
+
+    <template v-else-if="box">
+      <AnswerBox :text="box.text" :notes="box.notes" :html="box.html" :source="box.source" />
+
+      <section v-if="ask?.status === 'needs_clarification' && ask.candidates.length" class="card picks">
+        <h2>Did you mean</h2>
+        <RouterLink v-for="c in ask.candidates" :key="c.id" class="pick"
+                    :to="{ name: 'search', query: { q: `${ask.question} (I mean ${c.name})` } }">{{ c.name }}</RouterLink>
+      </section>
+
+      <StatTable v-if="comparison" :columns="comparison.columns" :rows="comparison.rows" name-label="SPLIT"
+                 :show-rank="false" />
+      <GamesTable v-else-if="result && result.games.length" :result="result" />
+
+      <template v-if="ask?.previous_season_result">
+        <h2 class="sub">{{ ask.fallback_season }}</h2>
+        <GamesTable :result="ask.previous_season_result" />
+      </template>
+
+      <StatTable v-if="ranking" :columns="ranking.columns" :rows="ranking.rows" :name-label="rankingName"
+                 :show-rank="ask.ranking_kind !== 'matchup' && ask.ranking_kind !== 'player_profile'" />
+
+      <details v-if="agent?.steps?.length" class="card steps">
+        <summary>How the agent found this ({{ agent.steps.length }} lookups)</summary>
+        <pre v-for="(step, i) in agent.steps" :key="i"><b>{{ step.tool }}</b> {{ JSON.stringify(step.args) }}
+{{ step.result }}</pre>
+      </details>
+
+      <ExampleList v-if="related.length" title="Related searches" :questions="related" />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.results { display: flex; flex-direction: column; gap: 18px; }
+.loading { display: flex; align-items: center; gap: 6px; padding: 28px; }
+.loading .muted { margin-left: 10px; }
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1s infinite ease-in-out;
+}
+.dot:nth-child(2) { animation-delay: 0.15s; }
+.dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.picks { padding: 16px 18px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.picks h2 { font-size: 16px; width: 100%; }
+.pick { padding: 6px 12px; border-radius: 999px; background: var(--accent-soft); }
+.sub { font-size: 16px; }
+.steps { padding: 14px 18px; }
+.steps summary { cursor: pointer; color: var(--muted); }
+.steps pre { white-space: pre-wrap; font-size: 12px; margin: 12px 0 0; color: var(--muted); }
+</style>

@@ -8,3 +8,4 @@ legacy/
 eval/results/
 __pycache__/
 *.pyc
+frontend/

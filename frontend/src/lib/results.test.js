@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest'
+import { relatedSearches } from './related.js'
+import { comparisonTable, gamesTable, headline, joinAnd, rankingHeadline, rankingTable, spanWords } from './results.js'
+import { formatNumber, shortLabel, longLabel, summaryAverage, summaryTotal } from './stats.js'
+import { agentHtml } from './text.js'
+
+// A trimmed copy of a real /query answer (3 games of Carlik Jones).
+const summary = {
+  points: { stat: 'points', games: 3, total: 63, per_game: 21, made: null, attempted: null, pct: null, wins: null, losses: null, value: null },
+  fg3_pct: { stat: 'fg3_pct', games: 3, total: null, per_game: null, made: 4, attempted: 10, pct: 40, wins: null, losses: null, value: null },
+  win_pct: { stat: 'win_pct', games: 3, total: null, per_game: null, made: null, attempted: null, pct: 66.7, wins: 2, losses: 1, value: null },
+}
+const game = (id, opponent, venue, team, opp, values) => ({
+  game_id: id, start_time: '2026-11-17T19:45:00Z', opponent, venue, team_score: team, opponent_score: opp,
+  rest_hours: null, opponent_rest_hours: null, values,
+})
+const result = {
+  subject: 'Carlik Jones', subject_type: 'player', filters: { last_n: 3 }, notes: [], answer: '', comparison: null,
+  games: [
+    game(1, 'Valencia Basket', 'home', 64, 76, { points: 21, fg3_pct: '0/2', win_pct: 'L' }),
+    game(2, 'Besiktas', 'home', 91, 87, { points: 21, fg3_pct: '1/3', win_pct: 'W' }),
+    game(3, 'Dubai Basketball', 'away', 84, 71, { points: 21, fg3_pct: '3/5', win_pct: 'W' }),
+  ],
+  summary,
+}
+const spec = { player: 'Carlik Jones', last_n: 3, competition: 'euroleague', stats: ['points', 'fg3_pct', 'win_pct'] }
+
+describe('stat formatting', () => {
+  it('labels known and unknown stats', () => {
+    expect(shortLabel('fg3_pct')).toBe('3P%')
+    expect(longLabel('total_rebounds')).toBe('rebounds')
+    expect(shortLabel('some_new_stat')).toBe('SOME NEW STAT')
+  })
+  it('formats numbers, strings and missing values', () => {
+    expect(formatNumber(21)).toBe('21')
+    expect(formatNumber(1.333)).toBe('1.3')
+    expect(formatNumber('1/3')).toBe('1/3')
+    expect(formatNumber(null)).toBe('–')
+  })
+  it('gives averages with one decimal and totals as sums, makes/attempts or records', () => {
+    expect(summaryAverage(summary.points)).toBe('21.0')
+    expect(summaryAverage(summary.fg3_pct)).toBe('40.0%')
+    expect(summaryAverage(summary.win_pct)).toBe('2-1')
+    expect(summaryTotal(summary.points)).toBe('63')
+    expect(summaryTotal(summary.fg3_pct)).toBe('4/10')
+    expect(summaryTotal(summary.win_pct)).toBe('2-1')
+  })
+})
+
+describe('games table', () => {
+  const table = gamesTable(result)
+  it('has a column per stat and a row per game', () => {
+    expect(table.columns.map((c) => c.label)).toEqual(['PTS', '3P%', 'W/L'])
+    expect(table.rows).toHaveLength(3)
+  })
+  it('marks away games and results', () => {
+    expect(table.rows[0]).toMatchObject({ at: 'vs', result: 'L 64-76', won: false, date: '17 Nov 2026' })
+    expect(table.rows[2]).toMatchObject({ at: '@', result: 'W 84-71', won: true })
+  })
+  it('ends with Average and Total rows', () => {
+    expect(table.footer.map((f) => f.label)).toEqual(['Average', 'Total'])
+    expect(table.footer[0].values).toEqual({ points: '21.0', fg3_pct: '40.0%', win_pct: '2-1' })
+    expect(table.footer[1].values.fg3_pct).toBe('4/10')
+  })
+})
+
+describe('headline', () => {
+  it('reads as one sentence', () => {
+    expect(headline(result, spec)).toBe(
+      'Carlik Jones had 21.0 points per game, 40.0% three-point percentage (4/10) and a 2-1 record over the last 3 games.')
+  })
+  it('names the filters', () => {
+    expect(spanWords({ opponent: 'Real Madrid', venue: 'away', season: '2025-26' }, 4))
+      .toBe('over 4 games against Real Madrid on the road in 2025-26')
+    expect(spanWords({ competition: 'greek_league' }, 1)).toBe('over 1 game in the Greek League')
+  })
+  it('joins lists', () => {
+    expect(joinAnd(['a'])).toBe('a')
+    expect(joinAnd(['a', 'b', 'c'])).toBe('a, b and c')
+  })
+})
+
+describe('comparison and ranking tables', () => {
+  it('shows one row per side', () => {
+    const sides = [{ label: 'home', result: { ...result, games: result.games.slice(0, 2) } },
+      { label: 'away', result: { ...result, games: result.games.slice(2) } }]
+    const table = comparisonTable({ ...result, comparison: sides })
+    expect(table.rows.map((r) => [r.name, r.values.games])).toEqual([['home', 2], ['away', 1]])
+  })
+  const players = {
+    stats: ['assists'], per: 'game', filters: {}, min_games: 7, ranked_count: 242, unranked: 0,
+    players: [
+      { player: 'Tj Shorts', team: 'Valencia Basket', games: 14, minutes_per_game: 23.4, qualified: true,
+        values: { assists: 5.93 }, ranks: { assists: 1 }, summary: {} },
+      { player: 'Carlik Jones', team: 'Partizan', games: 14, minutes_per_game: 30, qualified: true,
+        values: { assists: 5.8 }, ranks: { assists: 2 }, summary: {} },
+    ],
+  }
+  it('ranks players', () => {
+    const table = rankingTable('player_rankings', players)
+    expect(table.rows[0]).toMatchObject({ rank: 1, name: 'Tj Shorts', values: { team: 'Valencia Basket', assists: '5.9' } })
+    expect(rankingHeadline('player_rankings', players, '')).toBe('Tj Shorts (Valencia Basket) leads in assists with 5.9 per game.')
+  })
+  it('flags small-sample lineups and says so in the headline', () => {
+    const lineups = {
+      team: 'Real Madrid', size: 5, sort: 'net_rating', order: 'highest', filters: {}, games: 14, lineup_count: 217,
+      notes: [], answer: '',
+      lineups: [
+        { players: ['A', 'B'], games: 1, minutes: 0.8, points_for: 5, points_against: 2, plus_minus: 3,
+          net_per_40: 144, possessions: 0.5, off_rating: 1000, def_rating: 400, net_rating: 600, small_sample: true },
+        { players: ['C', 'D'], games: 9, minutes: 52.5, points_for: 110, points_against: 112, plus_minus: -2,
+          net_per_40: -1.52, possessions: 100, off_rating: 110, def_rating: 112, net_rating: -2, small_sample: false },
+      ],
+    }
+    const table = rankingTable('lineups', lineups)
+    expect(table.rows[0]).toMatchObject({ name: 'A · B', flag: 'Small sample', values: { minutes: '0.8', plus_minus: '+3' } })
+    expect(table.rows[1]).toMatchObject({ flag: null, values: { net_per_40: '-1.5', net_rating: '-2' } })
+    expect(rankingHeadline('lineups', lineups, '')).toBe('Real Madrid 5-man lineups by net rating, highest first, '
+      + 'over 14 games (217 different lineups played together). 1 of the 2 shown played under 40 minutes together '
+      + '(small samples).')
+  })
+  it('falls back to the first line of the text answer', () => {
+    expect(rankingHeadline('lineups', null, 'Real Madrid lineups:\n1. ...')).toBe('Real Madrid lineups')
+  })
+})
+
+describe('related searches', () => {
+  const ask = { status: 'answered', question: 'Carlik Jones points last 3 games', spec, result }
+  it('suggests other spans and splits', () => {
+    expect(relatedSearches(ask)).toEqual([
+      'Carlik Jones points, three-point percentage and record last 5 games',
+      'Carlik Jones points, three-point percentage and record this season',
+      'Carlik Jones points, three-point percentage and record last season',
+      'Carlik Jones points, three-point percentage and record against Dubai Basketball',
+    ])
+  })
+  it('suggests nothing for unanswered questions', () => {
+    expect(relatedSearches({ ...ask, status: 'needs_clarification' })).toEqual([])
+    expect(relatedSearches(null)).toEqual([])
+  })
+})
+
+describe('agent text', () => {
+  it('escapes HTML and keeps only bold', () => {
+    expect(agentHtml('**2.3** per game <script>x</script>')).toBe('<b>2.3</b> per game &lt;script&gt;x&lt;/script&gt;')
+  })
+})
