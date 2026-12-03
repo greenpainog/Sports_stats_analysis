@@ -50,6 +50,38 @@ class PlayerThreshold(BaseModel):
         return self
 
 
+TeamStatName = Literal[RANKABLE_TEAM_STATS]
+
+
+class SimilarStat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stat: TeamStatName = Field(description="A team stat from the team rankings, e.g. 'pace' or 'fg3_attempted'.")
+    side: Literal["team", "opponent"] = Field(
+        "team", description="'team' for the team's own number, 'opponent' for what it allowed "
+                            "(e.g. fg3_attempted with 'opponent' = threes it lets opponents take).")
+
+
+class SimilarTo(BaseModel):
+    """Teams like one team on a few stats; code picks them, nearest first (analysis/similar.py)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    team: str = Field(description="The team the opponents should be like, e.g. 'Virtus'. Its own games count too.")
+    stats: list[SimilarStat] = Field(min_length=1, max_length=4,
+                                     description="What 'like' means: the stats to compare teams on.")
+    count: int = Field(5, ge=2, le=10, description="How many similar teams besides that one (default 5).")
+
+    @model_validator(mode="after")
+    def check_stats(self):
+        keys = [(s.stat, s.side) for s in self.stats]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Each stat and side may be listed only once.")
+        if ("win_pct", "opponent") in keys:
+            raise ValueError("win_pct is the team's own record; use side 'team'.")
+        return self
+
+
 class Filters(BaseModel):
     """Which games count. Shared by QuerySpec and each side of a comparison."""
 
@@ -60,6 +92,12 @@ class Filters(BaseModel):
     last_n: Optional[int] = Field(None, ge=1, le=100, description="Most recent N games after other filters.")
     opponent_over_500: bool = Field(
         False, description="Only games where the opponent had a winning record in that season before the game."
+    )
+    similar_to: Optional[SimilarTo] = Field(
+        None,
+        description="Only games against a team and the teams most like it on some stats, e.g. 'against teams "
+                    "like Virtus (similar pace and threes allowed)': {team: 'Virtus', stats: [{stat: 'pace'}, "
+                    "{stat: 'fg3_attempted', side: 'opponent'}]}. Code picks the teams; the result names them.",
     )
     without_player: Optional[str] = Field(
         None,

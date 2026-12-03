@@ -18,6 +18,7 @@ these arguments, never written by a caller (later, never by the LLM). Filters
 are applied first and `last_n` is applied last: "last 5 games against Real"
 means the 5 most recent games against Real.
 """
+import inspect
 from dataclasses import dataclass, field
 
 from analysis import pbp_query
@@ -272,6 +273,7 @@ def query_stats(
     on_floor_with=None,
     on_floor_without=None,
     clutch=False,
+    similar_to=None,
 ):
     """Return a QueryResult for one player or one team.
 
@@ -316,6 +318,11 @@ def query_stats(
         overtime, score within 5): stats counted from the events, plus
         plus_minus / points_for / points_against; no minutes. Only games
         with clutch time (for a player: clutch time on the floor) count.
+    similar_to: {"team", "stats": [{"stat", "side"}], "count"}: only games against
+        that team and the `count` teams most like it on those stats (analysis/similar.py),
+        e.g. teams like Virtus on pace and threes allowed. Measured over the query's
+        season (the latest of `seasons`; with neither, the latest loaded season). A
+        player's own teams that season are never picked; notes name the teams.
     A player's points_q1 ... points_second_half come from his scoring events.
     """
     for name, hours in (("max_rest_hours", max_rest_hours), ("min_rest_hours", min_rest_hours)):
@@ -449,6 +456,15 @@ def query_stats(
             filters["phase"] = phase
             where.append("tg.phase = ?")
             params.append(phase)
+        similarity = None
+        if similar_to is not None:
+            similarity = _similar_opponents(conn, similar_to, subject_type, subject_id,
+                                            season or (max(seasons) if seasons else None), phase, competition)
+            filters["similar_to"] = (f"{similarity.reference.team} and the {len(similarity.teams)} teams most "
+                                     f"like it ({', '.join(similarity.labels)})")
+            ids = similarity.team_ids()
+            where.append(f"tg.opponent_id IN ({', '.join('?' for _ in ids)})")
+            params += ids
         # Coach: the subject's own team (a player's team in that game) was coached
         # by them. Referee: they refereed the game. Both from the game headers.
         for role, name, team_condition in (("coach", coach, "AND st.team_id = tg.team_id"),
@@ -517,6 +533,16 @@ def query_stats(
     finally:
         conn.close()
 
+    if similarity is not None:
+        notes += _similar_notes(similarity, subject, game_rows)
+        # The same question without similar_to: the number to compare with, in the same result.
+        args = {k: v for k, v in locals().items() if k in QUERY_ARGS}
+        baseline = query_stats(**{**args, "similar_to": None})
+        lines = baseline.describe().splitlines()
+        shown = [line.strip() for line in lines[1:] if not line.strip().startswith("note:")]
+        count = len(baseline.games)
+        notes.append(f"For comparison, all {count} game{'s' if count != 1 else ''} without this filter: "
+                     + "; ".join(shown))
     scope = " with clutch time" if clutch else " with on-floor time" if on_floor else ""
     result = QueryResult(subject=subject, subject_type=subject_type, filters=filters,
                          on_floor=on_floor, scope=scope, notes=notes)
@@ -548,6 +574,46 @@ def query_stats(
             if summary.total is not None:
                 summary.total = round(summary.total, 2)
     return result
+
+
+QUERY_ARGS = tuple(inspect.signature(query_stats).parameters)  # to repeat a query without one filter
+SIMILAR_FEW_GAMES = 5  # under this many games against the similar teams, say it's a small sample
+
+
+def _similar_opponents(conn, similar_to, subject_type, subject_id, season, phase, competition):
+    """The Similarity for a similar_to filter (see query_stats)."""
+    from analysis.similar import similar_teams
+
+    if season is None:
+        rows = conn.execute(
+            """SELECT MAX(s.name) FROM seasons s JOIN games g ON g.season_id = s.id
+               JOIN competitions c ON c.id = s.competition_id WHERE c.source_competition_id = ?""",
+            (COMPETITIONS[competition],)).fetchone()
+        season = rows[0]
+    if subject_type == "team":
+        exclude = {subject_id}
+    else:  # the teams he played for that season: he can't play against them
+        exclude = {team_id for (team_id,) in conn.execute(
+            """SELECT DISTINCT ga.team_id FROM game_appearances ga JOIN games g ON g.id = ga.game_id
+               JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+               WHERE ga.player_id = ? AND s.name = ? AND c.source_competition_id = ?""",
+            (subject_id, season, COMPETITIONS[competition]))}
+    stats = [(s["stat"], s.get("side") or "team") for s in similar_to.get("stats") or []]
+    return similar_teams(similar_to.get("team"), stats, season, competition=competition, phase=phase,
+                         count=similar_to.get("count") or 5, exclude=exclude)
+
+
+def _similar_notes(similarity, subject, game_rows):
+    notes = [f"Teams like {similarity.describe()}. Closest first, from {similarity.season} to date."]
+    opponents = {row[2] for row in game_rows}
+    if similarity.reference_excluded:
+        notes.append(f"{similarity.reference.team} is {subject}'s own team, so only the similar teams count.")
+    elif similarity.reference.team not in opponents:
+        notes.append(f"{subject} has no games against {similarity.reference.team} in these games.")
+    if len(game_rows) < SIMILAR_FEW_GAMES:
+        notes.append(f"SMALL SAMPLE: only {len(game_rows)} game{'s' if len(game_rows) != 1 else ''} "
+                     "against these teams.")
+    return notes
 
 
 def _pbp_values(conn, subject_type, subject_id, game_ids, stats, clutch, with_names, without_names,
