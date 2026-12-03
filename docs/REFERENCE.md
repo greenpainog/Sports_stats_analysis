@@ -119,6 +119,26 @@ counts either team, so teammates too). `seasons` takes several seasons at once, 
 {"stats": ["points"], "player": "Mitoglou", "against_player": "Milutinov",
  "seasons": ["2025-26", "2026-27"]}
 ```
+`similar_to` keeps only games against a team and the teams most like it on 1-4 team stats
+(`side: "opponent"` for what a team allows). Code picks them, not the LLM
+([`analysis/similar.py`](../analysis/similar.py)):
+
+```json
+{"stats": ["fg3_attempted"], "player": "Carlik Jones", "season": "2026-27",
+ "similar_to": {"team": "Virtus", "stats": [{"stat": "pace"},
+                                            {"stat": "fg3_attempted", "side": "opponent"}]}}
+```
+
+- **How "like" is measured:** every team gets its value for each stat (the query's season to
+  date; with no season, the latest loaded one). Each gap to the named team is divided by that
+  stat's standard deviation across the league, so a stat with a wide spread doesn't decide alone,
+  and the gaps are combined into one distance. The `count` closest teams (default 5, 2-10) count,
+  plus the named team itself.
+- **Never picked:** a team subject itself, and a player's own teams that season.
+- **The notes say:** the teams with their numbers, closest first; when the subject hasn't played
+  the named team in these games; SMALL SAMPLE under 5 games; and the same query without
+  `similar_to`, for comparison.
+
 `/ask` builds these from questions like "Panathinaikos turnovers when Nunn is out vs playing".
 
 **This season by default.** `/rankings`, `/matchup`, `/player-rankings`, `/player-profile` and
