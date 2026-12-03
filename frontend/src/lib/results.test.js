@@ -101,6 +101,24 @@ describe('comparison and ranking tables', () => {
     expect(table.rows[0]).toMatchObject({ rank: 1, name: 'Tj Shorts', values: { team: 'Valencia Basket', assists: '5.9' } })
     expect(rankingHeadline('player_rankings', players, '')).toBe('Tj Shorts (Valencia Basket) leads in assists with 5.9 per game.')
   })
+  it('flags small-sample lineups and says so in the headline', () => {
+    const lineups = {
+      team: 'Real Madrid', size: 5, sort: 'net_rating', order: 'highest', filters: {}, games: 14, lineup_count: 217,
+      notes: [], answer: '',
+      lineups: [
+        { players: ['A', 'B'], games: 1, minutes: 0.8, points_for: 5, points_against: 2, plus_minus: 3,
+          net_per_40: 144, possessions: 0.5, off_rating: 1000, def_rating: 400, net_rating: 600, small_sample: true },
+        { players: ['C', 'D'], games: 9, minutes: 52.5, points_for: 110, points_against: 112, plus_minus: -2,
+          net_per_40: -1.52, possessions: 100, off_rating: 110, def_rating: 112, net_rating: -2, small_sample: false },
+      ],
+    }
+    const table = rankingTable('lineups', lineups)
+    expect(table.rows[0]).toMatchObject({ name: 'A · B', flag: 'Small sample', values: { minutes: '0.8', plus_minus: '+3' } })
+    expect(table.rows[1]).toMatchObject({ flag: null, values: { net_per_40: '-1.5', net_rating: '-2' } })
+    expect(rankingHeadline('lineups', lineups, '')).toBe('Real Madrid 5-man lineups by net rating, highest first, '
+      + 'over 14 games (217 different lineups played together). 1 of the 2 shown played under 40 minutes together '
+      + '(small samples).')
+  })
   it('falls back to the first line of the text answer', () => {
     expect(rankingHeadline('lineups', null, 'Real Madrid lineups:\n1. ...')).toBe('Real Madrid lineups')
   })

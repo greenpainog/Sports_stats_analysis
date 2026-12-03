@@ -4,7 +4,7 @@ import { formatAverage, formatNumber, leagueName, longLabel, shortLabel, summary
 
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
-export const formatDate = (iso) => (iso ? DATE.format(new Date(iso)) : 'â€“')
+export const formatDate = (iso) => (iso ? DATE.format(new Date(iso)) : '–')
 
 /** The games table of a QueryResponse: one row per game, then Average and Total rows. */
 export function gamesTable(result) {
@@ -18,7 +18,7 @@ export function gamesTable(result) {
       date: formatDate(game.start_time),
       at: game.venue === 'away' ? '@' : 'vs',
       opponent: game.opponent,
-      result: scored ? `${won ? 'W' : 'L'} ${game.team_score}-${game.opponent_score}` : 'â€“',
+      result: scored ? `${won ? 'W' : 'L'} ${game.team_score}-${game.opponent_score}` : '–',
       won,
       values: Object.fromEntries(stats.map((stat) => [stat, formatNumber(game.values[stat])])),
     }
@@ -121,22 +121,45 @@ export function rankingTable(kind, result) {
     return {
       columns: [{ key: 'value', label: 'VALUE' }, { key: 'rank', label: `RANK / ${result.ranked_count}` }],
       rows: result.stats.map((s) => ({
-        rank: null, name: longLabel(s), values: { value: formatNumber(p.values[s]), rank: p.ranks[s] ?? 'â€“' },
+        rank: null, name: longLabel(s), values: { value: formatNumber(p.values[s]), rank: p.ranks[s] ?? '–' },
       })),
     }
   }
   if (kind === 'lineups') {
     return {
-      columns: [{ key: 'minutes', label: 'MIN' }, { key: 'plus_minus', label: '+/-' },
-        { key: 'net_per_40', label: '+/- /40' }, { key: 'net_rating', label: 'NRTG' }],
+      columns: [{ key: 'games', label: 'GP' }, { key: 'minutes', label: 'MIN', title: 'Minutes together' },
+        { key: 'plus_minus', label: '+/-' }, { key: 'net_per_40', label: '+/- /40', title: 'Plus-minus per 40 minutes' },
+        { key: 'net_rating', label: 'NRTG', title: 'Net rating per 100 possessions' }],
       rows: result.lineups.map((l, i) => ({
-        rank: i + 1, name: l.players.join(' Â· ') + (l.small_sample ? ' *' : ''),
-        values: { minutes: formatNumber(l.minutes), plus_minus: l.plus_minus,
-          net_per_40: formatNumber(l.net_per_40), net_rating: formatNumber(l.net_rating) },
+        rank: i + 1, name: l.players.join(' · '),
+        flag: l.small_sample ? 'Small sample' : null,
+        values: { games: l.games, minutes: formatAverage(l.minutes), plus_minus: signed(l.plus_minus),
+          net_per_40: signed(l.net_per_40), net_rating: signed(l.net_rating) },
       })),
     }
   }
   return null
+}
+
+/** "+3", "-4.5", "0" for plus-minus style numbers. */
+export function signed(value) {
+  if (value === null || value === undefined) return '–'
+  const text = formatNumber(value)
+  return value > 0 ? `+${text}` : text
+}
+
+/** The answer box sentence for a lineups answer, with the small-sample warning. */
+export function lineupsHeadline(result) {
+  const shown = result.lineups.length
+  const small = result.lineups.filter((l) => l.small_sample).length
+  const by = { net_rating: 'net rating', net_per_40: 'plus-minus per 40 minutes', plus_minus: 'plus-minus',
+    minutes: 'minutes together', off_rating: 'offensive rating', def_rating: 'defensive rating' }[result.sort] ?? result.sort
+  const first = result.order === 'lowest' ? 'lowest' : 'highest'
+  let text = `${result.team} ${result.size}-man lineups by ${by}, ${first} first, over ${result.games} games ` +
+    `(${result.lineup_count} different lineups played together).`
+  if (small === shown && shown) text += ` All ${shown} shown played under 40 minutes together, so these are small samples.`
+  else if (small) text += ` ${small} of the ${shown} shown played under 40 minutes together (small samples).`
+  return text
 }
 
 function fmt(stats, values) {
@@ -157,5 +180,6 @@ export function rankingHeadline(kind, result, message) {
     const per = result.per === 'game' ? ' per game' : ''
     return `${top.team} leads in ${longLabel(stat)} with ${formatNumber(top.values[stat])}${per}.`
   }
+  if (kind === 'lineups' && result?.lineups) return lineupsHeadline(result)
   return firstLine(message)
 }

@@ -24,7 +24,7 @@ defineProps({
         <tbody>
           <tr v-for="(row, i) in rows" :key="i">
             <td v-if="showRank" class="rank">{{ row.rank ?? '' }}</td>
-            <td class="name">{{ row.name }}</td>
+            <td class="name">{{ row.name }}<span v-if="row.flag" class="flag">{{ row.flag }}</span></td>
             <td v-for="c in columns" :key="c.key" :class="{ text: c.text }">{{ row.values[c.key] }}</td>
           </tr>
         </tbody>
@@ -49,6 +49,17 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); cursor: default; }
 th.name, td.name, .text { text-align: left; }
 td.name { color: var(--accent); font-weight: 500; }
 .rank { width: 1%; color: var(--muted); text-align: left; }
+.flag {
+  margin-left: 10px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--warn);
+  background: var(--warn-soft);
+}
 tbody tr { border-top: 1px solid var(--border); }
 tfoot tr { border-top: 1px solid var(--border); font-weight: 600; }
 tfoot td.name { color: var(--text); }

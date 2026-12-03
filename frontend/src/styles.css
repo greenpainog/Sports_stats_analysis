@@ -16,6 +16,8 @@
   --win: #17784f;
   --loss: #b0413e;
   --disabled: #9aa9a2;
+  --warn: #8a5a00;            /* small-sample badges */
+  --warn-soft: #fbedc8;
   --shadow: 0 1px 3px rgb(16 32 25 / 0.08);
 }
 
@@ -34,6 +36,8 @@
   --win: #3cc489;
   --loss: #e0716c;
   --disabled: #51645b;
+  --warn: #f2c46b;
+  --warn-soft: #3d3216;
   --shadow: none;
 }
 
