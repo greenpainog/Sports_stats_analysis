@@ -235,6 +235,10 @@ groups or 5-man lineups, ranked by how they did on the floor together (`analysis
 - **No minimum-minutes cutoff.** Every group that shared the floor is listed. Groups under 40
   minutes together are flagged `small_sample` (`[SMALL SAMPLE ...]` in the text): a +4 in 3
   minutes is +53 per 40 and says little.
+- **Real minutes first.** Groups with at least 40 (duos), 25 (trios), 15 (4-man) or 10 (5-man)
+  minutes together are ranked first and the shorter ones follow, each part in the asked order, so
+  "best lineup" isn't a 1-minute fluke. A note says so when it changes the order. Sorting by
+  `minutes` has no such split.
 - **Possessions** per stint are estimated from its events with the team formula
   (FGA - OREB + TOV + 0.44 * FTA, both teams averaged; `stints.own_possessions` and
   `opponent_possessions`). Summed over a game they equal the box-score estimate in all 2,390

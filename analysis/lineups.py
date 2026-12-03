@@ -11,6 +11,12 @@ listed, and the ones under SMALL_SAMPLE_MINUTES are flagged as small samples
 so the reader can judge them. A +12 in 3 minutes is +160 per 40 (and about
 +200 per 100 possessions), which says little.
 
+So that "best" isn't a list of 1-minute flukes, groups with at least
+RANKED_FIRST_MINUTES[size] minutes together are ranked first and the shorter
+ones follow, each part in the asked order. Five-man lineups split time far
+more than duos (a team can use 200+ of them in 14 games), so the bar is lower
+for bigger groups. Sorting by minutes itself needs no such split.
+
 Net rating is points scored minus allowed per 100 possessions together, with
 possessions estimated from the events in those stints (FGA - OREB + TOV +
 0.44 * FTA, averaged over both teams, as for whole teams). It is the default
@@ -26,6 +32,7 @@ from database.aliases import resolve_player, resolve_team
 from database.db import get_connection
 
 SMALL_SAMPLE_MINUTES = 40  # less than one full game together
+RANKED_FIRST_MINUTES = {2: 40, 3: 25, 4: 15, 5: 10}  # by group size: ranked ahead of the shorter groups
 SORTS = ("net_rating", "off_rating", "def_rating", "net_per_40", "plus_minus", "minutes",
          "points_for_per_40", "points_against_per_40")
 SORT_LABELS = {
@@ -214,8 +221,24 @@ def lineup_rankings(team, size=2, season=None, seasons=None, competition="eurole
 
     lineups = [Lineup(ordered(group), len(games), seconds / 60, scored, allowed, possessions)
                for group, (games, seconds, scored, allowed, possessions) in totals.items() if seconds > 0]
-    sign = -1 if order == "highest" else 1
-    # A group with no possessions has no rating: it goes last.
-    lineups.sort(key=lambda l: (l.sort_value(sort) is None, sign * (l.sort_value(sort) or 0), -l.minutes))
+    lineups, bar = rank(lineups, size, sort, order)
+    shown = lineups[:limit]
+    enough = sum(l.minutes >= bar for l in lineups) if bar is not None else 0
+    if 0 < enough < len(lineups):  # the split changed the order
+        notes.append(f"Lineups with {bar}+ minutes together ({enough} of {len(lineups)}) are ranked first; "
+                     "shorter ones follow them.")
     return LineupResult(team=team_name, size=size, sort=sort, order=order, filters=filters, games=len(game_ids),
-                        lineup_count=len(lineups), lineups=lineups[:limit], notes=notes)
+                        lineup_count=len(lineups), lineups=shown, notes=notes)
+
+
+def rank(lineups, size, sort, order):
+    """Sort lineups by `sort`, groups with RANKED_FIRST_MINUTES[size]+ minutes first.
+
+    Returns (sorted lineups, the minutes bar used, or None when sorting by minutes).
+    """
+    sign = -1 if order == "highest" else 1
+    bar = None if sort == "minutes" else RANKED_FIRST_MINUTES[size]
+    # A group with no possessions has no rating: it goes last within its part.
+    lineups = sorted(lineups, key=lambda l: (bar is not None and l.minutes < bar, l.sort_value(sort) is None,
+                                             sign * (l.sort_value(sort) or 0), -l.minutes))
+    return lineups, bar

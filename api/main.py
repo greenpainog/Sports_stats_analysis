@@ -214,8 +214,9 @@ def profile(spec: PlayerProfileSpec, all_seasons: bool = ALL_SEASONS):
 def lineups(spec: LineupSpec, all_seasons: bool = ALL_SEASONS):
     """A team's duos, trios or 5-man lineups ranked by plus-minus per 40 minutes together (or another sort).
 
-    No minimum-minutes cutoff: every group that shared the floor is listed, and
-    groups under 40 minutes together are flagged small_sample.
+    No minimum-minutes cutoff: every group that shared the floor is listed. Groups with
+    enough minutes together (40 for duos down to 10 for 5-man lineups) are ranked first,
+    and groups under 40 minutes together are flagged small_sample.
     """
     return lineups_spec(this_season_by_default(spec, all_seasons))
 
