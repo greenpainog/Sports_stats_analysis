@@ -201,7 +201,8 @@ TOOLS = {tool.name: tool for tool in (
          "A team's duos (size 2), trios (3) or 5-man lineups ranked by how they did on the floor together: "
          "net rating per 100 possessions by default ('best duo', 'net rating'), or sort by off_rating, def_rating "
          "(order lowest = best defense), net_per_40, plus_minus or minutes ('most used'). with_players keeps only groups with those players "
-         "('best duo with X'). No minutes cutoff: groups under 40 minutes together are marked SMALL SAMPLE."),
+         "('best duo with X'). No minutes cutoff: groups with enough minutes together (40 for duos, "
+         "10 for 5-man lineups) are ranked first, shorter ones after them; groups under 40 minutes are marked SMALL SAMPLE."),
     Tool("resolve_name", ResolveNameArgs, resolve_name,
          "Check what a team or player name refers to, or list candidates when it is ambiguous."),
     Tool("team_roster", TeamRosterArgs, team_roster,
