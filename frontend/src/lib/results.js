@@ -1,0 +1,161 @@
+// Turn API answers into what the results page shows: a headline sentence and tables.
+// Everything here is plain functions (no Vue), so it is easy to test.
+import { formatAverage, formatNumber, leagueName, longLabel, shortLabel, summaryAverage, summaryTotal } from './stats.js'
+
+const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+export const formatDate = (iso) => (iso ? DATE.format(new Date(iso)) : 'â€“')
+
+/** The games table of a QueryResponse: one row per game, then Average and Total rows. */
+export function gamesTable(result) {
+  const stats = Object.keys(result.summary)
+  const columns = stats.map((stat) => ({ key: stat, label: shortLabel(stat), title: longLabel(stat) }))
+  const rows = result.games.map((game) => {
+    const scored = game.team_score !== null && game.opponent_score !== null
+    const won = scored && game.team_score > game.opponent_score
+    return {
+      id: game.game_id,
+      date: formatDate(game.start_time),
+      at: game.venue === 'away' ? '@' : 'vs',
+      opponent: game.opponent,
+      result: scored ? `${won ? 'W' : 'L'} ${game.team_score}-${game.opponent_score}` : 'â€“',
+      won,
+      values: Object.fromEntries(stats.map((stat) => [stat, formatNumber(game.values[stat])])),
+    }
+  })
+  const footer = [
+    { label: 'Average', values: Object.fromEntries(stats.map((s) => [s, summaryAverage(result.summary[s])])) },
+    { label: 'Total', values: Object.fromEntries(stats.map((s) => [s, summaryTotal(result.summary[s])])) },
+  ]
+  return { columns, rows, footer }
+}
+
+/** A comparison ("with X vs without X", "home vs away"): one row per side, its averages. */
+export function comparisonTable(result) {
+  const stats = Object.keys(result.summary)
+  return {
+    columns: [{ key: 'games', label: 'GP' }, ...stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+    rows: result.comparison.map((side) => ({
+      rank: null, name: side.label,
+      values: { games: side.result.games.length,
+        ...Object.fromEntries(stats.map((s) => [s, summaryAverage(side.result.summary[s])])) },
+    })),
+  }
+}
+
+/** One phrase per stat: "17.2 points per game", "35.3% three-point percentage (6/17)", "a 2-1 record". */
+export function statPhrase(stat, s) {
+  if (!s) return null
+  if (s.wins !== null && s.wins !== undefined) return `a ${s.wins}-${s.losses} record`
+  if (s.pct !== null && s.pct !== undefined) {
+    const shots = s.made !== null && s.made !== undefined ? ` (${formatNumber(s.made)}/${formatNumber(s.attempted)})` : ''
+    return `${formatAverage(s.pct)}% ${longLabel(stat)}${shots}`
+  }
+  if (s.per_game !== null && s.per_game !== undefined) return `${formatAverage(s.per_game)} ${longLabel(stat)} per game`
+  if (s.value !== null && s.value !== undefined) return `${formatAverage(s.value)} ${longLabel(stat)}`
+  return null
+}
+
+/** "a, b and c" */
+export function joinAnd(parts) {
+  if (parts.length <= 1) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+}
+
+/** The span of games in words, from the spec: "over the last 5 games against Real Madrid at home". */
+export function spanWords(spec, games) {
+  const parts = []
+  parts.push(spec?.last_n ? `over the last ${spec.last_n} games` : `over ${games} game${games === 1 ? '' : 's'}`)
+  if (spec?.opponent) parts.push(`against ${spec.opponent}`)
+  if (spec?.venue === 'home') parts.push('at home')
+  if (spec?.venue === 'away') parts.push('on the road')
+  if (spec?.season) parts.push(`in ${spec.season}`)
+  if (spec?.competition && spec.competition !== 'euroleague') parts.push(`in the ${leagueName(spec.competition)}`)
+  return parts.join(' ')
+}
+
+/** The sentence in the answer box for a single-subject answer, e.g.
+ * "Carlik Jones had 17.2 points per game and a 2-1 record over the last 5 games." */
+export function headline(result, spec) {
+  const phrases = Object.entries(result.summary).map(([stat, s]) => statPhrase(stat, s)).filter(Boolean)
+  if (!phrases.length) return `${result.subject}: no matching games.`
+  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length)}.`
+}
+
+/** The first line of the API's own text answer (the rest is the table). */
+export const firstLine = (text) => (text || '').split('\n')[0].replace(/:$/, '')
+
+/** A ranking answer as a table. Returns null for kinds shown as text only. */
+export function rankingTable(kind, result) {
+  if (!result) return null
+  if (kind === 'player_rankings') {
+    return {
+      columns: [{ key: 'team', label: 'TEAM', text: true }, { key: 'games', label: 'GP' },
+        ...result.stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+      rows: result.players.map((p, i) => ({
+        rank: p.ranks[result.stats[0]] ?? i + 1, name: p.player,
+        values: { team: p.team, games: p.games, ...fmt(result.stats, p.values) },
+      })),
+    }
+  }
+  if (kind === 'team_rankings') {
+    return {
+      columns: [{ key: 'games', label: 'GP' }, ...result.stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+      rows: result.teams.map((t, i) => ({
+        rank: t.ranks[result.stats[0]] ?? i + 1, name: t.team, values: { games: t.games, ...fmt(result.stats, t.values) },
+      })),
+    }
+  }
+  if (kind === 'matchup') {
+    return {
+      columns: [{ key: 'games', label: 'GP' }, ...result.stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+      rows: [result.team_a, result.team_b].map((t) => ({
+        rank: null, name: t.team,
+        values: { games: t.games, ...Object.fromEntries(result.stats.map((s) =>
+          [s, `${formatNumber(t.values[s])}${t.ranks[s] ? ` (${t.ranks[s]})` : ''}`])) },
+      })),
+    }
+  }
+  if (kind === 'player_profile') {
+    const p = result.player
+    return {
+      columns: [{ key: 'value', label: 'VALUE' }, { key: 'rank', label: `RANK / ${result.ranked_count}` }],
+      rows: result.stats.map((s) => ({
+        rank: null, name: longLabel(s), values: { value: formatNumber(p.values[s]), rank: p.ranks[s] ?? 'â€“' },
+      })),
+    }
+  }
+  if (kind === 'lineups') {
+    return {
+      columns: [{ key: 'minutes', label: 'MIN' }, { key: 'plus_minus', label: '+/-' },
+        { key: 'net_per_40', label: '+/- /40' }, { key: 'net_rating', label: 'NRTG' }],
+      rows: result.lineups.map((l, i) => ({
+        rank: i + 1, name: l.players.join(' Â· ') + (l.small_sample ? ' *' : ''),
+        values: { minutes: formatNumber(l.minutes), plus_minus: l.plus_minus,
+          net_per_40: formatNumber(l.net_per_40), net_rating: formatNumber(l.net_rating) },
+      })),
+    }
+  }
+  return null
+}
+
+function fmt(stats, values) {
+  return Object.fromEntries(stats.map((s) => [s, formatNumber(values[s])]))
+}
+
+/** The answer box sentence for a ranking answer. */
+export function rankingHeadline(kind, result, message) {
+  if (kind === 'player_rankings' && result?.players?.length) {
+    const top = result.players[0]
+    const stat = result.stats[0]
+    const per = result.per === 'game' ? ' per game' : ''
+    return `${top.player} (${top.team}) leads in ${longLabel(stat)} with ${formatNumber(top.values[stat])}${per}.`
+  }
+  if (kind === 'team_rankings' && result?.teams?.length) {
+    const top = result.teams[0]
+    const stat = result.stats[0]
+    const per = result.per === 'game' ? ' per game' : ''
+    return `${top.team} leads in ${longLabel(stat)} with ${formatNumber(top.values[stat])}${per}.`
+  }
+  return firstLine(message)
+}

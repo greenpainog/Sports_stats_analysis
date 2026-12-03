@@ -1,0 +1,55 @@
+<!-- A stats table: optional rank and name columns, one column per stat, optional
+     Average/Total rows at the bottom. Scrolls sideways on small screens. -->
+<script setup>
+defineProps({
+  columns: { type: Array, required: true },      // [{ key, label, title? }]
+  rows: { type: Array, required: true },         // [{ rank?, name?, values: { key: text } }]
+  footer: { type: Array, default: () => [] },    // [{ label, values }]
+  nameLabel: { type: String, default: 'NAME' },
+  showRank: { type: Boolean, default: true },
+})
+</script>
+
+<template>
+  <div class="card table-card">
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th v-if="showRank" class="rank" />
+            <th class="name">{{ nameLabel }}</th>
+            <th v-for="c in columns" :key="c.key" :title="c.title" :class="{ text: c.text }">{{ c.label }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, i) in rows" :key="i">
+            <td v-if="showRank" class="rank">{{ row.rank ?? '' }}</td>
+            <td class="name">{{ row.name }}</td>
+            <td v-for="c in columns" :key="c.key" :class="{ text: c.text }">{{ row.values[c.key] }}</td>
+          </tr>
+        </tbody>
+        <tfoot v-if="footer.length">
+          <tr v-for="f in footer" :key="f.label">
+            <td v-if="showRank" class="rank" />
+            <td class="name">{{ f.label }}</td>
+            <td v-for="c in columns" :key="c.key">{{ f.values[c.key] }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.table-card { padding: 6px 0; overflow: hidden; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 12px; text-align: right; white-space: nowrap; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); cursor: default; }
+th.name, td.name, .text { text-align: left; }
+td.name { color: var(--accent); font-weight: 500; }
+.rank { width: 1%; color: var(--muted); text-align: left; }
+tbody tr { border-top: 1px solid var(--border); }
+tfoot tr { border-top: 1px solid var(--border); font-weight: 600; }
+tfoot td.name { color: var(--text); }
+</style>
