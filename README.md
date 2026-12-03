@@ -276,6 +276,8 @@ python -m pytest
 - **Filters:**
   - opponent; home, away or neutral; last N games
   - opponents over .500 *as of that game's date*
+  - opponents like a team on the stats you name ("against teams like Virtus in pace and threes
+    allowed"): code picks the 5 closest teams, names them and shows the all-games number next to it
   - with, without or against a player (whole games)
   - teammates on the floor or on the bench at the same time ("Campazzo's +/- on the court with
     Tavares"): minutes, plus-minus, net/offensive/defensive rating per 100 possessions, the team's

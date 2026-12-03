@@ -32,6 +32,8 @@ from api.models import (
     PlayerThreshold,
     QuerySpec,
     RankingSpec,
+    SimilarStat,
+    SimilarTo,
     Venue,
 )
 from database.db import get_connection
@@ -57,7 +59,14 @@ LLMPlayerThreshold = create_model(
 # competition is optional for the LLM: null = not set, so a compare side
 # inherits the question's league instead of the model having to repeat it
 # (and a forced "euroleague" on a side silently overriding a Greek question).
+LLMSimilarStat = create_model(
+    "LLMSimilarStat", __config__=ConfigDict(extra="forbid"),
+    **_llm_fields(SimilarStat, side=Optional[Literal["team", "opponent"]]))
+LLMSimilarTo = create_model(
+    "LLMSimilarTo", __config__=ConfigDict(extra="forbid"),
+    **_llm_fields(SimilarTo, stats=list[LLMSimilarStat], count=Optional[int]))
 _THRESHOLD = {"player_threshold": Optional[LLMPlayerThreshold],
+              "similar_to": Optional[LLMSimilarTo],
               "competition": Optional[Literal["euroleague", "eurocup", "greek_league"]]}
 LLMCompareSide = create_model(
     "LLMCompareSide", __config__=ConfigDict(extra="forbid"), **_llm_fields(CompareSide, **_THRESHOLD)
@@ -227,6 +236,7 @@ How to fill the spec:
 - "at home" -> venue "home"; "on the road"/"away" -> venue "away".
 - "against <team>" or "<subject> vs <team>" -> opponent. For a team question like "Panathinaikos rebounds vs Zalgiris", the subject is the first team and the other is the opponent.
 - "against teams over .500"/"winning teams"/"teams with a winning record" -> opponent_over_500 true.
+- "against teams like <team>"/"teams similar to <team>"/"teams that play like <team>"/"opponents ranked about the same as <team> in <stats>" -> similar_to {{team, stats, count}}: team is the named team as written; stats are what "like" means, each {{stat, side}} with side "opponent" for what a team allows ("allows", "gives up", "lets opponents take") and "team" for its own numbers; "tempo"/"speed of play" is pace. count null (5 teams) unless a number is given. With no stats named, use [pace, off_rating, def_rating], all side "team". E.g. "Hifi assists against teams like Virtus in pace and threes allowed" -> player "Hifi", stats [assists], similar_to {{team "Virtus", stats [{{stat "pace", side "team"}}, {{stat "fg3_attempted", side "opponent"}}], count null}}. The result already includes the number over all games, so no compare is needed for "vs his average".
 - "when X doesn't play"/"without X" -> without_player; "with X"/"when X plays" -> with_player.
 - ON THE FLOOR / ON THE COURT at the same time -> on_floor_with (teammates also on the floor) and on_floor_without (teammates on the bench), both lists: "on the floor with X", "on the court together", "shares the court with X", "in the lineup with X", "minutes together", "+/- when both are on the floor", "with X on the bench". Only explicit floor, court, lineup, bench or minutes-together wording; every other way of saying two players played together or apart ("with X", "when X plays", "alongside X", "teamed with X", "without X", "when X sits/is out") is game-level: with_player/without_player. A team subject works too ("Bayern with A and B on the court together" -> team "Bayern", on_floor_with ["A", "B"]). With on-floor filters: "+/-"/"plus-minus" -> plus_minus; the team's "points scored"/"points allowed" in that time -> points_for/points_against; "minutes together"/"how much they play together" -> minutes; "net rating" -> [minutes, plus_minus, net_rating]; "offensive rating"/"defensive rating" -> off_rating/def_rating; "possessions"/"pace" -> possessions (its per 40 minutes is the pace); "how they do" or no stat named -> [minutes, plus_minus, points_for, points_against]. The subject's own box-score stats in that time work too ("Hifi's points and assists when Theis is on the court" -> stats [points, assists], on_floor_with ["Theis"]).
 - Clutch time -> clutch true: "in the clutch", "clutch time", "crunch time", "late in close games", "last 5 minutes of close games". It is the last 5 minutes of the 4th quarter or overtime with the score within 5. Stats are the usual ones (points, fg_pct, fg3_pct, ft_pct, assists, turnovers, rebounds, ...) plus plus_minus, points_for/points_against for a team's points scored/allowed; "how good is X in the clutch" or no stat named -> [points, fg_pct, plus_minus] for a player, [points_for, points_against, win_pct] for a team ("record in clutch games" -> win_pct). Plain "close games" with no late/clutch wording is not clutch.

@@ -69,6 +69,11 @@ def _resolve_names(data):
     if threshold:
         match = resolve_player(threshold["player"])
         threshold["player"] = match.id if match.status == "match" else threshold["player"]
+    similar = data.get("similar_to")
+    if similar:
+        match = resolve_team(similar["team"])
+        similar["team"] = match.id if match.status == "match" else similar["team"]
+        similar["stats"] = sorted(similar["stats"], key=lambda s: (s["stat"], s["side"]))
     return data
 
 
