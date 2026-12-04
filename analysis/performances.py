@@ -1,0 +1,131 @@
+"""Notable performances: the best single-game player lines of a league's latest round.
+
+The latest round is the round of the newest loaded game in the competition, so
+during a round it is the one being played (e.g. "Round 15, 7 of 10 games
+played"), and in the summer it is the last round of the season just ended.
+Games without a round number (the Greek playoffs) are grouped by phase and the
+last ROUNDLESS_WINDOW instead.
+"""
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from analysis.stat_query import COMPETITIONS, QueryError
+from database.db import get_connection
+
+LEADER_STATS = ("points", "pir", "total_rebounds", "assists")  # one top list each
+LINE_STATS = (*LEADER_STATS, "minutes")  # shown on every line
+ROUNDLESS_WINDOW = timedelta(days=7)
+MAX_LIMIT = 10
+
+
+@dataclass
+class Line:
+    """One player's game."""
+    game_id: int
+    start_time: str
+    player_id: int
+    player: str
+    team_id: int
+    team: str
+    opponent_id: int
+    opponent: str
+    home: bool
+    team_score: int | None
+    opponent_score: int | None
+    stats: dict  # LINE_STATS -> value (None when the source has no value)
+
+
+@dataclass
+class RoundLeaders:
+    competition: str
+    season: str
+    phase: str
+    round_number: int | None
+    games_played: int
+    games_in_round: int | None  # None when the round's size is unknown (no round number)
+    first_game: str  # start time of the round's first played game
+    last_game: str
+    leaders: dict = field(default_factory=dict)  # LEADER_STATS -> [Line], best first
+
+
+def _round_games(conn, code):
+    """(season name, season id, phase, round number, [game ids]) of the latest round, or None."""
+    latest = conn.execute(
+        """SELECT s.name, g.season_id, g.phase, g.round_number, g.start_time
+           FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+           WHERE c.source_competition_id = ? ORDER BY g.start_time DESC, g.id DESC LIMIT 1""", (code,)).fetchone()
+    if latest is None:
+        return None
+    season, season_id, phase, round_number, start = latest
+    if round_number is not None:
+        rows = conn.execute("""SELECT id FROM games WHERE season_id = ? AND phase IS ? AND round_number = ?""",
+                            (season_id, phase, round_number)).fetchall()
+    else:
+        since = (datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ") - ROUNDLESS_WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows = conn.execute("""SELECT id FROM games WHERE season_id = ? AND phase IS ? AND round_number IS NULL
+                               AND start_time > ?""", (season_id, phase, since)).fetchall()
+    return season, season_id, phase, round_number, [r[0] for r in rows]
+
+
+def _games_still_to_play(conn, season_id, phase, round_number):
+    """Fixtures of the round that aren't loaded as games yet."""
+    return conn.execute(
+        """SELECT COUNT(*) FROM fixtures f WHERE f.season_id = ? AND f.phase IS ? AND f.round_number = ?
+           AND NOT EXISTS (SELECT 1 FROM games g WHERE g.source = f.source AND g.source_game_id = f.source_game_id)""",
+        (season_id, phase, round_number)).fetchone()[0]
+
+
+def _lines(conn, game_ids):
+    marks = ", ".join("?" * len(game_ids))
+    pivot = ", ".join(f"MAX(CASE WHEN gs.stat_name = '{s}' THEN gs.stat_value END)" for s in LINE_STATS)
+    rows = conn.execute(
+        f"""SELECT gs.game_id, g.start_time, gs.player_id, p.name, gs.team_id, t.name,
+                   g.home_team_id, ht.name, g.away_team_id, at.name, g.home_score, g.away_score, {pivot}
+            FROM game_stats gs JOIN games g ON g.id = gs.game_id
+            JOIN players p ON p.id = gs.player_id JOIN teams t ON t.id = gs.team_id
+            JOIN teams ht ON ht.id = g.home_team_id JOIN teams at ON at.id = g.away_team_id
+            WHERE gs.entity_type = 'player' AND gs.period = 'match' AND gs.game_id IN ({marks})
+              AND gs.stat_name IN ({", ".join("?" * len(LINE_STATS))})
+            GROUP BY gs.game_id, gs.player_id, gs.team_id""", [*game_ids, *LINE_STATS]).fetchall()
+    lines = []
+    for (game_id, start, player_id, player, team_id, team, home_id, home_name, away_id, away_name,
+         home_score, away_score, *values) in rows:
+        home = team_id == home_id
+        lines.append(Line(game_id, start, player_id, player, team_id, team,
+                          away_id if home else home_id, away_name if home else home_name, home,
+                          home_score if home else away_score, away_score if home else home_score,
+                          dict(zip(LINE_STATS, values))))
+    return lines
+
+
+def round_leaders(competition, limit=5):
+    """The latest round's top `limit` player games for each of LEADER_STATS, or None if no games are loaded.
+
+    Ties keep the higher PIR first, then the player's name, so the order never changes between calls.
+    """
+    if competition not in COMPETITIONS:
+        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if not 1 <= limit <= MAX_LIMIT:
+        raise QueryError(f"limit must be between 1 and {MAX_LIMIT}.")
+    conn = get_connection()
+    try:
+        found = _round_games(conn, COMPETITIONS[competition])
+        if found is None:
+            return None
+        season, season_id, phase, round_number, game_ids = found
+        to_play = None if round_number is None else _games_still_to_play(conn, season_id, phase, round_number)
+        lines = _lines(conn, game_ids)
+        starts = [s for (s,) in conn.execute(
+            f"SELECT start_time FROM games WHERE id IN ({', '.join('?' * len(game_ids))}) ORDER BY start_time",
+            game_ids)]
+    finally:
+        conn.close()
+
+    def best(stat):
+        played = [line for line in lines if line.stats[stat] is not None]
+        played.sort(key=lambda line: (-line.stats[stat], -(line.stats["pir"] or 0), line.player))
+        return played[:limit]
+
+    return RoundLeaders(competition, season, phase, round_number, len(game_ids),
+                        None if to_play is None else len(game_ids) + to_play, starts[0], starts[-1],
+                        {stat: best(stat) for stat in LEADER_STATS})

@@ -47,6 +47,9 @@ from api.models import (
     LineupsResponse,
     MatchupResponse,
     MatchupSpec,
+    Named,
+    PerformanceLine,
+    PerformancesResponse,
     PlayerProfileResponse,
     PlayerProfileSpec,
     PlayerRankingSpec,
@@ -59,6 +62,7 @@ from api.models import (
     ScheduleGame,
     ScheduleTeam,
 )
+from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.schedule import games_between
 from agent.conversations import conversation_store
 from agent.graph import build_graph, openai_llm, run as run_agent
@@ -248,6 +252,35 @@ def games(
                      away=ScheduleTeam(id=g.away_team_id, name=g.away_team))
         for g in found])
 
+
+
+@app.get(
+    "/performances",
+    response_model=PerformancesResponse,
+    responses={404: {"model": ErrorResponse, "description": "No games loaded for the league"}},
+)
+def performances(
+    competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league."),
+    limit: int = Query(5, ge=1, le=MAX_LIMIT, description="Players per list."),
+):
+    """The latest round's best single-game lines: points, PIR, rebounds and assists.
+
+    The latest round is the round of the league's newest loaded game, so while a
+    round is being played it is that round, partly played (games_played of
+    games_in_round).
+    """
+    found = round_leaders(competition, limit)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No {competition} games are loaded.")
+    return PerformancesResponse(
+        **{k: v for k, v in vars(found).items() if k != "leaders"},
+        leaders={stat: [PerformanceLine(
+            game_id=line.game_id, start_time=line.start_time, home=line.home, stats=line.stats,
+            team_score=line.team_score, opponent_score=line.opponent_score,
+            player=Named(id=line.player_id, name=line.player),
+            team=Named(id=line.team_id, name=line.team),
+            opponent=Named(id=line.opponent_id, name=line.opponent)) for line in lines]
+            for stat, lines in found.leaders.items()})
 
 @lru_cache
 def get_llm():
