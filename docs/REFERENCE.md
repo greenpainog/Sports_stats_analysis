@@ -303,6 +303,21 @@ app doesn't start. Without the setting nothing is downloaded.
 `GET /health` returns `{"status": "ok", "latest_games": {"EuroLeague": "2026-11-25", ...}}`:
 the date of each competition's newest game, to see at a glance whether the data is current.
 
+**Scores calendar.** `GET /games?start=...&end=...&competition=...` lists every game starting in
+`[start, end)`, played or not, sorted by start time (`analysis/schedule.py`). `start` and `end`
+are ISO date-times (UTC unless they carry an offset, so a browser can ask for its own local day);
+at most 62 days at a time. `competition` is `euroleague`, `eurocup` or `greek_league`, or left out
+for all three. Each game has its teams (`home`/`away`: id and name), `round_number`, `phase`,
+`venue` (fixtures only), and a `status`:
+- `final`: in `games`, with `home_score`/`away_score` and `game_id` (for a box score later);
+- `scheduled`: not started yet;
+- `in_progress`: started under 3 hours ago (there are no live scores, only the final one);
+- `awaiting_result`: should be over, and loads with the next daily update.
+
+`time_confirmed: false` means the schedule gives only the day (later Greek rounds, or a Euroleague
+time not confirmed yet): `start_time` is then a placeholder (noon in Athens for Greek games), so
+show the date with "time TBA". A bad range gets a 400 with the reason.
+
 ## Layout
 
 | Path | What it holds |
@@ -330,6 +345,13 @@ coaches (with their team) and referees.
 `database.repositories.save_game_bundle()` saves one game with all of its stats in a single
 transaction, and re-saving the same game updates rows instead of duplicating them.
 The older `matches` / `team_match_stats` tables remain so the current CLI keeps working.
+
+**Fixtures** (`fixtures`, `ingestion/fixtures.py`) are games the schedules list that aren't in
+`games` yet: upcoming ones, and finished ones still waiting to load. They live in their own table
+because every stat query assumes a row in `games` was played. `source_game_id` is the id the game
+gets in `games` once loaded (`E2026-137` for the Euroleague, the esake `idgame` for the Greek
+league), so `/games` never lists a game twice. Each run replaces a season's fixtures per source;
+`python -m ingestion.fixtures` does it by hand.
 
 **Play-by-play and stints** (Euroleague and EuroCup). `pbp_events` has every event of a game in
 the source's order, with seconds since tip-off (`elapsed`) and the running score. A *stint* is a
@@ -402,7 +424,11 @@ copy is over 20 hours old, and loads only games that are finished and not saved 
 as finished 3 hours after its start; a Euroleague game whose header still says live is not cached
 and is tried the next day. A quiet day costs 2-3 requests. Each run logs to
 `data/logs/update-<date>.log`, including new Greek players that look like a Euroleague player
-(`REVIEW` lines: link them in `MANUAL_PLAYER_LINKS` if they are the same person). When the data changed and
+(`REVIEW` lines: link them in `MANUAL_PLAYER_LINKS` if they are the same person). Last, it saves the
+fixtures for the scores calendar: the Euroleague and EuroCup ones come from the game list it
+already downloaded (no extra requests); the Greek ones from esake's round pages, each downloaded
+once and again at most once a day while its round starts within 7 days (to catch moved games). The
+Azure upload's fingerprint includes the fixtures, so a moved game is uploaded too. When the data changed and
 the PC's `.env` has the Azure settings, it then uploads the database to Azure and restarts the app
 (see [AZURE.md](AZURE.md#keeping-the-data-current)). Exit code 1 means some games failed, 2 that
 another run was in progress, 3 that the local update worked but Azure wasn't updated. To run it every day at 10:00 (or as soon as
