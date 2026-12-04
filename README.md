@@ -291,8 +291,12 @@ adds the `X-API-Key` header itself (`SPORTS_API_KEY` from `.env`), so the key ne
 code. To point it at another API (for example the Azure one, or a different port), put `API_URL=...`
 and `API_KEY=...` in `frontend/.env.local`, which is git-ignored.
 
-The Scores page (in progress) reads `GET /games`: played games with their final score and upcoming
-fixtures from the three leagues' schedules, which the daily update saves.
+The Scores page shows one day's games, finished and upcoming, for one league or all three. The
+‹ › arrows jump to the previous or next day with games, and the calendar button opens a month view
+with a dot on each game day. Times are in your own time zone; "Time TBA" means the schedule only
+gives the date so far. It reads `GET /games`: played games with their final score, plus the
+fixtures from the three leagues' schedules, which the daily update saves. Team badges show
+initials for now. Cards don't open anything yet; later they will open the box score.
 
 ## What you can ask
 
@@ -369,4 +373,4 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
 5. LLM question → validated `QuerySpec`, with an eval set ✅
 6. Greek league and EuroCup ✅
 7. Docker ✅ · README demo ✅ · LangGraph agent for multi-step questions ✅ · Azure deployment
-8. Web app: A. layout + search ✅ · B. scores and calendar · C. league pages · D. logos and photos
+8. Web app: A. layout + search ✅ · B. scores and calendar ✅ · C. league pages · D. logos and photos

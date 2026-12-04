@@ -23,6 +23,22 @@ function failure(status, data) {
 }
 
 /**
+ * Played and scheduled games starting in [start, end) (ISO date-times), all leagues.
+ * Returns { games } or { error }.
+ */
+export async function getGames(start, end, signal) {
+  const response = await fetch(`/api/games?${new URLSearchParams({ start, end })}`, { signal })
+  let data = null
+  try {
+    data = await response.json()
+  } catch {
+    // not JSON: the API is down or the proxy could not reach it
+  }
+  if (response.status !== 200 || !Array.isArray(data?.games)) return { error: failure(response.status, data) }
+  return { games: data.games }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *
