@@ -631,3 +631,36 @@ class LineupsResponse(BaseModel):
 
 
 AskResponse.model_rebuild()  # resolve the ranking response types defined above
+
+
+# --- Scores calendar -----------------------------------------------------------
+
+class ScheduleTeam(BaseModel):
+    id: int
+    name: str
+
+
+class ScheduleGame(BaseModel):
+    competition: Competition
+    source_game_id: str = Field(description="The league's own game id.")
+    game_id: Optional[int] = Field(description="The game's id once it is loaded (played), else null.")
+    start_time: str = Field(description="Tip-off, ISO 8601 UTC.")
+    time_confirmed: bool = Field(description="False when only the day is known yet (start_time is then noon in "
+                                             "Athens that day).")
+    round_number: Optional[int]
+    phase: Optional[str]
+    venue: Optional[str] = Field(description="Arena, for scheduled games.")
+    home: ScheduleTeam
+    away: ScheduleTeam
+    home_score: Optional[int]
+    away_score: Optional[int]
+    status: Literal["final", "scheduled", "in_progress", "awaiting_result"] = Field(description=(
+        "final: played and loaded. scheduled: not started. in_progress: started under 3 hours ago (no live "
+        "scores). awaiting_result: should be over, but the result isn't loaded yet (the daily update loads it)."))
+
+
+class GamesResponse(BaseModel):
+    start: str
+    end: str
+    competition: Optional[Competition]
+    games: list[ScheduleGame]
