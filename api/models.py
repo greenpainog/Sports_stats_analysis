@@ -664,3 +664,36 @@ class GamesResponse(BaseModel):
     end: str
     competition: Optional[Competition]
     games: list[ScheduleGame]
+
+
+class Named(BaseModel):
+    """A player or team: its id here and its name."""
+    id: int
+    name: str
+
+
+class PerformanceLine(BaseModel):
+    game_id: int
+    start_time: str = Field(description="Tip-off, ISO 8601 UTC.")
+    player: Named
+    team: Named
+    opponent: Named
+    home: bool = Field(description="True when the player's team was the home team.")
+    team_score: Optional[int]
+    opponent_score: Optional[int]
+    stats: dict[str, Optional[float]] = Field(description=(
+        "points, pir, total_rebounds, assists and minutes (decimal minutes) in this game."))
+
+
+class PerformancesResponse(BaseModel):
+    competition: Competition
+    season: str
+    phase: str
+    round_number: Optional[int] = Field(description="Null for games without a round number (Greek playoffs): "
+                                                    "then the round is the phase's games of the last 7 days.")
+    games_played: int = Field(description="Games of the round loaded so far.")
+    games_in_round: Optional[int] = Field(description="Played plus scheduled games of the round; null if unknown.")
+    first_game: str = Field(description="Start of the round's first played game, ISO 8601 UTC.")
+    last_game: str = Field(description="Start of the round's latest played game, ISO 8601 UTC.")
+    leaders: dict[str, list[PerformanceLine]] = Field(description=(
+        "points, pir, total_rebounds and assists: the round's best single games, best first."))

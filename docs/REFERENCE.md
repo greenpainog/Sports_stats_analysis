@@ -318,6 +318,16 @@ for all three. Each game has its teams (`home`/`away`: id and name), `round_numb
 time not confirmed yet): `start_time` is then a placeholder (noon in Athens for Greek games), so
 show the date with "time TBA". A bad range gets a 400 with the reason.
 
+**Notable performances.** `GET /performances?competition=euroleague&limit=5` gives the best
+single-game player lines of the league's latest round (`analysis/performances.py`), for the league
+pages: one list each for `points`, `pir`, `total_rebounds` and `assists`, best first (ties: higher
+PIR, then name). Each line has the player, team, opponent, `home`, both scores and the game's
+points, PIR, rebounds, assists and minutes. The latest round is the round of the newest loaded
+game, so during a round it is partly played: `games_played` of `games_in_round` (played games plus
+the round's fixtures not loaded yet). Games without a round number (the Greek playoffs) are grouped
+by phase over the last 7 days, with `round_number` and `games_in_round` null. `limit` is 1-10; a
+league with no games gets a 404.
+
 ## Layout
 
 | Path | What it holds |
