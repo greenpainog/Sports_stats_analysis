@@ -221,6 +221,7 @@ def save_game_bundle(game_data):
             "away_score": game_data.get("away_score"),
             "round_number": game_data.get("round_number"),
             "phase": game_data.get("phase"),
+            "group_name": game_data.get("group_name"),
             "is_neutral_venue": None if neutral is None else int(bool(neutral)),
         }
         if row:

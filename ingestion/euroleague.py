@@ -289,6 +289,34 @@ def _phase(schedule_game, label):
     return PHASES[code]
 
 
+def group_name(schedule_game):
+    """The regular-season group a game is in, for standings: 'A', 'B', ... in the EuroCup,
+    'Regular Season' in the Euroleague. None for other phases (their groups are playoff pairings)."""
+    if schedule_game["phaseType"]["code"] != "RS":
+        return None
+    return _clean((schedule_game.get("group") or {}).get("rawName")) or None
+
+
+def fill_group_names(conn, competition, season, download=False):
+    """Set games.group_name for loaded regular-season games that lack it, from the season's game list.
+
+    Games loaded before the column existed get it this way; returns how many were filled.
+    """
+    try:
+        games = fetch_season_games(competition, season, download=download)
+    except NotCached:
+        return 0
+    filled = 0
+    with conn:
+        for code, game in games.items():
+            group = group_name(game)
+            if group:
+                filled += conn.execute(
+                    "UPDATE games SET group_name = ? WHERE source = ? AND source_game_id = ? AND group_name IS NULL",
+                    (group, SOURCE, f"{competition}{season}-{code}")).rowcount
+    return filled
+
+
 def _is_neutral_venue(schedule_game, phase):
     """True when neither team plays at home.
 
@@ -474,6 +502,7 @@ def build_game_bundle(header, boxscore, schedule_game, competition, season, game
         "start_time": utc_start_time(schedule_game),
         "round_number": schedule_game.get("round"),
         "phase": phase,
+        "group_name": group_name(schedule_game),
         "is_neutral_venue": _is_neutral_venue(schedule_game, phase),
         "status": "live" if header.get("Live") else "finished",
         "home_score": int(header["ScoreA"]),

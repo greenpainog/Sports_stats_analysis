@@ -8,7 +8,7 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
 2. Back up the database to data/backups/ (the last 7 copies are kept).
 3. Euroleague, then EuroCup (same API): download the season's game list
    again if it is older than 20 hours, then load finished games that aren't
-   saved yet.
+   saved yet, and give games without one their standings group.
 4. Play-by-play: fetch it for Euroleague/EuroCup games that don't have it
    yet, then store their events and stints (see ingestion/play_by_play.py).
 5. Greek league: re-read the round pages (only stale ones are downloaded)
@@ -90,9 +90,12 @@ def update_euroleague(season_start, competition="E"):
     conn = db.get_connection()
     try:
         report = euroleague.ingest_new_games(competition, season_start, conn)
+        grouped = euroleague.fill_group_names(conn, competition, season_start)  # standings groups
     finally:
         conn.close()
     log.info("%s %s: %d new game(s)", name, season_start, len(report["saved"]))
+    if grouped:
+        log.info("  set the standings group of %d game(s)", grouped)
     for code, teams in report["saved"]:
         log.info("  saved game %s: %s", code, teams)
     for code, note in report["notes"]:
