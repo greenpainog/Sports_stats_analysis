@@ -346,6 +346,32 @@ def create_tables():
             )
         """)
 
+        # Scheduled games that aren't in `games` yet, for the scores calendar
+        # (ingestion/fixtures.py rebuilds them each day from the schedules).
+        # Kept apart from `games` on purpose: every stat query assumes a row in
+        # `games` was played. source_game_id is the id the game will have in
+        # `games` once it is loaded, so a loaded game is never shown twice.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS fixtures (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                season_id INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                source_game_id TEXT NOT NULL,
+                start_time TEXT NOT NULL,
+                home_team_id INTEGER NOT NULL,
+                away_team_id INTEGER NOT NULL,
+                round_number INTEGER,
+                phase TEXT,
+                venue TEXT,
+                time_confirmed INTEGER NOT NULL DEFAULT 1,  -- 0: only the day is known yet
+                FOREIGN KEY (season_id) REFERENCES seasons(id),
+                FOREIGN KEY (home_team_id) REFERENCES teams(id),
+                FOREIGN KEY (away_team_id) REFERENCES teams(id),
+                UNIQUE(source, source_game_id)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS ix_fixtures_start_time ON fixtures(start_time)")
+
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_start_time ON games(start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_season_time ON games(season_id, start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_game_stats_name ON game_stats(stat_name)")

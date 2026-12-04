@@ -685,14 +685,15 @@ def _keep_known_spellings(conn, bundle):
 PLAYOFFS = "00000002"  # esake's "Β Φάση" (second phase): quarterfinals, semifinals, finals
 
 
-def _round_page(championship, series, download=True, playoffs=False):
+def _round_page(championship, series, download=True, playoffs=False, max_age_hours=None):
     """A round's game list, saved as results_<championship>_r<NN>.html.
 
     With playoffs=True, `series` is a playoff series code ("201" = QF1, "401"
     = final game 1, "" = the phase's index page) and the page is saved as
     results_<championship>_B<series>.html. A saved page is downloaded again
     only while it lists a game that has started more than 3 hours ago but has
-    no score yet.
+    no score yet, or, with max_age_hours, when the saved copy is older than
+    that (ingestion/fixtures.py uses it to catch moved games in the coming week).
     """
     global _last_request_time
     if playoffs:
@@ -700,8 +701,9 @@ def _round_page(championship, series, download=True, playoffs=False):
     else:
         path = RAW_DIR / f"results_{championship}_r{series:02d}.html"
     season = next(s for s, c in CHAMPIONSHIPS.items() if c == championship)
-    stale = path.exists() and any(
-        g["start_passed"] and g["score"] is None for g in list_games(path.read_text(encoding="utf-8"), season))
+    stale = path.exists() and (
+        any(g["start_passed"] and g["score"] is None for g in list_games(path.read_text(encoding="utf-8"), season))
+        or (max_age_hours is not None and time.time() - path.stat().st_mtime > max_age_hours * 3600))
     if (not path.exists() or stale) and download:
         wait = SECONDS_BETWEEN_REQUESTS - (time.monotonic() - _last_request_time)
         if wait > 0:
@@ -742,6 +744,37 @@ def list_games(html, season):
         games.append({"idgame": game_id.group(1),
                       "score": (int(score.group(1)), int(score.group(2))) if score else None,
                       "start_passed": start_passed})
+    return games
+
+
+def program_games(html, season):
+    """Every game on a round page with its teams, start and venue, played or not:
+    [{idgame, round_number, start_time (UTC ISO) or None, time_confirmed, venue, home_id, away_id, score}].
+
+    home_id / away_id are esake team ids (as in TEAMS), read from the club logo paths.
+    Later rounds list only the day ("Σαβ 6 Μαρτ"): start_time is then noon in
+    Athens that day, so the date is right, and time_confirmed is False.
+    """
+    games = []
+    for block in html.split('<div class="esake-program-game">')[1:]:
+        game_id = re.search(r"EsakegameView\?idgame=(\w+)", block)
+        team_ids = re.findall(r"/dat/esaketeam/(\w+)/", block)
+        if not game_id or len(team_ids) < 2:
+            continue
+        round_match = re.search(r"<h5>(\d+)η Αγωνιστική</h5>", block)
+        when = re.search(r"clock\.svg[^>]*>\s*(\S+ \d{1,2} [^\s<]+)(?: - (\d{1,2}:\d{2}))?\s*<", block)
+        venue = re.search(r"pointer\.svg[^>]*>([^<]+)</div>", block)
+        score = re.search(r"(\d+)&nbsp;-&nbsp;(\d+)", block)
+        games.append({
+            "idgame": game_id.group(1),
+            "round_number": int(round_match.group(1)) if round_match else None,
+            "start_time": _start_time(when.group(1), when.group(2) or "12:00", season) if when else None,
+            "time_confirmed": bool(when and when.group(2)),
+            "venue": " ".join(venue.group(1).split()) if venue else None,
+            "home_id": team_ids[0],
+            "away_id": team_ids[1],
+            "score": (int(score.group(1)), int(score.group(2))) if score else None,
+        })
     return games
 
 
