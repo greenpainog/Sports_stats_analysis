@@ -13,6 +13,7 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    yet, then store their events and stints (see ingestion/play_by_play.py).
 5. Greek league: re-read the round pages (only stale ones are downloaded)
    and load finished games that aren't saved yet.
+   Then save the scheduled games for the scores calendar (ingestion/fixtures.py).
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -31,7 +32,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import azure_upload, esake, euroleague
+from ingestion import azure_upload, esake, euroleague, fixtures
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -143,6 +144,15 @@ def update_greek_league(season_name):
     return len(report["failed"])
 
 
+def update_fixture_lists(season_start, season_name):
+    """The scores calendar's upcoming games (ingestion/fixtures.py)."""
+    for league, (saved, notes) in fixtures.update_fixtures(season_start, season_name).items():
+        log.info("Fixtures %s: %d scheduled game(s)", league, saved)
+        for note in notes:
+            log.info("  note: %s", note)
+    return 0
+
+
 def run(today=None):
     season_start, season_name = current_season(today)
     log.info("Daily update for %s", season_name)
@@ -153,9 +163,10 @@ def run(today=None):
     steps = (("Euroleague", update_euroleague, (season_start, "E")),
              ("EuroCup", update_euroleague, (season_start, "U")),
              ("Play-by-play", update_play_by_play, ()),
-             ("Greek league", update_greek_league, (season_name,)))
-    for number, (name, step, args) in enumerate(steps):
-        if number == len(steps) - 1:
+             ("Greek league", update_greek_league, (season_name,)),
+             ("Fixtures", update_fixture_lists, (season_start, season_name)))
+    for name, step, args in steps:
+        if name == "Greek league":
             time.sleep(euroleague.SECONDS_BETWEEN_REQUESTS)  # each loader times only its own requests
         try:
             failures += step(*args)

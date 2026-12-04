@@ -291,6 +291,9 @@ adds the `X-API-Key` header itself (`SPORTS_API_KEY` from `.env`), so the key ne
 code. To point it at another API (for example the Azure one, or a different port), put `API_URL=...`
 and `API_KEY=...` in `frontend/.env.local`, which is git-ignored.
 
+The Scores page (in progress) reads `GET /games`: played games with their final score and upcoming
+fixtures from the three leagues' schedules, which the daily update saves.
+
 ## What you can ask
 
 - **Filters:**

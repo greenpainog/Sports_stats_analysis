@@ -1,0 +1,104 @@
+"""Games in a time range for the scores calendar: played games and fixtures together.
+
+Played games come from `games` (with their final score); upcoming ones from
+`fixtures` (ingestion/fixtures.py). A fixture whose game is already in `games`
+is left out, so no game is listed twice.
+"""
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from analysis.stat_query import COMPETITIONS, QueryError
+from database.db import get_connection
+
+MAX_RANGE = timedelta(days=62)  # about two months: a calendar month plus the days around it
+FINISHED_AFTER = timedelta(hours=3)  # a game this long after tip-off should be over
+
+
+@dataclass
+class ScheduledGame:
+    competition: str  # 'euroleague', 'eurocup' or 'greek_league'
+    source_game_id: str
+    game_id: int | None  # the `games` row once played (for a box score later), else None
+    start_time: str  # ISO UTC
+    time_confirmed: bool
+    round_number: int | None
+    phase: str | None
+    venue: str | None
+    home_team_id: int
+    home_team: str
+    away_team_id: int
+    away_team: str
+    home_score: int | None
+    away_score: int | None
+    status: str  # 'final', 'scheduled', 'in_progress' (started < 3 h ago) or 'awaiting_result'
+
+
+def _parse(moment, label):
+    try:
+        parsed = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        raise QueryError(f"{label} must be an ISO date-time, e.g. 2026-12-03T00:00:00Z.") from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _status(start, played, now):
+    if played:
+        return "final"
+    started = now - datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if started < timedelta(0):
+        return "scheduled"
+    return "in_progress" if started < FINISHED_AFTER else "awaiting_result"
+
+
+def games_between(start, end, competition=None, now=None):
+    """Every game (played or scheduled) starting in [start, end), sorted by start time.
+
+    start / end: ISO date-times (UTC when no offset is given). competition: one
+    of COMPETITIONS, or None for all three leagues.
+    """
+    start, end = _parse(start, "start"), _parse(end, "end")
+    if end <= start:
+        raise QueryError("end must be after start.")
+    if end - start > MAX_RANGE:
+        raise QueryError(f"Ask for at most {MAX_RANGE.days} days at a time.")
+    if competition is not None and competition not in COMPETITIONS:
+        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    league = {code: name for name, code in COMPETITIONS.items()}
+    now = now or datetime.now(timezone.utc)
+
+    where, params = "", []
+    if competition is not None:
+        where = "AND c.source_competition_id = ?"
+        params = [COMPETITIONS[competition]]
+    conn = get_connection()
+    try:
+        # Both halves select the same columns; `played` tells them apart.
+        rows = conn.execute(
+            f"""SELECT c.source_competition_id, g.source_game_id, g.id, g.start_time, 1, g.round_number, g.phase,
+                       NULL, g.home_team_id, ht.name, g.away_team_id, at.name, g.home_score, g.away_score, 1
+                FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+                JOIN teams ht ON ht.id = g.home_team_id JOIN teams at ON at.id = g.away_team_id
+                WHERE g.start_time >= ? AND g.start_time < ? {where}
+                UNION ALL
+                SELECT c.source_competition_id, f.source_game_id, NULL, f.start_time, f.time_confirmed,
+                       f.round_number, f.phase, f.venue, f.home_team_id, ht.name, f.away_team_id, at.name,
+                       NULL, NULL, 0
+                FROM fixtures f JOIN seasons s ON s.id = f.season_id JOIN competitions c ON c.id = s.competition_id
+                JOIN teams ht ON ht.id = f.home_team_id JOIN teams at ON at.id = f.away_team_id
+                WHERE f.start_time >= ? AND f.start_time < ? {where}
+                  AND NOT EXISTS (SELECT 1 FROM games g2
+                                  WHERE g2.source = f.source AND g2.source_game_id = f.source_game_id)
+                ORDER BY 4, 2""",
+            [_iso(start), _iso(end), *params, _iso(start), _iso(end), *params]).fetchall()
+    finally:
+        conn.close()
+    return [ScheduledGame(league[comp], source_id, game_id, when, bool(confirmed), round_number, phase, venue,
+                          home_id, home, away_id, away, home_score, away_score, _status(when, played, now))
+            for (comp, source_id, game_id, when, confirmed, round_number, phase, venue, home_id, home, away_id,
+                 away, home_score, away_score, played) in rows]

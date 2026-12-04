@@ -42,6 +42,7 @@ from api.models import (
     AskRequest,
     AskResponse,
     ErrorResponse,
+    GamesResponse,
     LineupSpec,
     LineupsResponse,
     MatchupResponse,
@@ -55,7 +56,10 @@ from api.models import (
     RankingSpec,
     RankingsResponse,
     ResolveResponse,
+    ScheduleGame,
+    ScheduleTeam,
 )
+from analysis.schedule import games_between
 from agent.conversations import conversation_store
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
@@ -219,6 +223,30 @@ def lineups(spec: LineupSpec, all_seasons: bool = ALL_SEASONS):
     and groups under 40 minutes together are flagged small_sample.
     """
     return lineups_spec(this_season_by_default(spec, all_seasons))
+
+
+@app.get(
+    "/games",
+    response_model=GamesResponse,
+    responses={400: {"model": ErrorResponse, "description": "Bad range or competition"}},
+)
+def games(
+    start: str = Query(description="From this moment (ISO 8601, e.g. 2026-12-01T00:00:00Z)."),
+    end: str = Query(description="Up to this moment, not included. At most 62 days after start."),
+    competition: Literal["euroleague", "eurocup", "greek_league"] | None = Query(
+        None, description="One league; leave out for all three."),
+):
+    """Played and scheduled games in a time range, for the scores calendar.
+
+    Played games have their final score; scheduled ones their arena and whether
+    the tip-off time is confirmed yet. There are no live scores.
+    """
+    found = games_between(start, end, competition)
+    return GamesResponse(start=start, end=end, competition=competition, games=[
+        ScheduleGame(**{k: v for k, v in vars(g).items() if not k.startswith(("home_team", "away_team"))},
+                     home=ScheduleTeam(id=g.home_team_id, name=g.home_team),
+                     away=ScheduleTeam(id=g.away_team_id, name=g.away_team))
+        for g in found])
 
 
 @lru_cache

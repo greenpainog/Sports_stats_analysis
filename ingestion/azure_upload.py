@@ -25,6 +25,7 @@ nothing, and a day whose upload failed is retried the next day even with no new 
     python -m ingestion.azure_upload --force  upload even if it didn't
 """
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -69,15 +70,21 @@ def load_settings(env_file=db.PROJECT_ROOT / ".env"):
 
 
 def data_fingerprint(path=None):
-    """What identifies the data's content: game count, newest game, play-by-play events, stats rows."""
+    """What identifies the data's content: game count, newest game, play-by-play events, stats rows,
+    and the fixtures (a moved game changes them without changing any of the others)."""
     connection = sqlite3.connect(f"file:{Path(path or db.DATABASE_FILE).as_posix()}?mode=ro", uri=True)
     try:
         games, newest = connection.execute("SELECT COUNT(*), MAX(start_time) FROM games").fetchone()
         events = connection.execute("SELECT COUNT(*) FROM pbp_events").fetchone()[0]
         stats = connection.execute("SELECT COUNT(*) FROM game_stats").fetchone()[0]
+        has_fixtures = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fixtures'").fetchone()
+        schedule = hashlib.sha256(repr(connection.execute(
+            """SELECT source_game_id, start_time, time_confirmed, home_team_id, away_team_id FROM fixtures
+               ORDER BY source, source_game_id""").fetchall()).encode()).hexdigest()[:16] if has_fixtures else None
     finally:
         connection.close()
-    return {"games": games, "newest_game": newest, "pbp_events": events, "stat_rows": stats}
+    return {"games": games, "newest_game": newest, "pbp_events": events, "stat_rows": stats, "fixtures": schedule}
 
 
 def last_uploaded(state_file=STATE_FILE):
