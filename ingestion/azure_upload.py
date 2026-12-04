@@ -71,10 +71,13 @@ def load_settings(env_file=db.PROJECT_ROOT / ".env"):
 
 def data_fingerprint(path=None):
     """What identifies the data's content: game count, newest game, play-by-play events, stats rows,
-    and the fixtures (a moved game changes them without changing any of the others)."""
+    the fixtures (a moved game changes them without changing any of the others), and how many
+    games have a standings group (filled in later for games loaded before groups were kept)."""
     connection = sqlite3.connect(f"file:{Path(path or db.DATABASE_FILE).as_posix()}?mode=ro", uri=True)
     try:
         games, newest = connection.execute("SELECT COUNT(*), MAX(start_time) FROM games").fetchone()
+        has_groups = any(row[1] == "group_name" for row in connection.execute("PRAGMA table_info(games)"))
+        grouped = connection.execute("SELECT COUNT(group_name) FROM games").fetchone()[0] if has_groups else None
         events = connection.execute("SELECT COUNT(*) FROM pbp_events").fetchone()[0]
         stats = connection.execute("SELECT COUNT(*) FROM game_stats").fetchone()[0]
         has_fixtures = connection.execute(
@@ -84,7 +87,8 @@ def data_fingerprint(path=None):
                ORDER BY source, source_game_id""").fetchall()).encode()).hexdigest()[:16] if has_fixtures else None
     finally:
         connection.close()
-    return {"games": games, "newest_game": newest, "pbp_events": events, "stat_rows": stats, "fixtures": schedule}
+    return {"games": games, "newest_game": newest, "pbp_events": events, "stat_rows": stats, "fixtures": schedule,
+            "grouped_games": grouped}
 
 
 def last_uploaded(state_file=STATE_FILE):

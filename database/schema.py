@@ -12,10 +12,13 @@ from database.db import get_connection
 # through ALTER TABLE in create_tables().
 #   phase: 'regular_season', 'play_in', 'playoffs' or 'final_four'
 #   is_neutral_venue: 1 when neither team is at home (e.g. Final Four)
+#   group_name: the regular-season group for standings ('A', 'B', ... in the
+#     EuroCup; 'Regular Season' in the Euroleague; NULL for the Greek league)
 GAMES_ADDED_COLUMNS = {
     "round_number": "INTEGER",
     "phase": "TEXT",
     "is_neutral_venue": "INTEGER",
+    "group_name": "TEXT",
 }
 
 
