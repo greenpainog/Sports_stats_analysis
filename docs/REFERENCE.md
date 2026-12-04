@@ -328,6 +328,20 @@ the round's fixtures not loaded yet). Games without a round number (the Greek pl
 by phase over the last 7 days, with `round_number` and `games_in_round` null. `limit` is 1-10; a
 league with no games gets a 404.
 
+**Standings.** `GET /standings?competition=euroleague&season=2025-26` is the regular-season table
+(`analysis/standings.py`), this season when `season` is left out; the EuroCup has one table per
+group (`groups[].name` `A`, `B`, ...; `null` for a single table). Each row has the rank, team,
+games, wins, losses, win %, points for/against and difference, home and away records, the last 5
+results and the streak; Greek rows also have `league_points`. Euroleague and EuroCup teams are
+ranked by wins (then fewer losses), the Greek league by league points (2 per win, 1 per loss).
+Ties: head-to-head wins among the tied teams, then the point difference in those games, then the
+overall point difference, then points scored, restarting inside any smaller tie a step leaves.
+Two rules copy the official Euroleague table: points leave out overtime (the Greek games have no
+quarter scores here, so they keep full scores), and head-to-head counts only once the tied teams
+have all met home and away (before that, the overall difference decides). Checked against the
+official Euroleague (round 15) and EuroCup (round 8) 2026-27 tables: all 52 teams matched. The
+Greek order of tied teams isn't checked against esake's table.
+
 ## Layout
 
 | Path | What it holds |
@@ -362,6 +376,12 @@ because every stat query assumes a row in `games` was played. `source_game_id` i
 gets in `games` once loaded (`E2026-137` for the Euroleague, the esake `idgame` for the Greek
 league), so `/games` never lists a game twice. Each run replaces a season's fixtures per source;
 `python -m ingestion.fixtures` does it by hand.
+
+**Standings groups.** `games.group_name` is a regular-season game's group, from the Euroleague
+API's season list: `A`, `B`, ... in the EuroCup (2 groups of 10 in 2025-26, 4 of 8 in 2026-27),
+`Regular Season` in the Euroleague, and NULL for the Greek league and for playoff games. Games
+loaded before the column existed get it from the cached season list
+(`euroleague.fill_group_names`, which the daily update also runs for the current season).
 
 **Play-by-play and stints** (Euroleague and EuroCup). `pbp_events` has every event of a game in
 the source's order, with seconds since tip-off (`elapsed`) and the running score. A *stint* is a

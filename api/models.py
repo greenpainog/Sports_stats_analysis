@@ -697,3 +697,35 @@ class PerformancesResponse(BaseModel):
     last_game: str = Field(description="Start of the round's latest played game, ISO 8601 UTC.")
     leaders: dict[str, list[PerformanceLine]] = Field(description=(
         "points, pir, total_rebounds and assists: the round's best single games, best first."))
+
+
+class StandingRow(BaseModel):
+    rank: int
+    team: Named
+    played: int
+    wins: int
+    losses: int
+    win_pct: float
+    league_points: Optional[int] = Field(description="Greek league only: 2 per win, 1 per loss (its ranking).")
+    points_for: int = Field(description="Regulation points: overtime is left out, as in the official tables "
+                                        "(Greek games keep their full scores).")
+    points_against: int
+    point_diff: int
+    home_wins: int
+    home_losses: int
+    away_wins: int
+    away_losses: int
+    last_games: list[Literal["W", "L"]] = Field(description="The last 5 results, oldest first.")
+    streak: str = Field(description="e.g. 'W3': three wins in a row.")
+
+
+class StandingGroup(BaseModel):
+    name: Optional[str] = Field(description="'A', 'B', ... for EuroCup groups; null for a single table.")
+    teams: list[StandingRow]
+
+
+class StandingsResponse(BaseModel):
+    competition: Competition
+    season: str
+    games: int = Field(description="Regular-season games counted.")
+    groups: list[StandingGroup]

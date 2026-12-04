@@ -61,9 +61,13 @@ from api.models import (
     ResolveResponse,
     ScheduleGame,
     ScheduleTeam,
+    StandingGroup,
+    StandingRow,
+    StandingsResponse,
 )
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.schedule import games_between
+from analysis.standings import standings as league_standings
 from agent.conversations import conversation_store
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
@@ -281,6 +285,35 @@ def performances(
             team=Named(id=line.team_id, name=line.team),
             opponent=Named(id=line.opponent_id, name=line.opponent)) for line in lines]
             for stat, lines in found.leaders.items()})
+
+
+@app.get(
+    "/standings",
+    response_model=StandingsResponse,
+    responses={404: {"model": ErrorResponse, "description": "No regular-season results for that season"}},
+)
+def standings(
+    competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league."),
+    season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$", description="e.g. 2025-26; this season if left out."),
+):
+    """The regular-season table: one per group in the EuroCup.
+
+    Ranked by wins (Greek league: league points), then the official-style tiebreakers:
+    head-to-head once the tied teams have met home and away, then point difference
+    and points scored, without overtime points.
+    """
+    found = league_standings(competition, season)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No {competition} regular-season results"
+                                                    f"{f' for {season}' if season else ''}.")
+    return StandingsResponse(competition=found.competition, season=found.season, games=found.games, groups=[
+        StandingGroup(name=group.name, teams=[StandingRow(
+            rank=row.rank, team=Named(id=row.team_id, name=row.team), played=row.played, wins=row.wins,
+            losses=row.losses, win_pct=row.win_pct, league_points=row.league_points, points_for=row.points_for,
+            points_against=row.points_against, point_diff=row.point_diff, home_wins=row.home_wins,
+            home_losses=row.home_losses, away_wins=row.away_wins, away_losses=row.away_losses,
+            last_games=row.last_games, streak=row.streak) for row in group.teams])
+        for group in found.groups])
 
 @lru_cache
 def get_llm():
