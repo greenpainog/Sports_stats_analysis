@@ -5,10 +5,12 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import PlayerPhoto from '../components/PlayerPhoto.vue'
+import TeamBadge from '../components/TeamBadge.vue'
 import { getBoxScore } from '../lib/api.js'
 import { boxColumns, boxWinner, cell, didNotPlay, periodLabel } from '../lib/boxscore.js'
 import { dayKey, dayLabel } from '../lib/dates.js'
-import { initials, teamHue } from '../lib/scores.js'
+import { initials } from '../lib/scores.js'
 import { leagueName } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -56,7 +58,6 @@ const subtitle = computed(() => {
     .filter(Boolean).join(' · ')
 })
 const hadOvertime = computed(() => box.value?.periods.some((p) => p.period === 'ot'))
-const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
 
 function back() {
   if (window.history.state?.back) router.back()
@@ -77,7 +78,7 @@ function back() {
         <p class="sub muted">{{ subtitle }}</p>
         <div class="result">
           <div v-for="s in sides" :key="s.side" class="side" :class="[s.side, { won: won === s.side, lost: won && won !== s.side }]">
-            <span class="badge" :style="badge(s.team.name)" aria-hidden="true">{{ initials(s.team.name) }}</span>
+            <TeamBadge :team="s.team" :size="40" />
             <span class="name">{{ s.team.name }}</span>
             <span class="where muted">{{ box.neutral_venue ? 'neutral' : s.side }}</span>
             <span class="score">{{ s.score }}</span>
@@ -101,7 +102,7 @@ function back() {
 
       <section v-for="s in sides" :key="s.side" class="card team">
         <h2>
-          <span class="badge small" :style="badge(s.team.name)" aria-hidden="true">{{ initials(s.team.name) }}</span>
+          <TeamBadge :team="s.team" :size="26" />
           {{ s.team.name }}
           <span v-if="s.coach" class="coach muted">Coach: {{ s.coach }}</span>
         </h2>
@@ -116,7 +117,10 @@ function back() {
             <tbody>
               <tr v-for="p in s.players" :key="p.player.id" :class="{ starter: p.started, dnp: didNotPlay(p) }">
                 <td class="player">
-                  {{ p.player.name }}<span v-if="p.started" class="tag" title="Starter">S</span>
+                  <span class="pcell">
+                    <PlayerPhoto :player="p.player" :size="24" />
+                    <span>{{ p.player.name }}</span><span v-if="p.started" class="tag" title="Starter">S</span>
+                  </span>
                 </td>
                 <td v-if="didNotPlay(p)" :colspan="columns.length" class="dnp-text muted">Did not play</td>
                 <template v-else>
@@ -156,11 +160,6 @@ function back() {
 .sub { margin: 0; font-size: 14px; }
 .result { display: flex; flex-direction: column; gap: 8px; }
 .side { display: flex; align-items: center; gap: 12px; }
-.badge {
-  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
-  color: #fff; font-size: 12px; font-weight: 700;
-}
-.badge.small { display: inline-grid; width: 26px; height: 26px; font-size: 9px; vertical-align: middle; }
 .side .name { flex: 1; font-size: 20px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .where { font-size: 12px; }
 .side .score { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
@@ -184,8 +183,9 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); cursor: default; }
 tbody tr, tfoot tr { border-top: 1px solid var(--border); }
 tfoot td { font-weight: 600; }
 .player { text-align: left; position: sticky; left: 0; background: var(--surface); min-width: 150px; }
+.pcell { display: inline-flex; align-items: center; gap: 8px; }
 .tag {
-  margin-left: 6px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 700;
+  margin-left: -2px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 700;
   color: var(--accent); background: var(--accent-soft);
 }
 .dnp-text { text-align: left; font-style: italic; }

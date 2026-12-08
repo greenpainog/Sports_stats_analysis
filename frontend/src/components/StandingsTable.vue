@@ -3,7 +3,7 @@
 <script setup>
 import { computed } from 'vue'
 import { record, signed, zone, ZONE_LABELS, zonesOf } from '../lib/league.js'
-import { initials, teamHue } from '../lib/scores.js'
+import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({
   competition: { type: String, required: true },
@@ -13,7 +13,6 @@ const props = defineProps({
 
 const leaguePoints = computed(() => props.teams.some((t) => t.league_points != null))
 const zones = computed(() => zonesOf(props.competition))
-const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
 </script>
 
 <template>
@@ -42,7 +41,7 @@ const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
             <td class="rank">{{ t.rank }}</td>
             <td class="team">
               <div class="team-cell">
-                <span class="badge" :style="badge(t.team.name)" aria-hidden="true">{{ initials(t.team.name) }}</span>
+                <TeamBadge :team="t.team" :size="24" />
                 <span class="name" :title="t.team.name">{{ t.team.name }}</span>
               </div>
             </td>
@@ -84,10 +83,6 @@ tr.play-in .rank { box-shadow: inset 3px 0 0 var(--warn); }
 .team { text-align: left; }
 .team-cell { display: flex; align-items: center; gap: 8px; min-width: 180px; max-width: 280px; }
 .name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.badge {
-  flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
-  color: #fff; font-size: 9px; font-weight: 700;
-}
 .text { text-align: left; }
 .strong { font-weight: 700; }
 .pos { color: var(--win); }
