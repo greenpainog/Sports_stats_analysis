@@ -41,6 +41,10 @@ from api.models import (
     AgentStep,
     AskRequest,
     AskResponse,
+    BoxPeriod,
+    BoxPlayer,
+    BoxScoreResponse,
+    BoxTeam,
     ErrorResponse,
     GamesResponse,
     LineupSpec,
@@ -65,6 +69,7 @@ from api.models import (
     StandingRow,
     StandingsResponse,
 )
+from analysis.boxscore import box_score
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.schedule import games_between
 from analysis.standings import standings as league_standings
@@ -257,6 +262,33 @@ def games(
         for g in found])
 
 
+
+@app.get(
+    "/games/{game_id}/boxscore",
+    response_model=BoxScoreResponse,
+    responses={404: {"model": ErrorResponse, "description": "No played game with that id"}},
+)
+def boxscore(game_id: int):
+    """A played game's box score: score by quarter, coaches, referees and every player's line.
+
+    game_id is the `game_id` that GET /games gives for final games. Greek league games
+    have no quarter scores, starters or staff in the source, so those parts are empty.
+    """
+    found = box_score(game_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No played game with id {game_id}.")
+
+    def team(side):
+        return BoxTeam(team=Named(id=side.team_id, name=side.team), score=side.score, coach=side.coach,
+                       totals=side.totals, players=[
+                           BoxPlayer(player=Named(id=p.player_id, name=p.player), started=p.started, stats=p.stats)
+                           for p in side.players])
+
+    return BoxScoreResponse(
+        game_id=found.game_id, source_game_id=found.source_game_id, competition=found.competition,
+        season=found.season, phase=found.phase, round_number=found.round_number, start_time=found.start_time,
+        neutral_venue=found.neutral_venue, home=team(found.home), away=team(found.away), referees=found.referees,
+        periods=[BoxPeriod(period=period, home=home, away=away) for period, home, away in found.periods])
 
 @app.get(
     "/performances",

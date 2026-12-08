@@ -729,3 +729,40 @@ class StandingsResponse(BaseModel):
     season: str
     games: int = Field(description="Regular-season games counted.")
     groups: list[StandingGroup]
+
+
+class BoxPlayer(BaseModel):
+    player: Named
+    started: Optional[bool] = Field(description="Null when the source doesn't say (Greek league).")
+    stats: dict[str, Optional[float]] = Field(description=(
+        "The player's game: points, minutes (decimal minutes), fg2/fg3/ft made and attempted, rebounds, "
+        "assists, steals, turnovers, blocks, fouls, pir, plus_minus, ... (the stats the source gives)."))
+
+
+class BoxTeam(BaseModel):
+    team: Named
+    score: Optional[int]
+    coach: Optional[str]
+    players: list[BoxPlayer] = Field(description="Starters first, then by minutes played.")
+    totals: dict[str, Optional[float]] = Field(description="The team's own totals for the game.")
+
+
+class BoxPeriod(BaseModel):
+    period: Literal["q1", "q2", "q3", "q4", "ot"] = Field(description="ot: all overtime periods together.")
+    home: Optional[int]
+    away: Optional[int]
+
+
+class BoxScoreResponse(BaseModel):
+    game_id: int
+    source_game_id: str
+    competition: Competition
+    season: str
+    phase: Optional[str]
+    round_number: Optional[int]
+    start_time: str = Field(description="Tip-off, ISO 8601 UTC.")
+    neutral_venue: bool
+    home: BoxTeam
+    away: BoxTeam
+    periods: list[BoxPeriod] = Field(description="Points per quarter; empty when the source has none (Greek league).")
+    referees: list[str]
