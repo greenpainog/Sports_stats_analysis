@@ -298,6 +298,14 @@ gives the date so far. It reads `GET /games`: played games with their final scor
 fixtures from the three leagues' schedules, which the daily update saves. Team badges show
 initials for now. Cards don't open anything yet; later they will open the box score.
 
+Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
+- a strip of the last week's results and the next week's games;
+- the latest round's top performances: the five best single games for points, PIR, rebounds and
+  assists (`GET /performances`);
+- this season's standings (`GET /standings`), one table per EuroCup group. The Euroleague's
+  playoff (1-6) and play-in (7-10) places and the Greek league's playoff places (1-8) are marked;
+  points for and against leave out overtime, as the official tables do.
+
 ## What you can ask
 
 - **Filters:**
@@ -373,4 +381,4 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
 5. LLM question → validated `QuerySpec`, with an eval set ✅
 6. Greek league and EuroCup ✅
 7. Docker ✅ · README demo ✅ · LangGraph agent for multi-step questions ✅ · Azure deployment
-8. Web app: A. layout + search ✅ · B. scores and calendar ✅ · C. league pages · D. logos and photos
+8. Web app: A. layout + search ✅ · B. scores and calendar ✅ · C. league pages ✅ · D. logos and photos

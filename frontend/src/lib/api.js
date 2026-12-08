@@ -22,20 +22,47 @@ function failure(status, data) {
   return data?.message || data?.detail || `The API answered with status ${status}.`
 }
 
-/**
- * Played and scheduled games starting in [start, end) (ISO date-times), all leagues.
- * Returns { games } or { error }.
- */
-export async function getGames(start, end, signal) {
-  const response = await fetch(`/api/games?${new URLSearchParams({ start, end })}`, { signal })
+async function get(path, params, signal) {
+  const response = await fetch(`/api${path}?${new URLSearchParams(params)}`, { signal })
   let data = null
   try {
     data = await response.json()
   } catch {
     // not JSON: the API is down or the proxy could not reach it
   }
-  if (response.status !== 200 || !Array.isArray(data?.games)) return { error: failure(response.status, data) }
+  return { status: response.status, data }
+}
+
+/**
+ * Played and scheduled games starting in [start, end) (ISO date-times); all leagues
+ * unless a competition is given. Returns { games } or { error }.
+ */
+export async function getGames(start, end, signal, competition = null) {
+  const { status, data } = await get('/games', { start, end, ...(competition && { competition }) }, signal)
+  if (status !== 200 || !Array.isArray(data?.games)) return { error: failure(status, data) }
   return { games: data.games }
+}
+
+/**
+ * The latest round's best single games of a league (GET /performances).
+ * Returns { performances }, { performances: null } when the league has no games yet, or { error }.
+ */
+export async function getPerformances(competition, signal) {
+  const { status, data } = await get('/performances', { competition, limit: 5 }, signal)
+  if (status === 404) return { performances: null }
+  if (status !== 200 || !data?.leaders) return { error: failure(status, data) }
+  return { performances: data }
+}
+
+/**
+ * This season's regular-season table(s) of a league (GET /standings).
+ * Returns { standings }, { standings: null } when there are no results yet, or { error }.
+ */
+export async function getStandings(competition, signal) {
+  const { status, data } = await get('/standings', { competition }, signal)
+  if (status === 404) return { standings: null }
+  if (status !== 200 || !Array.isArray(data?.groups)) return { error: failure(status, data) }
+  return { standings: data }
 }
 
 /**
