@@ -296,7 +296,10 @@ The Scores page shows one day's games, finished and upcoming, for one league or 
 with a dot on each game day. Times are in your own time zone; "Time TBA" means the schedule only
 gives the date so far. It reads `GET /games`: played games with their final score, plus the
 fixtures from the three leagues' schedules, which the daily update saves. Team badges show
-initials for now. Cards don't open anything yet; later they will open the box score.
+initials for now. A finished game's card opens its box score (`/game/<id>`, from
+`GET /games/{id}/boxscore`): the score by quarter, then each team's players with minutes, points,
+shooting, rebounds, assists and the rest, plus team totals, coaches and referees. Greek league
+games have no quarter scores, starters or staff in the source, so those parts are left out.
 
 Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
 - a strip of the last week's results and the next week's games;
