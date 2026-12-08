@@ -14,6 +14,8 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
 5. Greek league: re-read the round pages (only stale ones are downloaded)
    and load finished games that aren't saved yet.
    Then save the scheduled games for the scores calendar (ingestion/fixtures.py).
+   Then the links to team logos and player photos (ingestion/images.py; the
+   season's people lists are fetched again once they are a week old).
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -32,7 +34,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import azure_upload, esake, euroleague, fixtures
+from ingestion import azure_upload, esake, euroleague, fixtures, images
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -167,7 +169,8 @@ def run(today=None):
              ("EuroCup", update_euroleague, (season_start, "U")),
              ("Play-by-play", update_play_by_play, ()),
              ("Greek league", update_greek_league, (season_name,)),
-             ("Fixtures", update_fixture_lists, (season_start, season_name)))
+             ("Fixtures", update_fixture_lists, (season_start, season_name)),
+             ("Pictures", update_pictures, (season_start,)))
     for name, step, args in steps:
         if name == "Greek league":
             time.sleep(euroleague.SECONDS_BETWEEN_REQUESTS)  # each loader times only its own requests
@@ -178,6 +181,16 @@ def run(today=None):
             failures += 1
     log.info("Done: %d failure(s)", failures)
     return failures
+
+
+def update_pictures(season_start):
+    conn = db.get_connection()
+    try:
+        teams, players = images.fill_pictures(conn, download=True, refresh_season=season_start)
+    finally:
+        conn.close()
+    log.info("Pictures: links for %d team(s) and %d player(s)", teams, players)
+    return 0
 
 
 def update_azure():
