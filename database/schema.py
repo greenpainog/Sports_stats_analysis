@@ -40,6 +40,13 @@ STINTS_ADDED_COLUMNS = {
 }
 
 
+# Links to pictures (ingestion/images.py): the address only, never the picture.
+# The frontend shows them only when VITE_SHOW_IMAGES is on; they are for local
+# use and come out before any public release.
+TEAMS_ADDED_COLUMNS = {"logo_url": "TEXT"}
+PLAYERS_ADDED_COLUMNS = {"photo_url": "TEXT"}
+
+
 def _add_missing_columns(cursor, table, columns):
     existing = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
     for name, column_type in columns.items():
@@ -130,6 +137,8 @@ def create_tables():
                 UNIQUE(source, source_player_id)
             )
         """)
+        _add_missing_columns(cursor, "teams", TEAMS_ADDED_COLUMNS)
+        _add_missing_columns(cursor, "players", PLAYERS_ADDED_COLUMNS)
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS games (

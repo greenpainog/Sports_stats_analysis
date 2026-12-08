@@ -638,6 +638,8 @@ AskResponse.model_rebuild()  # resolve the ranking response types defined above
 class ScheduleTeam(BaseModel):
     id: int
     name: str
+    image: Optional[str] = Field(None, description="Logo or photo address on its source's own server, when "
+                                                   "known (for local use only).")
 
 
 class ScheduleGame(BaseModel):
@@ -667,9 +669,11 @@ class GamesResponse(BaseModel):
 
 
 class Named(BaseModel):
-    """A player or team: its id here and its name."""
+    """A player or team: its id here, its name and its picture."""
     id: int
     name: str
+    image: Optional[str] = Field(None, description="Logo or photo address on its source's own server, when "
+                                                   "known (for local use only).")
 
 
 class PerformanceLine(BaseModel):

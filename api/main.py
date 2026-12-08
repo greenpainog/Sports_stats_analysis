@@ -70,6 +70,7 @@ from api.models import (
     StandingsResponse,
 )
 from analysis.boxscore import box_score
+from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.schedule import games_between
 from analysis.standings import standings as league_standings
@@ -255,10 +256,11 @@ def games(
     the tip-off time is confirmed yet. There are no live scores.
     """
     found = games_between(start, end, competition)
+    images = pictures(team_ids=[i for g in found for i in (g.home_team_id, g.away_team_id)])
     return GamesResponse(start=start, end=end, competition=competition, games=[
         ScheduleGame(**{k: v for k, v in vars(g).items() if not k.startswith(("home_team", "away_team"))},
-                     home=ScheduleTeam(id=g.home_team_id, name=g.home_team),
-                     away=ScheduleTeam(id=g.away_team_id, name=g.away_team))
+                     home=ScheduleTeam(id=g.home_team_id, name=g.home_team, image=images.team(g.home_team_id)),
+                     away=ScheduleTeam(id=g.away_team_id, name=g.away_team, image=images.team(g.away_team_id)))
         for g in found])
 
 
@@ -277,11 +279,14 @@ def boxscore(game_id: int):
     found = box_score(game_id)
     if found is None:
         raise HTTPException(status_code=404, detail=f"No played game with id {game_id}.")
+    sides = (found.home, found.away)
+    images = pictures(team_ids=[s.team_id for s in sides], player_ids=[p.player_id for s in sides for p in s.players])
 
     def team(side):
-        return BoxTeam(team=Named(id=side.team_id, name=side.team), score=side.score, coach=side.coach,
-                       totals=side.totals, players=[
-                           BoxPlayer(player=Named(id=p.player_id, name=p.player), started=p.started, stats=p.stats)
+        return BoxTeam(team=Named(id=side.team_id, name=side.team, image=images.team(side.team_id)),
+                       score=side.score, coach=side.coach, totals=side.totals, players=[
+                           BoxPlayer(player=Named(id=p.player_id, name=p.player, image=images.player(p.player_id)),
+                                     started=p.started, stats=p.stats)
                            for p in side.players])
 
     return BoxScoreResponse(
@@ -308,14 +313,18 @@ def performances(
     found = round_leaders(competition, limit)
     if found is None:
         raise HTTPException(status_code=404, detail=f"No {competition} games are loaded.")
+    shown = [line for stat_lines in found.leaders.values() for line in stat_lines]
+    images = pictures(team_ids=[i for line in shown for i in (line.team_id, line.opponent_id)],
+                      player_ids=[line.player_id for line in shown])
     return PerformancesResponse(
         **{k: v for k, v in vars(found).items() if k != "leaders"},
         leaders={stat: [PerformanceLine(
             game_id=line.game_id, start_time=line.start_time, home=line.home, stats=line.stats,
             team_score=line.team_score, opponent_score=line.opponent_score,
-            player=Named(id=line.player_id, name=line.player),
-            team=Named(id=line.team_id, name=line.team),
-            opponent=Named(id=line.opponent_id, name=line.opponent)) for line in lines]
+            player=Named(id=line.player_id, name=line.player, image=images.player(line.player_id)),
+            team=Named(id=line.team_id, name=line.team, image=images.team(line.team_id)),
+            opponent=Named(id=line.opponent_id, name=line.opponent, image=images.team(line.opponent_id)))
+            for line in lines]
             for stat, lines in found.leaders.items()})
 
 
@@ -338,10 +347,11 @@ def standings(
     if found is None:
         raise HTTPException(status_code=404, detail=f"No {competition} regular-season results"
                                                     f"{f' for {season}' if season else ''}.")
+    images = pictures(team_ids=[row.team_id for group in found.groups for row in group.teams])
     return StandingsResponse(competition=found.competition, season=found.season, games=found.games, groups=[
         StandingGroup(name=group.name, teams=[StandingRow(
-            rank=row.rank, team=Named(id=row.team_id, name=row.team), played=row.played, wins=row.wins,
-            losses=row.losses, win_pct=row.win_pct, league_points=row.league_points, points_for=row.points_for,
+            rank=row.rank, team=Named(id=row.team_id, name=row.team, image=images.team(row.team_id)),
+            played=row.played, wins=row.wins, losses=row.losses, win_pct=row.win_pct, league_points=row.league_points, points_for=row.points_for,
             points_against=row.points_against, point_diff=row.point_diff, home_wins=row.home_wins,
             home_losses=row.home_losses, away_wins=row.away_wins, away_losses=row.away_losses,
             last_games=row.last_games, streak=row.streak) for row in group.teams])
