@@ -386,6 +386,21 @@ gets in `games` once loaded (`E2026-137` for the Euroleague, the esake `idgame` 
 league), so `/games` never lists a game twice. Each run replaces a season's fixtures per source;
 `python -m ingestion.fixtures` does it by hand.
 
+**Logos and photos** (`teams.logo_url`, `players.photo_url`, `ingestion/images.py`) are only the
+addresses of the pictures on their own servers; no picture is downloaded, because the robots.txt of
+both Euroleague image servers (`media-cdn.incrowdsports.com`, `media-cdn.cortextech.io`) disallows
+all scripted access. The browser loads them, and the web app shows them only when
+`VITE_SHOW_IMAGES` is on. They are for local use and come out before any public release. Club
+crests come from the saved season game lists; player headshots from each season's people list
+(`/v2/competitions/E/seasons/E2026/people`, 500 a page, saved as `people_E2026*.json`); Greek club
+logos and player photos from the saved esake game pages (only players who were once in a game's
+"best players" box have one). The newest season wins, and a Greek club or player linked to a
+Euroleague row keeps its Euroleague picture. `python -m ingestion.images` fills them from the saved
+files (`--download` fetches missing people lists); the daily update does it too, fetching the
+current season's people lists again once they are a week old. In December 2026 all 67 teams and
+1,332 of 1,410 players had one. `/games`, `/standings`, `/performances` and the box score give
+them as `image` (null when unknown) next to each team or player.
+
 **Standings groups.** `games.group_name` is a regular-season game's group, from the Euroleague
 API's season list: `A`, `B`, ... in the EuroCup (2 groups of 10 in 2025-26, 4 of 8 in 2026-27),
 `Regular Season` in the Euroleague, and NULL for the Greek league and for playoff games. Games
@@ -469,7 +484,8 @@ already downloaded (no extra requests); the Greek ones from esake's round pages,
 once and again at most once a day while its round starts within 7 days (to catch moved games). The
 Azure upload's fingerprint includes the fixtures, so a moved game is uploaded too. When the data changed and
 the PC's `.env` has the Azure settings, it then uploads the database to Azure and restarts the app
-(see [AZURE.md](AZURE.md#keeping-the-data-current)). Exit code 1 means some games failed, 2 that
+(see [AZURE.md](AZURE.md#keeping-the-data-current)). Before that it refreshes the logo and photo links (see
+**Logos and photos**). Exit code 1 means some games failed, 2 that
 another run was in progress, 3 that the local update worked but Azure wasn't updated. To run it every day at 10:00 (or as soon as
 the PC is on), run `.\scripts\register_daily_update.ps1` once in PowerShell. The Greek playoffs and
 a new season's esake championship id still need adding by hand.
