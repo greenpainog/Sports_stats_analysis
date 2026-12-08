@@ -34,6 +34,7 @@ from api.service import (
     player_profile_spec,
     player_rankings_spec,
     rankings_spec,
+    with_own_league,
 )
 from api.models import (
     AgentRequest,
@@ -396,15 +397,16 @@ def ask(request: AskRequest, llm=Depends(get_llm)):
                            ranking_kind=ranking.kind, ranking_spec=spec, ranking_result=answer.result,
                            **_fallback_fields(answer))
 
+    spec = with_own_league(parsed.spec)  # no league named: the player's or team's own league
     try:
-        answer = answer_spec_for_question(parsed.spec, names_season(question))
+        answer = answer_spec_for_question(spec, names_season(question))
     except QueryError as exc:
         return AskResponse(
-            question=question, status="needs_clarification", message=str(exc), spec=parsed.spec,
+            question=question, status="needs_clarification", message=str(exc), spec=spec,
             candidates=[{"id": i, "name": n} for i, n in exc.candidates],
         )
     return AskResponse(question=question, status="answered", message=answer.text,
-                       spec=parsed.spec, result=answer.result, **_fallback_fields(answer))
+                       spec=spec, result=answer.result, **_fallback_fields(answer))
 
 
 def _fallback_fields(answer):

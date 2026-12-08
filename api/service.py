@@ -8,7 +8,8 @@ from analysis.lineups import lineup_rankings
 from analysis.player_rankings import player_profile, player_rankings
 from analysis.rankings import matchup, team_rankings
 from analysis.stat_query import COMPETITIONS, QueryError, _resolve, query_stats
-from database.aliases import resolve_team
+from database.aliases import resolve_player, resolve_team
+from database.db import get_connection
 from api.models import (
     ComparisonSide,
     LineupRow,
@@ -340,8 +341,50 @@ def _sides_set_season(spec: QuerySpec):
     return any(side.season or side.seasons or side.last_n for side in spec.compare or [])
 
 
+def _league_games(kind, entity_id, seasons=None):
+    """{competition code: games} for a player's or team's games, in `seasons` if given."""
+    where = ("g.id IN (SELECT game_id FROM game_appearances WHERE player_id = ?)" if kind == "player"
+             else "? IN (g.home_team_id, g.away_team_id)")
+    params = [entity_id]
+    if seasons:
+        where += f" AND s.name IN ({','.join('?' * len(seasons))})"
+        params += list(seasons)
+    conn = get_connection()
+    try:
+        # `where` is one of the two fixed strings above plus placeholders; values are parameters.
+        return dict(conn.execute(
+            f"""SELECT c.source_competition_id, COUNT(*) FROM games g
+                JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+                WHERE {where} GROUP BY c.source_competition_id""", params).fetchall())
+    finally:
+        conn.close()
+
+
+def with_own_league(spec: QuerySpec) -> QuerySpec:
+    """A question that names no league is about the league the player (or team) plays in.
+
+    The Euroleague (the default) when they have games there; otherwise the league
+    where they have the most, in the asked season(s) if any, else in all seasons.
+    So "Arsenopoulos at home vs away" is about the Greek league, where he plays.
+    """
+    if "competition" in spec.model_fields_set or not (spec.player or spec.team):
+        return spec
+    kind, name = ("player", spec.player) if spec.player else ("team", spec.team)
+    found = (resolve_player if kind == "player" else resolve_team)(name)
+    if found.status != "match":
+        return spec  # query_stats explains unknown or ambiguous names
+    seasons = spec.seasons or ([spec.season] if spec.season else None)
+    games = _league_games(kind, found.id, seasons) or _league_games(kind, found.id)
+    if not games or games.get(COMPETITIONS["euroleague"]):
+        return spec
+    code = max(games, key=games.get)
+    league = next((name for name, c in COMPETITIONS.items() if c == code), None)
+    return spec.model_copy(update={"competition": league}) if league else spec
+
+
 def answer_spec_for_question(spec: QuerySpec, season_named: bool) -> SeasonAnswer:
-    """answer_spec with the this-season fallback (see FEW_GAMES)."""
+    """answer_spec with the this-season fallback (see FEW_GAMES), in the player's or team's own league."""
+    spec = with_own_league(spec)
     def run(season):
         response = answer_spec(spec if season is None else spec.model_copy(update={"season": season}))
         return response.answer, response

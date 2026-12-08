@@ -448,6 +448,10 @@ left out.
 
 **Which league.** Every query, ranking and `/ask` question has `competition`: `"euroleague"`
 (the default), `"eurocup"` or `"greek_league"`, so Euroleague answers never include other games.
+A `/ask` question about a player or team that names no league is about the league they play in:
+the Euroleague when they have games there, otherwise the league where they have the most games
+that season (`api/service.with_own_league`). So "Arsenopoulos at home vs away" is about the Greek
+league, and the answer's `spec` says so.
 The Greek league has no plus-minus or shot-list stats, and asking for them is an error, not a 0.
 Rest days count games in every league (a Sunday Greek game makes Tuesday's Euroleague game short
 rest).
