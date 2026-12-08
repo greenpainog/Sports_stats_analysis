@@ -318,6 +318,15 @@ for all three. Each game has its teams (`home`/`away`: id and name), `round_numb
 time not confirmed yet): `start_time` is then a placeholder (noon in Athens for Greek games), so
 show the date with "time TBA". A bad range gets a 400 with the reason.
 
+**Box scores.** `GET /games/{game_id}/boxscore` (`analysis/boxscore.py`) is one played game: the
+league, season, round and tip-off, both teams with their score, coach, team totals and every
+player's line (`stats`: the stats the source gives, minutes in decimal minutes), and `periods`,
+the points per quarter (`ot` = all overtimes together). Players are listed starters first, then by
+minutes; a player listed for the game who didn't get on the floor has empty `stats`. `game_id` is
+the one `/games` gives for final games. Greek league games have no quarter scores, starters
+(`started` is null), coaches or referees in esake's pages, so those parts are empty. An unknown
+id gets a 404.
+
 **Notable performances.** `GET /performances?competition=euroleague&limit=5` gives the best
 single-game player lines of the league's latest round (`analysis/performances.py`), for the league
 pages: one list each for `points`, `pir`, `total_rebounds` and `assists`, best first (ties: higher
