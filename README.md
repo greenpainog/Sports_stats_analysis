@@ -295,8 +295,7 @@ The Scores page shows one day's games, finished and upcoming, for one league or 
 ‹ › arrows jump to the previous or next day with games, and the calendar button opens a month view
 with a dot on each game day. Times are in your own time zone; "Time TBA" means the schedule only
 gives the date so far. It reads `GET /games`: played games with their final score, plus the
-fixtures from the three leagues' schedules, which the daily update saves. Team badges show
-initials for now. A finished game's card opens its box score (`/game/<id>`, from
+fixtures from the three leagues' schedules, which the daily update saves. A finished game's card opens its box score (`/game/<id>`, from
 `GET /games/{id}/boxscore`): the score by quarter, then each team's players with minutes, points,
 shooting, rebounds, assists and the rest, plus team totals, coaches and referees. Greek league
 games have no quarter scores, starters or staff in the source, so those parts are left out.
@@ -308,6 +307,12 @@ Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
 - this season's standings (`GET /standings`), one table per EuroCup group. The Euroleague's
   playoff (1-6) and play-in (7-10) places and the Greek league's playoff places (1-8) are marked;
   points for and against leave out overtime, as the official tables do.
+
+Team logos and player photos are off by default: teams show their initials. They are for local
+use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to
+`frontend/.env.local` and restart `npm run dev`. The API only stores where each picture is (the
+Euroleague's and esake's own servers, see [REFERENCE.md](docs/REFERENCE.md)), and the browser loads
+it from there; a picture that fails to load falls back to initials.
 
 ## What you can ask
 
@@ -384,4 +389,4 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
 5. LLM question → validated `QuerySpec`, with an eval set ✅
 6. Greek league and EuroCup ✅
 7. Docker ✅ · README demo ✅ · LangGraph agent for multi-step questions ✅ · Azure deployment
-8. Web app: A. layout + search ✅ · B. scores and calendar ✅ · C. league pages ✅ · D. logos and photos
+8. Web app: A. layout + search ✅ · B. scores and calendar ✅ · C. league pages ✅ · D. logos and photos ✅ (local only)

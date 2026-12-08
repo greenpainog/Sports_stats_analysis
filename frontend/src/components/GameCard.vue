@@ -4,7 +4,8 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { stripDay } from '../lib/league.js'
-import { cardFooter, initials, statusLabel, teamHue, winner } from '../lib/scores.js'
+import { cardFooter, statusLabel, winner } from '../lib/scores.js'
+import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({ game: { type: Object, required: true }, showDay: { type: Boolean, default: false } })
 
@@ -14,7 +15,6 @@ const sides = computed(() => [
   { side: 'home', team: props.game.home, score: props.game.home_score },
 ])
 const footer = computed(() => cardFooter(props.game))
-const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
 </script>
 
 <template>
@@ -29,7 +29,7 @@ const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
       {{ statusLabel(game) }}
     </div>
     <div v-for="s in sides" :key="s.side" class="team" :class="{ lost: won && won !== s.side, won: won === s.side }">
-      <span class="badge" :style="badge(s.team.name)" aria-hidden="true">{{ initials(s.team.name) }}</span>
+      <TeamBadge :team="s.team" :size="30" />
       <span class="name" :title="s.team.name">{{ s.team.name }}</span>
       <span v-if="s.side === 'home'" class="where">home</span>
       <span class="score">{{ s.score ?? '' }}</span>
@@ -47,10 +47,6 @@ const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
 .in_progress .status { color: var(--accent); }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .team { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.badge {
-  flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
-}
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .where { font-size: 11px; color: var(--muted); }
 .score { min-width: 2.5ch; text-align: right; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }

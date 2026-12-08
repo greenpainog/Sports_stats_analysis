@@ -2,8 +2,9 @@
 <script setup>
 import { computed } from 'vue'
 import { performanceLine } from '../lib/league.js'
-import { initials, teamHue } from '../lib/scores.js'
 import { formatNumber } from '../lib/stats.js'
+import PlayerPhoto from './PlayerPhoto.vue'
+import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -11,7 +12,6 @@ const props = defineProps({
   lines: { type: Array, required: true },
 })
 
-const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
 const rows = computed(() => props.lines.map((line) => ({ line, ...performanceLine(line, props.stat) })))
 </script>
 
@@ -22,9 +22,10 @@ const rows = computed(() => props.lines.map((line) => ({ line, ...performanceLin
     <ol>
       <li v-for="(r, i) in rows" :key="`${r.line.game_id}-${r.line.player.id}`">
         <span class="rank">{{ i + 1 }}</span>
+        <PlayerPhoto :player="r.line.player" :size="34" />
         <div class="who">
           <span class="player">
-            <span class="badge" :style="badge(r.line.team.name)" :title="r.line.team.name">{{ initials(r.line.team.name) }}</span>
+            <TeamBadge :team="r.line.team" :size="18" pill :title="r.line.team.name" />
             <span class="pname">{{ r.line.player.name }}</span>
           </span>
           <span class="game muted" :title="`${r.line.team.name} ${r.matchup}, ${r.result}`">
@@ -49,9 +50,6 @@ li + li { border-top: 1px solid var(--border); }
 .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .player { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
 .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge {
-  flex: none; padding: 1px 5px; border-radius: 5px; color: #fff; font-size: 10px; font-weight: 700;
-}
 .game, .also { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w { color: var(--win); font-weight: 600; }
 .l { color: var(--loss); font-weight: 600; }
