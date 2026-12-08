@@ -1,7 +1,8 @@
-<!-- One game on the Scores page or a league page's strip (showDay adds the date). It opens
-     nothing yet; a later step links it to the box score. -->
+<!-- One game on the Scores page or a league page's strip (showDay adds the date). A played
+     game opens its box score; upcoming games are plain cards. -->
 <script setup>
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import { stripDay } from '../lib/league.js'
 import { cardFooter, initials, statusLabel, teamHue, winner } from '../lib/scores.js'
 
@@ -17,7 +18,11 @@ const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
 </script>
 
 <template>
-  <article class="game card" :class="game.status">
+  <component
+    :is="game.game_id ? RouterLink : 'article'" :to="game.game_id ? { name: 'game', params: { id: game.game_id } } : undefined"
+    class="game card" :class="[game.status, { link: game.game_id }]"
+    :aria-label="game.game_id ? `Box score: ${game.away.name} ${game.away_score}, ${game.home.name} ${game.home_score}` : undefined"
+  >
     <div class="status">
       <span v-if="game.status === 'in_progress'" class="live-dot" />
       <span v-if="showDay" class="day">{{ stripDay(game) }} ·</span>
@@ -30,11 +35,13 @@ const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
       <span class="score">{{ s.score ?? '' }}</span>
     </div>
     <div v-if="footer" class="footer muted">{{ footer }}</div>
-  </article>
+  </component>
 </template>
 
 <style scoped>
-.game { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.game { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; color: inherit; text-decoration: none; }
+.link { cursor: pointer; transition: border-color 0.15s; }
+.link:hover { border-color: var(--accent); }
 .status { font-size: 13px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
 .final .status { color: var(--text); }
 .in_progress .status { color: var(--accent); }

@@ -66,6 +66,17 @@ export async function getStandings(competition, signal) {
 }
 
 /**
+ * One played game's box score (GET /games/{id}/boxscore).
+ * Returns { box }, { box: null } when there is no played game with that id, or { error }.
+ */
+export async function getBoxScore(gameId, signal) {
+  const { status, data } = await get(`/games/${encodeURIComponent(gameId)}/boxscore`, {}, signal)
+  if (status === 404) return { box: null }
+  if (status !== 200 || !data?.home) return { error: failure(status, data) }
+  return { box: data }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *
