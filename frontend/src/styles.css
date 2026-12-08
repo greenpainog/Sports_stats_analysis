@@ -2,6 +2,7 @@
    themes only differ here. The theme is set on <html data-theme="..."> (index.html). */
 :root,
 [data-theme='light'] {
+  color-scheme: light; /* native scrollbars and controls follow the theme */
   --bg: #eef3f0;
   --surface: #ffffff;
   --surface-2: #e4ece7;
@@ -22,6 +23,7 @@
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
   --bg: #0b1310;
   --surface: #13201b;
   --surface-2: #1a2b24;

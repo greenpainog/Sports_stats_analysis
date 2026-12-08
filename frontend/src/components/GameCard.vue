@@ -1,9 +1,11 @@
-<!-- One game on the Scores page. It opens nothing yet; a later step links it to the box score. -->
+<!-- One game on the Scores page or a league page's strip (showDay adds the date). It opens
+     nothing yet; a later step links it to the box score. -->
 <script setup>
 import { computed } from 'vue'
+import { stripDay } from '../lib/league.js'
 import { cardFooter, initials, statusLabel, teamHue, winner } from '../lib/scores.js'
 
-const props = defineProps({ game: { type: Object, required: true } })
+const props = defineProps({ game: { type: Object, required: true }, showDay: { type: Boolean, default: false } })
 
 const won = computed(() => winner(props.game))
 const sides = computed(() => [
@@ -18,6 +20,7 @@ const badge = (name) => ({ background: `hsl(${teamHue(name)} 42% 34%)` })
   <article class="game card" :class="game.status">
     <div class="status">
       <span v-if="game.status === 'in_progress'" class="live-dot" />
+      <span v-if="showDay" class="day">{{ stripDay(game) }} ·</span>
       {{ statusLabel(game) }}
     </div>
     <div v-for="s in sides" :key="s.side" class="team" :class="{ lost: won && won !== s.side, won: won === s.side }">
