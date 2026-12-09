@@ -448,10 +448,18 @@ left out.
 
 **Which league.** Every query, ranking and `/ask` question has `competition`: `"euroleague"`
 (the default), `"eurocup"` or `"greek_league"`, so Euroleague answers never include other games.
-A `/ask` question about a player or team that names no league is about the league they play in:
-the Euroleague when they have games there, otherwise the league where they have the most games
-that season (`api/service.with_own_league`). So "Arsenopoulos at home vs away" is about the Greek
-league, and the answer's `spec` says so.
+A `/ask` question about a player or team that names no league is about the league(s) they play in
+(`api/service.with_own_league`; the answer's `spec` says which):
+- one league: that one, so "Arsenopoulos at home vs away" is about the Greek league;
+- several (Nunn, Vezenkov, Panathinaikos): all of them, `competition: "all"`. The totals cover every
+  game, `by_league` has the same stats for each league alone, and each game has its `competition`.
+  The search page shows a LEAGUE table and a league tag per game;
+- a league that records none of the asked stats doesn't count ("Vezenkov plus minus" is Euroleague
+  only). When some of them are missing there, those stats count only the other leagues' games and a
+  note says so;
+- clutch, on-floor, quarter and "teams like X" questions need one league: the Euroleague when they
+  have games there, else the league with the most games.
+Leagues are counted in the asked season(s), or in all seasons when there are none.
 The Greek league has no plus-minus or shot-list stats, and asking for them is an error, not a 0.
 Rest days count games in every league (a Sunday Greek game makes Tuesday's Euroleague game short
 rest).

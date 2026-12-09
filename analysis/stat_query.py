@@ -93,15 +93,27 @@ VENUES = ("home", "away", "neutral")
 
 # Competition name in a spec -> competitions.source_competition_id.
 COMPETITIONS = {"euroleague": "E", "eurocup": "U", "greek_league": "GBL"}
+LEAGUE_NAMES = {"euroleague": "Euroleague", "eurocup": "EuroCup", "greek_league": "Greek league"}
+# competition="all": every loaded league together (a question that names no
+# league, about a player or club that plays in more than one).
+ALL_LEAGUES = "all"
 COMPETITION_SQL = """tg.season_id IN (SELECT s.id FROM seasons s JOIN competitions c ON c.id = s.competition_id
                                       WHERE c.source_competition_id = ?)"""
 
 
 def competition_where(competition):
-    """(SQL condition on team_games tg, params) for one competition."""
+    """(SQL condition on team_games tg, params) for one competition; ("1 = 1", []) for all leagues."""
+    if competition == ALL_LEAGUES:
+        return "1 = 1", []
     if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)} or {ALL_LEAGUES}.")
     return COMPETITION_SQL, [COMPETITIONS[competition]]
+
+
+# The league of the game in team_games tg, as its competition code.
+GAME_LEAGUE_SQL = """(SELECT c.source_competition_id FROM seasons s JOIN competitions c ON c.id = s.competition_id
+                      WHERE s.id = tg.season_id)"""
+LEAGUE_OF_CODE = {code: name for name, code in COMPETITIONS.items()}
 
 
 _stored_cache = {}
@@ -109,9 +121,12 @@ _stored_cache = {}
 
 def stored_stats(conn, competition, entity_type=None):
     """Stat names stored for this competition's games (the Greek league has no
-    plus_minus or shot-list stats). Cached until the number of games changes."""
+    plus_minus or shot-list stats). Cached until the number of games changes.
+    For all leagues: the stats stored in at least one of them."""
     import database.db as db
 
+    if competition == ALL_LEAGUES:
+        return set().union(*(stored_stats(conn, name, entity_type) for name in COMPETITIONS))
     games = conn.execute("SELECT COUNT(*), MAX(id) FROM games").fetchone()
     key = (db.DATABASE_FILE, competition, entity_type, *games)
     if key not in _stored_cache:
@@ -147,6 +162,7 @@ class GameLine:
     rest_hours: float  # since this team's previous loaded game; None if first
     opponent_rest_hours: float
     values: dict  # stat name -> value; percentages as "made/attempted"; win_pct as "W"/"L"
+    competition: str = None  # the game's league, e.g. "greek_league"
 
 
 @dataclass
@@ -173,6 +189,7 @@ class QueryResult:
     on_floor: bool = False  # minutes/plus-minus/points are of the on-floor time, from stints
     scope: str = ""  # e.g. " with clutch time": which games the count covers
     notes: list = field(default_factory=list)  # e.g. games left out for broken play-by-play
+    by_league: list = field(default_factory=list)  # all leagues, games in 2+: one LeagueSplit per league
 
     def describe(self):
         """One readable line per stat, e.g. 'fg3_pct: 7/18 = 38.9% over 5 games'."""
@@ -183,23 +200,41 @@ class QueryResult:
         count = len(self.games)
         lines = [f"{self.subject} ({conditions}), {count} game{'s' if count != 1 else ''}{self.scope}:"]
         for s in self.summary.values():
-            if s.stat in pbp_query.RATING_STATS:
-                shown = "n/a" if s.value is None else f"{s.value:{'+' if s.stat == 'net_rating' else ''}.1f}"
-                lines.append(f"  {s.stat}: {shown} per 100 possessions")
-            elif self.on_floor and s.stat == "minutes":
+            if self.on_floor and s.stat == "minutes":
                 lines.append(f"  minutes on the floor: {s.total:g} total ({s.per_game:.1f} per game)")
-            elif self.on_floor and s.value is not None:
-                sign = "+" if s.stat == "plus_minus" else ""  # +5 for a margin, 81 for points
-                lines.append(f"  {s.stat}: {s.total:{sign}g} total ({s.per_game:{sign}.1f} per game, "
-                             f"{s.value:{sign}.1f} per 40 minutes)")
-            elif s.wins is not None:
-                lines.append(f"  {s.stat}: {s.wins}-{s.losses} = {s.pct:.1f}%")
-            elif s.pct is not None or s.attempted is not None:
-                pct = "n/a" if s.pct is None else f"{s.pct:.1f}%"
-                lines.append(f"  {s.stat}: {s.made:g}/{s.attempted:g} = {pct}")
             else:
-                lines.append(f"  {s.stat}: {s.per_game:.1f} per game ({s.total:g} total)")
+                lines.append(f"  {s.stat}: {self._shown(s)}")
+        for split in self.by_league:
+            parts = "; ".join(f"{s.stat} {self._shown(s)}" for s in split.summary.values())
+            games = f"{split.games} game{'s' if split.games != 1 else ''}"
+            lines.append(f"  {LEAGUE_NAMES.get(split.competition, split.competition)} only, {games}: {parts}")
         return "\n".join(lines + notes)
+
+    def _shown(self, s):
+        """One stat summary as text: '12.4 per game (62 total)', '7/18 = 38.9%', '3-2 = 60.0%'."""
+        if s.games == 0:
+            return "no games"
+        if s.stat in pbp_query.RATING_STATS:
+            shown = "n/a" if s.value is None else f"{s.value:{'+' if s.stat == 'net_rating' else ''}.1f}"
+            return f"{shown} per 100 possessions"
+        if self.on_floor and s.value is not None:
+            sign = "+" if s.stat == "plus_minus" else ""  # +5 for a margin, 81 for points
+            return (f"{s.total:{sign}g} total ({s.per_game:{sign}.1f} per game, "
+                    f"{s.value:{sign}.1f} per 40 minutes)")
+        if s.wins is not None:
+            return f"{s.wins}-{s.losses} = {s.pct:.1f}%"
+        if s.pct is not None or s.attempted is not None:
+            pct = "n/a" if s.pct is None else f"{s.pct:.1f}%"
+            return f"{s.made:g}/{s.attempted:g} = {pct}"
+        return f"{s.per_game:.1f} per game ({s.total:g} total)"
+
+
+@dataclass
+class LeagueSplit:
+    """One league's part of an all-leagues answer."""
+    competition: str  # "euroleague", "greek_league", ...
+    games: int
+    summary: dict  # stat -> StatSummary, over this league's games only
 
 
 def _resolve(resolver, text, label):
@@ -356,6 +391,9 @@ def query_stats(
     pbp_mode = lineup or clutch or bool(set(stats) & set(STINT_ONLY_STATS))
     on_floor = pbp_mode and not clutch  # time on the floor is known (from the stints)
     player_quarters = player is not None and bool(set(stats) & set(QUARTER_STATS))
+    if competition == ALL_LEAGUES and (pbp_mode or player_quarters or similar_to is not None):
+        raise QueryError("Clutch time, on-floor, quarter and 'teams like' questions need one league: "
+                         "name the Euroleague or the EuroCup.")
     if (pbp_mode or player_quarters) and competition == "greek_league":
         raise QueryError("This needs play-by-play (clutch time, who was on the floor, a player's quarters), "
                          "which the Greek league data doesn't have.")
@@ -507,7 +545,7 @@ def query_stats(
 
         sql = f"""{TEAM_GAMES_CTE}
             SELECT tg.game_id, tg.start_time, opp.name, tg.venue, tg.team_score, tg.opponent_score,
-                   tg.rest_hours, ot.rest_hours
+                   tg.rest_hours, ot.rest_hours, {GAME_LEAGUE_SQL}
             FROM {source}
             JOIN teams opp ON opp.id = tg.opponent_id
             JOIN team_games ot ON ot.game_id = tg.game_id AND ot.team_id = tg.opponent_id
@@ -521,6 +559,11 @@ def query_stats(
         game_rows = conn.execute(sql, params).fetchall()
         game_ids = [row[0] for row in game_rows]
         notes = []
+        # All leagues: what each league stores (the Greek league has no player plus_minus, ...).
+        # A team's plus_minus is its margin, from the score, so every league has it.
+        computed = {"plus_minus"} if subject_type == "team" else set()
+        league_stats = ({LEAGUE_OF_CODE[row[8]]: stored_stats(conn, LEAGUE_OF_CODE[row[8]]) | computed
+                         for row in game_rows} if competition == ALL_LEAGUES else {})
         if pbp_mode:
             values = _pbp_values(conn, subject_type, subject_id, game_ids, stats, clutch,
                                  on_floor_with, on_floor_without, filters, notes)
@@ -546,7 +589,7 @@ def query_stats(
     scope = " with clutch time" if clutch else " with on-floor time" if on_floor else ""
     result = QueryResult(subject=subject, subject_type=subject_type, filters=filters,
                          on_floor=on_floor, scope=scope, notes=notes)
-    for game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest in reversed(game_rows):
+    for game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest, code in reversed(game_rows):
         # Basketball has no draws, so a game is either a win or a loss.
         values.setdefault(game_id, {})["win"] = 1 if team_score > opp_score else 0
         if subject_type == "team" and not pbp_mode:
@@ -555,8 +598,12 @@ def query_stats(
             game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest,
             {k: round(v, 2) if on_floor and k == "minutes" else v
              for k, v in _game_values(stats, values[game_id]).items()},
+            LEAGUE_OF_CODE.get(code),
         ))
-    result.summary = {stat: _summarise(stat, values, [g.game_id for g in result.games]) for stat in stats}
+    if league_stats:
+        result.summary, result.by_league = _league_summaries(stats, values, result.games, league_stats, notes)
+    else:
+        result.summary = {stat: _summarise(stat, values, [g.game_id for g in result.games]) for stat in stats}
     if set(stats) & set(pbp_query.RATING_STATS):
         sums = {k: sum(values[g.game_id][k] for g in result.games)
                 for k in ("points_for", "points_against", "possessions")}
@@ -664,10 +711,15 @@ def _pbp_values(conn, subject_type, subject_id, game_ids, stats, clutch, with_na
     return values
 
 
+def stat_available(stat, stored):
+    """True when `stat` can be answered from the stored stat names `stored` (see stored_stats)."""
+    return stat in RESULT_STATS or stat in stored or (
+        stat in PERCENTAGE_STATS and set(sum(PERCENTAGE_STATS[stat], ())) <= stored)
+
+
 def _check_stats(conn, stats, competition="euroleague"):
     stored = stored_stats(conn, competition)
-    unknown = [s for s in stats if s not in RESULT_STATS and not (
-        s in stored or (s in PERCENTAGE_STATS and set(sum(PERCENTAGE_STATS[s], ())) <= stored))]
+    unknown = [s for s in stats if not stat_available(s, stored)]
     if unknown:
         where = "" if competition == "euroleague" else f" for the {competition.replace('_', ' ')}"
         raise QueryError(f"Unknown stat(s){where}: {', '.join(unknown)}.")
@@ -703,6 +755,31 @@ def _game_values(stats, game_values):
         else:
             shown[stat] = game_values.get(stat)
     return shown
+
+
+def _league_summaries(stats, values, games, league_stats, notes):
+    """All leagues: (summary over every game, [LeagueSplit, ...] when 2+ leagues).
+
+    A stat counts only the games of leagues that record it (the Greek league has no
+    player plus_minus), so those games don't pull the average down as zeros.
+    """
+    leagues = [name for name in COMPETITIONS if name in league_stats]  # Euroleague first
+    summary = {}
+    for stat in stats:
+        counted = [g.game_id for g in games if stat_available(stat, league_stats[g.competition])]
+        summary[stat] = _summarise(stat, values, counted)
+        missing = [LEAGUE_NAMES[name] for name in leagues if not stat_available(stat, league_stats[name])]
+        if missing and counted:
+            notes.append(f"{stat}: not recorded in the {' or '.join(missing)}, so only the other games count.")
+    if len(leagues) < 2:
+        return summary, []
+    splits = []
+    for name in leagues:
+        ids = [g.game_id for g in games if g.competition == name]
+        splits.append(LeagueSplit(name, len(ids), {
+            stat: _summarise(stat, values, ids if stat_available(stat, league_stats[name]) else [])
+            for stat in stats}))
+    return summary, splits
 
 
 def _summarise(stat, values, game_ids):

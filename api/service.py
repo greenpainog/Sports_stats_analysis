@@ -7,7 +7,8 @@ from analysis.advanced import ADVANCED_PLAYER_STATS, ADVANCED_TEAM_STATS
 from analysis.lineups import lineup_rankings
 from analysis.player_rankings import player_profile, player_rankings
 from analysis.rankings import matchup, team_rankings
-from analysis.stat_query import COMPETITIONS, QueryError, _resolve, query_stats
+from analysis.stat_query import (ALL_LEAGUES, COMPETITIONS, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
+                                  _resolve, query_stats, stat_available, stored_stats)
 from database.aliases import resolve_player, resolve_team
 from database.db import get_connection
 from api.models import (
@@ -40,6 +41,8 @@ def _run(spec: QuerySpec) -> QueryResponse:
         summary={stat: asdict(summary) for stat, summary in result.summary.items()},
         notes=result.notes,
         answer=result.describe(),
+        by_league=[{"competition": s.competition, "games": s.games,
+                    "summary": {stat: asdict(x) for stat, x in s.summary.items()}} for s in result.by_league],
     )
 
 
@@ -360,12 +363,24 @@ def _league_games(kind, entity_id, seasons=None):
         conn.close()
 
 
-def with_own_league(spec: QuerySpec) -> QuerySpec:
-    """A question that names no league is about the league the player (or team) plays in.
+def _needs_one_league(spec: QuerySpec) -> bool:
+    """Questions that only work inside one league: play-by-play ones and 'teams like X'."""
+    for part in [spec, *(spec.compare or [])]:
+        if part.on_floor_with or part.on_floor_without or part.clutch or part.similar_to:
+            return True
+    stats = set(spec.stats)
+    return bool(stats & set(STINT_ONLY_STATS)) or bool(spec.player and stats & set(QUARTER_STATS))
 
-    The Euroleague (the default) when they have games there; otherwise the league
-    where they have the most, in the asked season(s) if any, else in all seasons.
-    So "Arsenopoulos at home vs away" is about the Greek league, where he plays.
+
+def with_own_league(spec: QuerySpec) -> QuerySpec:
+    """A question that names no league is about the league(s) the player (or team) plays in.
+
+    One league: that one. Several (Nunn: Euroleague and Greek league): all of them
+    together, competition "all", and the answer splits the numbers by league. Counted
+    in the asked season(s) if any, else in all seasons. A league that records none of
+    the asked stats (player plus_minus in the Greek league) doesn't count. Questions
+    that need one league (clutch, on-floor, quarters, 'teams like X') keep the
+    Euroleague when they have games there, else the league with the most games.
     """
     if "competition" in spec.model_fields_set or not (spec.player or spec.team):
         return spec
@@ -375,11 +390,22 @@ def with_own_league(spec: QuerySpec) -> QuerySpec:
         return spec  # query_stats explains unknown or ambiguous names
     seasons = spec.seasons or ([spec.season] if spec.season else None)
     games = _league_games(kind, found.id, seasons) or _league_games(kind, found.id)
-    if not games or games.get(COMPETITIONS["euroleague"]):
+    conn = get_connection()
+    try:
+        computed = {"plus_minus"} if kind == "team" else set()  # a team's margin, from the score
+        leagues = [league for league, code in COMPETITIONS.items() if games.get(code)
+                   and any(stat_available(s, stored_stats(conn, league) | computed) for s in spec.stats)]
+    finally:
+        conn.close()
+    if not leagues:
         return spec
-    code = max(games, key=games.get)
-    league = next((name for name, c in COMPETITIONS.items() if c == code), None)
-    return spec.model_copy(update={"competition": league}) if league else spec
+    if len(leagues) == 1:
+        league = leagues[0]
+    elif _needs_one_league(spec):
+        league = "euroleague" if "euroleague" in leagues else max(leagues, key=lambda l: games[COMPETITIONS[l]])
+    else:
+        league = ALL_LEAGUES
+    return spec if league == "euroleague" else spec.model_copy(update={"competition": league})
 
 
 def answer_spec_for_question(spec: QuerySpec, season_named: bool) -> SeasonAnswer:

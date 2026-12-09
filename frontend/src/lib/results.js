@@ -1,6 +1,8 @@
 // Turn API answers into what the results page shows: a headline sentence and tables.
 // Everything here is plain functions (no Vue), so it is easy to test.
-import { formatAverage, formatNumber, leagueName, longLabel, shortLabel, summaryAverage, summaryTotal } from './stats.js'
+import { LEAGUES, formatAverage, formatNumber, leagueName, longLabel, shortLabel, summaryAverage, summaryTotal } from './stats.js'
+
+const leagueShort = (id) => LEAGUES.find((l) => l.id === id)?.short ?? id ?? ''
 
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
@@ -20,6 +22,8 @@ export function gamesTable(result) {
       opponent: game.opponent,
       result: scored ? `${won ? 'W' : 'L'} ${game.team_score}-${game.opponent_score}` : '–',
       won,
+      league: leagueShort(game.competition),
+      leagueName: leagueName(game.competition),
       values: Object.fromEntries(stats.map((stat) => [stat, formatNumber(game.values[stat])])),
     }
   })
@@ -27,7 +31,23 @@ export function gamesTable(result) {
     { label: 'Average', values: Object.fromEntries(stats.map((s) => [s, summaryAverage(result.summary[s])])) },
     { label: 'Total', values: Object.fromEntries(stats.map((s) => [s, summaryTotal(result.summary[s])])) },
   ]
-  return { columns, rows, footer }
+  // Games from more than one league (a question that named none): tag each game with its league.
+  const showLeague = new Set(result.games.map((g) => g.competition)).size > 1
+  return { columns, rows, footer, showLeague }
+}
+
+/** An answer over several leagues: one row per league, its games and averages. Null for one league. */
+export function leagueTable(result) {
+  if (!result?.by_league || result.by_league.length < 2) return null
+  const stats = Object.keys(result.summary)
+  return {
+    columns: [{ key: 'games', label: 'GP' }, ...stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+    rows: result.by_league.map((split) => ({
+      rank: null, name: leagueName(split.competition),
+      values: { games: split.games,
+        ...Object.fromEntries(stats.map((s) => [s, split.summary[s]?.games ? summaryAverage(split.summary[s]) : '–'])) },
+    })),
+  }
 }
 
 /** A comparison ("with X vs without X", "home vs away"): one row per side, its averages. */
@@ -62,15 +82,18 @@ export function joinAnd(parts) {
   return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 }
 
-/** The span of games in words, from the spec: "over the last 5 games against Real Madrid at home". */
-export function spanWords(spec, games) {
+/** The span of games in words, from the spec: "over the last 5 games against Real Madrid at home".
+ * leagues: the leagues of an all-leagues answer, e.g. ['euroleague', 'greek_league']. */
+export function spanWords(spec, games, leagues = []) {
   const parts = []
   parts.push(spec?.last_n ? `over the last ${spec.last_n} games` : `over ${games} game${games === 1 ? '' : 's'}`)
   if (spec?.opponent) parts.push(`against ${spec.opponent}`)
   if (spec?.venue === 'home') parts.push('at home')
   if (spec?.venue === 'away') parts.push('on the road')
   if (spec?.season) parts.push(`in ${spec.season}`)
-  if (spec?.competition && spec.competition !== 'euroleague') parts.push(`in the ${leagueName(spec.competition)}`)
+  if (spec?.competition === 'all') {
+    if (leagues.length > 1) parts.push(`in ${joinAnd(leagues.map((l) => `the ${leagueName(l)}`))}`)
+  } else if (spec?.competition && spec.competition !== 'euroleague') parts.push(`in the ${leagueName(spec.competition)}`)
   return parts.join(' ')
 }
 
@@ -79,7 +102,8 @@ export function spanWords(spec, games) {
 export function headline(result, spec) {
   const phrases = Object.entries(result.summary).map(([stat, s]) => statPhrase(stat, s)).filter(Boolean)
   if (!phrases.length) return `${result.subject}: no matching games.`
-  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length)}.`
+  const leagues = (result.by_league ?? []).map((split) => split.competition)
+  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length, leagues)}.`
 }
 
 /** The first line of the API's own text answer (the rest is the table). */

@@ -23,6 +23,9 @@ StatName = Literal[COUNTING_STATS + QUARTER_STATS + tuple(PERCENTAGE_STATS) + RE
 CountingStatName = Literal[COUNTING_STATS]
 Venue = Literal["home", "away", "neutral"]
 Competition = Literal["euroleague", "eurocup", "greek_league"]
+# A stat question may also cover every league at once ("all"): what a question
+# that names no league gets for a player or club in more than one league.
+QueryCompetition = Literal["euroleague", "eurocup", "greek_league", "all"]
 COMPETITION_DESCRIPTION = (
     "Which league's games: 'euroleague' (default), 'eurocup' or 'greek_league' (Stoiximan GBL). "
     "A player or club in several leagues is one subject; this picks the games."
@@ -134,7 +137,8 @@ class Filters(BaseModel):
     against_player: Optional[str] = Field(
         None, description="Only games in which this player played for the opponent, e.g. 'against Theis'."
     )
-    competition: Competition = Field("euroleague", description=COMPETITION_DESCRIPTION)
+    competition: QueryCompetition = Field(
+        "euroleague", description=COMPETITION_DESCRIPTION + " 'all': every league together.")
     season: Optional[SeasonName] = Field(None, description="Season such as '2024-25'.")
     seasons: Optional[list[SeasonName]] = Field(
         None, min_length=2, max_length=10,
@@ -239,7 +243,7 @@ class QuerySpec(Filters):
                                  "(clutch time has no minutes, possessions or ratings; quarter points, shot-list and paint stats need "
                                  "the box score).")
         if (pbp_mode or (self.player is not None and set(self.stats) & set(QUARTER_STATS))) \
-                and self.competition == "greek_league":
+                and self.competition in ("greek_league", "all"):
             raise ValueError("Clutch, on-floor and a player's quarter stats need play-by-play: Euroleague and "
                              "EuroCup only.")
         if self.compare:
@@ -293,6 +297,7 @@ class GameRow(BaseModel):
     rest_hours: Optional[float] = Field(description="Hours since this team's previous loaded game.")
     opponent_rest_hours: Optional[float]
     values: dict[str, Optional[float | str]]
+    competition: Optional[str] = Field(None, description="The game's league, e.g. 'greek_league'.")
 
 
 class StatSummary(BaseModel):
@@ -320,6 +325,14 @@ class QueryResponse(BaseModel):
     comparison: Optional[list["ComparisonSide"]] = Field(
         None, description="With QuerySpec.compare: the result for each side. The fields above cover all sides' shared filters."
     )
+    by_league: list["LeagueSplit"] = Field(
+        [], description="competition 'all' with games in 2+ leagues: the same stats for each league alone.")
+
+
+class LeagueSplit(BaseModel):
+    competition: str
+    games: int
+    summary: dict[str, StatSummary]
 
 
 class ComparisonSide(BaseModel):

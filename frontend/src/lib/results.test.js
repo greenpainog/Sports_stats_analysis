@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { relatedSearches } from './related.js'
-import { comparisonTable, gamesTable, headline, joinAnd, rankingHeadline, rankingTable, spanWords } from './results.js'
+import { comparisonTable, gamesTable, headline, joinAnd, leagueTable, rankingHeadline, rankingTable, spanWords } from './results.js'
 import { formatNumber, shortLabel, longLabel, summaryAverage, summaryTotal } from './stats.js'
 import { agentHtml } from './text.js'
 
@@ -77,6 +77,34 @@ describe('headline', () => {
   it('joins lists', () => {
     expect(joinAnd(['a'])).toBe('a')
     expect(joinAnd(['a', 'b', 'c'])).toBe('a, b and c')
+  })
+})
+
+describe('answers over several leagues', () => {
+  const both = {
+    ...result,
+    games: [{ ...result.games[0], competition: 'euroleague' }, { ...result.games[1], competition: 'greek_league' }],
+    by_league: [
+      { competition: 'euroleague', games: 1, summary: { ...summary, points: { ...summary.points, games: 1, per_game: 25 } } },
+      { competition: 'greek_league', games: 1, summary: { ...summary, points: { ...summary.points, games: 0 } } },
+    ],
+  }
+  it('tags each game with its league', () => {
+    const table = gamesTable(both)
+    expect(table.showLeague).toBe(true)
+    expect(table.rows.map((r) => r.league)).toEqual(['EL', 'GBL'])
+    expect(gamesTable(result).showLeague).toBe(false)
+  })
+  it('has one row per league, with a dash for a stat a league does not record', () => {
+    const table = leagueTable(both)
+    expect(table.rows.map((r) => [r.name, r.values.games, r.values.points])).toEqual(
+      [['Euroleague', 1, '25.0'], ['Greek League', 1, '–']])
+    expect(leagueTable(result)).toBe(null)
+  })
+  it('names both leagues in the headline', () => {
+    expect(spanWords({ competition: 'all' }, 2, ['euroleague', 'greek_league']))
+      .toBe('over 2 games in the Euroleague and the Greek League')
+    expect(spanWords({ competition: 'all' }, 2, [])).toBe('over 2 games')
   })
 })
 
