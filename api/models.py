@@ -783,3 +783,74 @@ class BoxScoreResponse(BaseModel):
     away: BoxTeam
     periods: list[BoxPeriod] = Field(description="Points per quarter; empty when the source has none (Greek league).")
     referees: list[str]
+
+
+# --- Player page ------------------------------------------------------------------
+
+class PlayerBio(BaseModel):
+    """From the Euroleague people lists; all empty for Greek-league-only players."""
+    position: Optional[str]
+    jersey: Optional[str] = Field(description="Shirt number at his latest club.")
+    height_cm: Optional[int]
+    weight_kg: Optional[int]
+    birth_date: Optional[str]
+    age: Optional[int]
+    birth_country: Optional[str]
+    country: Optional[str] = Field(description="Nationality.")
+
+
+class Shooting(BaseModel):
+    made: float
+    attempted: float
+    pct: Optional[float] = Field(description="0-100; null with no attempts.")
+
+
+class PlayerAverages(BaseModel):
+    games: int
+    wins: int
+    losses: int
+    per_game: dict[str, Optional[float]] = Field(
+        description="Per-game averages; null when no game recorded the stat (the Greek league has no plus_minus).")
+    shooting: dict[str, Shooting] = Field(description="fg_pct, fg2_pct, fg3_pct, ft_pct from summed makes and attempts.")
+
+
+class PlayerSeason(BaseModel):
+    competition: str
+    season: str = Field(description="e.g. '2025-26', or 'career' for all loaded seasons of the league.")
+    teams: list[Named] = Field(description="The teams he played for, in order.")
+    averages: PlayerAverages
+
+
+class PlayerGame(BaseModel):
+    game_id: int
+    start_time: str
+    competition: str
+    season: str
+    team: Named
+    opponent: Named
+    venue: Venue
+    team_score: Optional[int]
+    opponent_score: Optional[int]
+    started: Optional[bool] = Field(description="Null when the source doesn't say (Greek league).")
+    stats: dict[str, Optional[float]]
+
+
+class PlayerNextGame(BaseModel):
+    competition: str
+    start_time: str
+    time_confirmed: bool
+    venue: Literal["home", "away"]
+    opponent: Named
+    versus: Optional[PlayerAverages] = Field(
+        description="His loaded games against this opponent (every league), null if none.")
+
+
+class PlayerPageResponse(BaseModel):
+    player: Named
+    team: Optional[Named] = Field(description="The team of his latest game.")
+    bio: PlayerBio
+    season: Optional[str] = Field(description="The season of `games`.")
+    seasons: list[PlayerSeason] = Field(description="Per league and season, newest first.")
+    career: list[PlayerSeason] = Field(description="Per league, over the loaded seasons only (2024-25 on).")
+    games: list[PlayerGame] = Field(description="Game log of `season`, every league, newest first.")
+    next_game: Optional[PlayerNextGame]

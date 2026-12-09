@@ -15,7 +15,8 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    and load finished games that aren't saved yet.
    Then save the scheduled games for the scores calendar (ingestion/fixtures.py).
    Then the links to team logos and player photos (ingestion/images.py; the
-   season's people lists are fetched again once they are a week old).
+   season's people lists are fetched again once they are a week old), and
+   the player bios from those lists (ingestion/bios.py).
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -34,7 +35,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import azure_upload, esake, euroleague, fixtures, images
+from ingestion import azure_upload, bios, esake, euroleague, fixtures, images
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -187,9 +188,10 @@ def update_pictures(season_start):
     conn = db.get_connection()
     try:
         teams, players = images.fill_pictures(conn, download=True, refresh_season=season_start)
+        with_bio = bios.fill_bios(conn)  # from the people lists just refreshed
     finally:
         conn.close()
-    log.info("Pictures: links for %d team(s) and %d player(s)", teams, players)
+    log.info("Pictures: links for %d team(s) and %d player(s); bios for %d player(s)", teams, players, with_bio)
     return 0
 
 

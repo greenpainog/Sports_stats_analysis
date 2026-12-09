@@ -69,10 +69,17 @@ from api.models import (
     StandingGroup,
     StandingRow,
     StandingsResponse,
+    PlayerAverages,
+    PlayerBio,
+    PlayerGame,
+    PlayerNextGame,
+    PlayerPageResponse,
+    PlayerSeason,
 )
 from analysis.boxscore import box_score
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
+from analysis.players import player_page
 from analysis.schedule import games_between
 from analysis.standings import standings as league_standings
 from agent.conversations import conversation_store
@@ -357,6 +364,49 @@ def standings(
             home_losses=row.home_losses, away_wins=row.away_wins, away_losses=row.away_losses,
             last_games=row.last_games, streak=row.streak) for row in group.teams])
         for group in found.groups])
+
+@app.get(
+    "/players/{player_id}",
+    response_model=PlayerPageResponse,
+    responses={404: {"model": ErrorResponse, "description": "No player with that id"}},
+)
+def player(
+    player_id: int,
+    season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
+                               description="The game log's season, e.g. 2025-26; his latest season if left out."),
+):
+    """One player's page: bio, averages per league and season, career (loaded seasons), game log, next game.
+
+    player_id is the id in box scores and other answers (`player.id`). A player in two
+    leagues gets a row per league; the game log mixes them, newest first.
+    """
+    found = player_page(player_id, season)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No player with id {player_id}.")
+    teams = found.team_names
+    images = pictures(team_ids=list(teams), player_ids=[player_id])
+
+    def team(team_id):
+        return Named(id=team_id, name=teams.get(team_id, "?"), image=images.team(team_id))
+
+    def season_row(row):
+        return PlayerSeason(competition=row.competition, season=row.season, teams=[team(t) for t in row.teams],
+                            averages=PlayerAverages(**vars(row.averages)))
+
+    upcoming = found.next_game
+    return PlayerPageResponse(
+        player=Named(id=player_id, name=found.name, image=images.player(player_id)),
+        team=team(found.team_id) if found.team_id is not None else None,
+        bio=PlayerBio(**vars(found.bio)), season=found.season,
+        seasons=[season_row(r) for r in found.seasons], career=[season_row(r) for r in found.career],
+        games=[PlayerGame(**{k: v for k, v in vars(g).items() if k not in ("team_id", "opponent_id")},
+                          team=team(g.team_id), opponent=team(g.opponent_id)) for g in found.games],
+        next_game=None if upcoming is None else PlayerNextGame(
+            competition=upcoming.competition, start_time=upcoming.start_time,
+            time_confirmed=upcoming.time_confirmed, venue=upcoming.venue, opponent=team(upcoming.opponent_id),
+            versus=None if upcoming.versus is None else PlayerAverages(**vars(upcoming.versus)))
+    )
+
 
 @lru_cache
 def get_llm():
