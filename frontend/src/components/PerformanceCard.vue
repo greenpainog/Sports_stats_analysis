@@ -26,7 +26,7 @@ const rows = computed(() => props.lines.map((line) => ({ line, ...performanceLin
         <div class="who">
           <span class="player">
             <TeamBadge :team="r.line.team" :size="18" pill :title="r.line.team.name" />
-            <span class="pname">{{ r.line.player.name }}</span>
+            <RouterLink class="pname" :to="{ name: 'player', params: { id: r.line.player.id } }">{{ r.line.player.name }}</RouterLink>
           </span>
           <span class="game muted" :title="`${r.line.team.name} ${r.matchup}, ${r.result}`">
             <span v-if="r.result" :class="r.result[0] === 'W' ? 'w' : 'l'">{{ r.result }}</span> {{ r.matchup }}
@@ -50,6 +50,8 @@ li + li { border-top: 1px solid var(--border); }
 .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .player { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
 .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.pname { color: inherit; }
+a.pname:hover { color: var(--accent); text-decoration: underline; }
 .game, .also { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w { color: var(--win); font-weight: 600; }
 .l { color: var(--loss); font-weight: 600; }

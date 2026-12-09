@@ -5,6 +5,8 @@ import { gamesTable } from '../lib/results.js'
 
 const props = defineProps({ result: { type: Object, required: true } })
 const table = computed(() => gamesTable(props.result))
+// A player's answer links his name to his page (teams get theirs later).
+const playerId = computed(() => (props.result.subject_type === 'player' ? props.result.subject_id : null))
 </script>
 
 <template>
@@ -26,7 +28,10 @@ const table = computed(() => gamesTable(props.result))
         <tbody>
           <tr v-for="(row, i) in table.rows" :key="row.id">
             <td class="left muted">{{ i + 1 }}</td>
-            <td class="left name">{{ result.subject }}</td>
+            <td class="left name">
+              <RouterLink v-if="playerId" :to="{ name: 'player', params: { id: playerId } }">{{ result.subject }}</RouterLink>
+              <template v-else>{{ result.subject }}</template>
+            </td>
             <td class="left">{{ row.date }}</td>
             <td class="muted">{{ row.at }}</td>
             <td class="left">{{ row.opponent }}</td>
@@ -55,6 +60,8 @@ th, td { padding: 10px 12px; text-align: right; white-space: nowrap; }
 th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .left { text-align: left; }
 .name { color: var(--accent); font-weight: 500; }
+.name a { color: inherit; }
+.name a:hover { text-decoration: underline; }
 .win { color: var(--win); }
 .loss { color: var(--loss); }
 .league { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); }
