@@ -318,6 +318,11 @@ A player's name in a box score, a top-performances card or a search answer opens
 - **Games**: one season's game log in every league; a game opens its box score;
 - **Splits**: that season by home/away, wins/losses, league and month.
 
+In a box score, a player's name opens a popup with his line for the game. All/Q1-Q4/OT buttons
+show one quarter's line, and a half-court chart shows his made (dot) and missed (cross) field
+goals in that period (`GET /games/{id}/players/{id}`). The popup's name opens his page. Greek
+league games show the line only: their data has no play-by-play or shot spots.
+
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to
 `frontend/.env.local` and restart `npm run dev`. The API only stores where each picture is (the

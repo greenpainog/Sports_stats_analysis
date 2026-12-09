@@ -10,7 +10,8 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    again if it is older than 20 hours, then load finished games that aren't
    saved yet, and give games without one their standings group.
 4. Play-by-play: fetch it for Euroleague/EuroCup games that don't have it
-   yet, then store their events and stints (see ingestion/play_by_play.py).
+   yet, then store their events and stints (see ingestion/play_by_play.py),
+   and each new game's shot spots from its saved shot list (ingestion/shots.py).
 5. Greek league: re-read the round pages (only stale ones are downloaded)
    and load finished games that aren't saved yet.
    Then save the scheduled games for the scores calendar (ingestion/fixtures.py).
@@ -35,7 +36,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import azure_upload, bios, esake, euroleague, fixtures, images
+from ingestion import azure_upload, bios, esake, euroleague, fixtures, images, shots
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -115,9 +116,10 @@ def update_play_by_play():
     try:
         failures = euroleague.fetch_play_by_play(conn, verbose=False)
         checks = euroleague.store_play_by_play(conn, verbose=False)
+        shot_games, shot_count, _ = shots.store_shots(conn)  # the shot lists were saved with the games
     finally:
         conn.close()
-    log.info("Play-by-play: stored %d game(s)", len(checks))
+    log.info("Play-by-play: stored %d game(s); shots: %d from %d game(s)", len(checks), shot_count, shot_games)
     for check in checks:
         if check["plus_minus_mismatches"] or check["problems"]:
             log.warning("  game id %s: stints differ from the box score (%d plus-minus mismatch(es), "

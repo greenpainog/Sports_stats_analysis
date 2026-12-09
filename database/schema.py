@@ -389,6 +389,43 @@ def create_tables():
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_fixtures_start_time ON fixtures(start_time)")
 
+        # Every field-goal attempt of a Euroleague/EuroCup game, with where it was
+        # taken, from the saved shot lists (ingestion/shots.py). x/y in cm with the
+        # basket at (0, 0) and y towards half court; period 1-4, 5+ for overtimes.
+        # Free throws aren't here (they have no spot); the Greek league has no shot list.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS shots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                game_id INTEGER NOT NULL,
+                team_id INTEGER NOT NULL,
+                player_id INTEGER NOT NULL,
+                play_number INTEGER,
+                value INTEGER NOT NULL CHECK(value IN (2, 3)),
+                made INTEGER NOT NULL CHECK(made IN (0, 1)),
+                x INTEGER NOT NULL,
+                y INTEGER NOT NULL,
+                zone TEXT,
+                period INTEGER NOT NULL,
+                clock TEXT,
+                fastbreak INTEGER NOT NULL DEFAULT 0,
+                second_chance INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE,
+                FOREIGN KEY (team_id) REFERENCES teams(id),
+                FOREIGN KEY (player_id) REFERENCES players(id)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS ix_shots_game_player ON shots(game_id, player_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS ix_shots_player ON shots(player_id)")
+        # Games whose shot list was read, with or without shots (so they aren't read again).
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS shot_checks (
+                game_id INTEGER PRIMARY KEY,
+                shots INTEGER NOT NULL,
+                skipped INTEGER NOT NULL DEFAULT 0,  -- rows whose player or team wasn't found
+                FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+            )
+        """)
+
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_start_time ON games(start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_season_time ON games(season_id, start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_game_stats_name ON game_stats(stat_name)")

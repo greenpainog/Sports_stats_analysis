@@ -351,6 +351,21 @@ have all met home and away (before that, the overall difference decides). Checke
 official Euroleague (round 15) and EuroCup (round 8) 2026-27 tables: all 52 teams matched. The
 Greek order of tied teams isn't checked against esake's table.
 
+**A player's game (box score popup).** `GET /games/{game_id}/players/{player_id}`
+(`analysis/player_game.py`) is one player's game: his box score line, a line per quarter (and
+overtime) counted from his play-by-play events with minutes from the stints, and his field-goal
+attempts with their spot (`shots`). A Greek league game has the line only (no play-by-play or
+shot list). A player who didn't play in the game is a 404.
+
+**Shots** (`shots`, `ingestion/shots.py`) are every Euroleague/EuroCup field-goal attempt from the
+saved shot lists (`points_E2026_17.json`, fetched with each game): shooter, team, 2 or 3, made,
+x/y in cm (basket at 0,0, y towards half court, baseline at about -157), period (from the shot
+list's minute: 1-10 is Q1, ..., 41-45 the first overtime) and clock. Free throws have no spot
+and aren't kept. `shot_checks` records which games were read. `python -m ingestion.shots` stores
+games not read yet (`--rebuild`: all again); the daily update does it after the play-by-play.
+No new requests. In December 2026: 154,363 shots from 1,205 games; made 2s and 3s match the box
+score in 26,052 of 26,057 player-games (a few missed attempts are missing from the source).
+
 **Player page.** `GET /players/{player_id}?season=2025-26` (`analysis/players.py`) is one player:
 - `player` (with photo) and `team`, the team of his latest game;
 - `bio`: position, shirt number, height, weight, birth date and age, birth country, nationality,

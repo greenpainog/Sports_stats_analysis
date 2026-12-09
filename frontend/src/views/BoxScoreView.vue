@@ -5,6 +5,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import PlayerGamePopup from '../components/PlayerGamePopup.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import { getBoxScore } from '../lib/api.js'
@@ -16,6 +17,7 @@ import { leagueName } from '../lib/stats.js'
 const props = defineProps({ id: { type: String, required: true } })
 const router = useRouter()
 
+const picked = ref(null) // the player whose popup is open
 const loading = ref(true)
 const error = ref(null)
 const box = ref(null)
@@ -119,7 +121,7 @@ function back() {
                 <td class="player">
                   <span class="pcell">
                     <PlayerPhoto :player="p.player" :size="24" />
-                    <RouterLink class="plink" :to="{ name: 'player', params: { id: p.player.id } }">{{ p.player.name }}</RouterLink><span v-if="p.started" class="tag" title="Starter">S</span>
+                    <button type="button" class="plink" @click="picked = p.player">{{ p.player.name }}</button><span v-if="p.started" class="tag" title="Starter">S</span>
                   </span>
                 </td>
                 <td v-if="didNotPlay(p)" :colspan="columns.length" class="dnp-text muted">Did not play</td>
@@ -141,6 +143,7 @@ function back() {
       </section>
 
       <p v-if="box.referees.length" class="refs muted">Referees: {{ box.referees.join(', ') }}</p>
+      <PlayerGamePopup v-if="picked" :game-id="id" :player="picked" @close="picked = null" />
     </template>
   </div>
 </template>
@@ -184,8 +187,8 @@ tbody tr, tfoot tr { border-top: 1px solid var(--border); }
 tfoot td { font-weight: 600; }
 .player { text-align: left; position: sticky; left: 0; background: var(--surface); min-width: 150px; }
 .pcell { display: inline-flex; align-items: center; gap: 8px; }
-.plink { color: inherit; }
-.plink:hover { color: var(--accent); text-decoration: underline; }
+.plink { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.plink:hover, .plink:focus-visible { color: var(--accent); text-decoration: underline; }
 .tag {
   margin-left: -2px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 700;
   color: var(--accent); background: var(--accent-soft);
