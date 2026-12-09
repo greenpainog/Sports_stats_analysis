@@ -44,7 +44,12 @@ STINTS_ADDED_COLUMNS = {
 # The frontend shows them only when VITE_SHOW_IMAGES is on; they are for local
 # use and come out before any public release.
 TEAMS_ADDED_COLUMNS = {"logo_url": "TEXT"}
-PLAYERS_ADDED_COLUMNS = {"photo_url": "TEXT"}
+PLAYERS_ADDED_COLUMNS = {
+    "photo_url": "TEXT",
+    # Bio, from the Euroleague people lists (ingestion/bios.py); empty for Greek-only players.
+    "position": "TEXT", "jersey": "TEXT", "height_cm": "INTEGER", "weight_kg": "INTEGER",
+    "birth_date": "TEXT", "birth_country": "TEXT",
+}
 
 
 def _add_missing_columns(cursor, table, columns):
