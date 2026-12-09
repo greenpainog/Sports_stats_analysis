@@ -308,6 +308,16 @@ Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
   playoff (1-6) and play-in (7-10) places and the Greek league's playoff places (1-8) are marked;
   points for and against leave out overtime, as the official tables do.
 
+A player's name in a box score, a top-performances card or a search answer opens his page
+(`/player/<id>`, from `GET /players/{id}`):
+- a header with his team and bio (position, number, height, weight, age, nationality; empty for
+  Greek-league-only players, whose source has no bio);
+- **Overview**: his team's next game with his record against that opponent, his latest game, his
+  last 5 games, and his averages per league and season, plus career per league (loaded seasons
+  only, 2024-25 on);
+- **Games**: one season's game log in every league; a game opens its box score;
+- **Splits**: that season by home/away, wins/losses, league and month.
+
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to
 `frontend/.env.local` and restart `npm run dev`. The API only stores where each picture is (the

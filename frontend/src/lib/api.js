@@ -77,6 +77,17 @@ export async function getBoxScore(gameId, signal) {
 }
 
 /**
+ * One player's page (GET /players/{id}); season picks the game log's season (his latest if null).
+ * Returns { player }, { player: null } when there is no player with that id, or { error }.
+ */
+export async function getPlayer(playerId, season, signal) {
+  const { status, data } = await get(`/players/${encodeURIComponent(playerId)}`, season ? { season } : {}, signal)
+  if (status === 404) return { player: null }
+  if (status !== 200 || !data?.player) return { error: failure(status, data) }
+  return { player: data }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *

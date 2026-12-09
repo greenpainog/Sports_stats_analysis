@@ -92,6 +92,7 @@ def test_the_api_answer_has_the_split():
     response = answer_spec(with_own_league(QuerySpec(stats=["points"], player="Two Leagues")))
     assert [g.competition for g in response.games] == ["greek_league", "euroleague"]
     assert [(s.competition, s.games) for s in response.by_league] == [("euroleague", 1), ("greek_league", 1)]
+    assert response.subject_id is not None  # for the link to his page
 
 
 def test_one_league_has_no_split():

@@ -119,7 +119,7 @@ function back() {
                 <td class="player">
                   <span class="pcell">
                     <PlayerPhoto :player="p.player" :size="24" />
-                    <span>{{ p.player.name }}</span><span v-if="p.started" class="tag" title="Starter">S</span>
+                    <RouterLink class="plink" :to="{ name: 'player', params: { id: p.player.id } }">{{ p.player.name }}</RouterLink><span v-if="p.started" class="tag" title="Starter">S</span>
                   </span>
                 </td>
                 <td v-if="didNotPlay(p)" :colspan="columns.length" class="dnp-text muted">Did not play</td>
@@ -184,6 +184,8 @@ tbody tr, tfoot tr { border-top: 1px solid var(--border); }
 tfoot td { font-weight: 600; }
 .player { text-align: left; position: sticky; left: 0; background: var(--surface); min-width: 150px; }
 .pcell { display: inline-flex; align-items: center; gap: 8px; }
+.plink { color: inherit; }
+.plink:hover { color: var(--accent); text-decoration: underline; }
 .tag {
   margin-left: -2px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 700;
   color: var(--accent); background: var(--accent-soft);
