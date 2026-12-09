@@ -77,6 +77,18 @@ export async function getBoxScore(gameId, signal) {
 }
 
 /**
+ * One player's game for the box score popup (GET /games/{id}/players/{id}): his line,
+ * quarter lines and shots. Returns { game }, { game: null } when he didn't play in it, or { error }.
+ */
+export async function getPlayerGame(gameId, playerId, signal) {
+  const path = `/games/${encodeURIComponent(gameId)}/players/${encodeURIComponent(playerId)}`
+  const { status, data } = await get(path, {}, signal)
+  if (status === 404) return { game: null }
+  if (status !== 200 || !data?.player) return { error: failure(status, data) }
+  return { game: data }
+}
+
+/**
  * One player's page (GET /players/{id}); season picks the game log's season (his latest if null).
  * Returns { player }, { player: null } when there is no player with that id, or { error }.
  */
