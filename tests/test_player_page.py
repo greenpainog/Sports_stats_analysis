@@ -108,6 +108,16 @@ def test_unknown_player():
     assert player_page(999999, now=NOW) is None
 
 
+def test_a_database_without_bio_columns_gives_an_empty_bio():
+    conn = db.get_connection()
+    with conn:
+        for column in ("position", "jersey", "height_cm", "weight_kg", "birth_date", "birth_country"):
+            conn.execute(f"ALTER TABLE players DROP COLUMN {column}")
+    conn.close()
+    page = player_page(_player_id(), now=NOW)
+    assert page.bio.height_cm is None and page.seasons
+
+
 def test_bio_from_the_people_list(monkeypatch):
     entries = [  # he left Gamma (inactive) and is active at Alpha with shirt 7
         {"type": "J", "active": False, "dorsal": "21", "positionName": "Guard",

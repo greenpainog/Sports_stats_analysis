@@ -18,6 +18,7 @@ PERCENTAGES = ("fg_pct", "fg2_pct", "fg3_pct", "ft_pct")
 SHOT_STATS = ("fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted")
 LOG_STATS = (*AVERAGE_STATS, *SHOT_STATS)  # each game's line in the log
 LEAGUE = {code: name for name, code in COMPETITIONS.items()}
+BIO_COLUMNS = ("position", "jersey", "height_cm", "weight_kg", "birth_date", "birth_country", "country")
 
 
 @dataclass
@@ -178,9 +179,10 @@ def player_page(player_id, season=None, now=None):
     now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = get_connection()
     try:
-        found = conn.execute(
-            """SELECT name, position, jersey, height_cm, weight_kg, birth_date, birth_country, country
-               FROM players WHERE id = ?""", (player_id,)).fetchone()
+        # A database from before the bio columns (Azure until its next upload) reads them as empty.
+        present = {row[1] for row in conn.execute("PRAGMA table_info(players)")}
+        columns = ", ".join(c if c in present else "NULL" for c in BIO_COLUMNS)  # fixed names only
+        found = conn.execute(f"SELECT name, {columns} FROM players WHERE id = ?", (player_id,)).fetchone()
         if found is None:
             return None
         name, position, jersey, height, weight, born, birth_country, country = found
