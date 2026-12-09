@@ -351,6 +351,20 @@ have all met home and away (before that, the overall difference decides). Checke
 official Euroleague (round 15) and EuroCup (round 8) 2026-27 tables: all 52 teams matched. The
 Greek order of tied teams isn't checked against esake's table.
 
+**Player page.** `GET /players/{player_id}?season=2025-26` (`analysis/players.py`) is one player:
+- `player` (with photo) and `team`, the team of his latest game;
+- `bio`: position, shirt number, height, weight, birth date and age, birth country, nationality,
+  from the Euroleague people lists (`ingestion/bios.py`, filled by the daily update after the
+  pictures). Greek-league-only players aren't in those lists, so their bio is empty;
+- `seasons`: one row per league and season, newest first (Euroleague before Greek league), with the
+  teams he played for, games, wins and losses, per-game averages and shooting percentages (from
+  summed makes and attempts). A stat no game recorded is null, not 0 (Greek plus-minus);
+- `career`: the same per league over the loaded seasons only (2024-25 on);
+- `games`: the game log of `season` (his latest season by default), every league, newest first;
+- `next_game`: his team's next fixture in any league, with his averages in all loaded games against
+  that opponent (`versus`, null if he never played them).
+An unknown id is a 404.
+
 ## Layout
 
 | Path | What it holds |
