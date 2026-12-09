@@ -75,11 +75,15 @@ from api.models import (
     PlayerNextGame,
     PlayerPageResponse,
     PlayerSeason,
+    GamePeriodLine,
+    GameShot,
+    PlayerGameResponse,
 )
 from analysis.boxscore import box_score
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
+from analysis.player_game import player_game
 from analysis.schedule import games_between
 from analysis.standings import standings as league_standings
 from agent.conversations import conversation_store
@@ -364,6 +368,31 @@ def standings(
             home_losses=row.home_losses, away_wins=row.away_wins, away_losses=row.away_losses,
             last_games=row.last_games, streak=row.streak) for row in group.teams])
         for group in found.groups])
+
+@app.get(
+    "/games/{game_id}/players/{player_id}",
+    response_model=PlayerGameResponse,
+    responses={404: {"model": ErrorResponse, "description": "The player didn't play in that game"}},
+)
+def game_player(game_id: int, player_id: int):
+    """One player's game, for the box score popup: his line, a line per quarter, and his shots.
+
+    Quarter lines are counted from the play-by-play and shots come from the shot list,
+    so a Greek league game has only the box score line.
+    """
+    found = player_game(game_id, player_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"Player {player_id} didn't play in game {game_id}.")
+    images = pictures(team_ids=[found.team_id, found.opponent_id], player_ids=[player_id])
+    return PlayerGameResponse(
+        game_id=game_id, competition=found.competition, season=found.season, start_time=found.start_time,
+        player=Named(id=player_id, name=found.player, image=images.player(player_id)),
+        team=Named(id=found.team_id, name=found.team, image=images.team(found.team_id)),
+        opponent=Named(id=found.opponent_id, name=found.opponent, image=images.team(found.opponent_id)),
+        venue=found.venue, team_score=found.team_score, opponent_score=found.opponent_score, started=found.started,
+        stats=found.stats, periods=[GamePeriodLine(period=p, stats=line) for p, line in found.periods],
+        shots=[GameShot(**vars(s)) for s in found.shots])
+
 
 @app.get(
     "/players/{player_id}",

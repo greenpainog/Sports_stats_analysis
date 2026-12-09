@@ -855,3 +855,37 @@ class PlayerPageResponse(BaseModel):
     career: list[PlayerSeason] = Field(description="Per league, over the loaded seasons only (2024-25 on).")
     games: list[PlayerGame] = Field(description="Game log of `season`, every league, newest first.")
     next_game: Optional[PlayerNextGame]
+
+
+# --- One player's game (the box score popup) ---------------------------------------
+
+class GameShot(BaseModel):
+    x: int = Field(description="cm sideways from the basket (negative: left as seen from half court).")
+    y: int = Field(description="cm from the basket towards half court (the baseline is about -157).")
+    value: Literal[2, 3]
+    made: bool
+    period: int = Field(description="1-4, 5+ for overtimes.")
+    clock: Optional[str] = Field(description="Time left in the period, e.g. '07:56'.")
+    zone: Optional[str]
+
+
+class GamePeriodLine(BaseModel):
+    period: int = Field(description="1-4, 5+ for overtimes.")
+    stats: dict[str, float] = Field(description="Counted from his play-by-play events; minutes from the stints.")
+
+
+class PlayerGameResponse(BaseModel):
+    game_id: int
+    competition: str
+    season: str
+    start_time: str
+    player: Named
+    team: Named
+    opponent: Named
+    venue: Venue
+    team_score: Optional[int]
+    opponent_score: Optional[int]
+    started: Optional[bool]
+    stats: dict[str, Optional[float]] = Field(description="His box score line for the game.")
+    periods: list[GamePeriodLine] = Field(description="One line per quarter (and overtime); empty without play-by-play (Greek league).")
+    shots: list[GameShot] = Field(description="His field-goal attempts with their spot; empty without a shot list (Greek league).")
