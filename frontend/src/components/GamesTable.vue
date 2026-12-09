@@ -19,6 +19,7 @@ const table = computed(() => gamesTable(props.result))
             <th />
             <th class="left">OPP</th>
             <th class="left">RESULT</th>
+            <th v-if="table.showLeague" class="left" title="League">LG</th>
             <th v-for="c in table.columns" :key="c.key" :title="c.title">{{ c.label }}</th>
           </tr>
         </thead>
@@ -30,13 +31,14 @@ const table = computed(() => gamesTable(props.result))
             <td class="muted">{{ row.at }}</td>
             <td class="left">{{ row.opponent }}</td>
             <td class="left" :class="row.won ? 'win' : 'loss'">{{ row.result }}</td>
+            <td v-if="table.showLeague" class="left"><span class="league" :title="row.leagueName">{{ row.league }}</span></td>
             <td v-for="c in table.columns" :key="c.key">{{ row.values[c.key] }}</td>
           </tr>
         </tbody>
         <tfoot>
           <tr v-for="f in table.footer" :key="f.label">
             <td />
-            <td class="left" colspan="5">{{ f.label }}</td>
+            <td class="left" :colspan="table.showLeague ? 6 : 5">{{ f.label }}</td>
             <td v-for="c in table.columns" :key="c.key">{{ f.values[c.key] }}</td>
           </tr>
         </tfoot>
@@ -55,6 +57,7 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .name { color: var(--accent); font-weight: 500; }
 .win { color: var(--win); }
 .loss { color: var(--loss); }
+.league { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); }
 tbody tr { border-top: 1px solid var(--border); }
 tfoot tr { border-top: 1px solid var(--border); font-weight: 600; }
 </style>

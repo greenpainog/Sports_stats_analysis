@@ -8,7 +8,7 @@ import GamesTable from '../components/GamesTable.vue'
 import StatTable from '../components/StatTable.vue'
 import { search } from '../lib/api.js'
 import { relatedSearches } from '../lib/related.js'
-import { comparisonTable, firstLine, headline, rankingHeadline, rankingTable } from '../lib/results.js'
+import { comparisonTable, firstLine, headline, leagueTable, rankingHeadline, rankingTable } from '../lib/results.js'
 import { agentHtml } from '../lib/text.js'
 
 const route = useRoute()
@@ -58,6 +58,7 @@ const box = computed(() => {
 
 const ranking = computed(() => (ask.value?.ranking_result ? rankingTable(ask.value.ranking_kind, ask.value.ranking_result) : null))
 const comparison = computed(() => (result.value?.comparison ? comparisonTable(result.value) : null))
+const byLeague = computed(() => (result.value && !result.value.comparison ? leagueTable(result.value) : null))
 const related = computed(() => relatedSearches(ask.value))
 const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 'TEAM', matchup: 'TEAM',
   player_profile: 'STAT', lineups: 'LINEUP' })[ask.value?.ranking_kind] ?? 'NAME')
@@ -81,7 +82,9 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
 
       <StatTable v-if="comparison" :columns="comparison.columns" :rows="comparison.rows" name-label="SPLIT"
                  :show-rank="false" />
-      <GamesTable v-else-if="result && result.games.length" :result="result" />
+      <StatTable v-if="byLeague" :columns="byLeague.columns" :rows="byLeague.rows" name-label="LEAGUE"
+                 :show-rank="false" />
+      <GamesTable v-if="!comparison && result && result.games.length" :result="result" />
 
       <template v-if="ask?.previous_season_result">
         <h2 class="sub">{{ ask.fallback_season }}</h2>
