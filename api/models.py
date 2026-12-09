@@ -317,6 +317,7 @@ class StatSummary(BaseModel):
 class QueryResponse(BaseModel):
     subject: str
     subject_type: Literal["player", "team"]
+    subject_id: Optional[int] = Field(None, description="The player's or team's id, e.g. for GET /players/{id}.")
     filters: dict
     games: list[GameRow]
     summary: dict[str, StatSummary]

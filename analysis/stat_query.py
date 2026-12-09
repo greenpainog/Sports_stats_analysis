@@ -190,6 +190,7 @@ class QueryResult:
     scope: str = ""  # e.g. " with clutch time": which games the count covers
     notes: list = field(default_factory=list)  # e.g. games left out for broken play-by-play
     by_league: list = field(default_factory=list)  # all leagues, games in 2+: one LeagueSplit per league
+    subject_id: int = None  # the player's or team's id (players.id / teams.id)
 
     def describe(self):
         """One readable line per stat, e.g. 'fg3_pct: 7/18 = 38.9% over 5 games'."""
@@ -588,7 +589,7 @@ def query_stats(
                      + "; ".join(shown))
     scope = " with clutch time" if clutch else " with on-floor time" if on_floor else ""
     result = QueryResult(subject=subject, subject_type=subject_type, filters=filters,
-                         on_floor=on_floor, scope=scope, notes=notes)
+                         on_floor=on_floor, scope=scope, notes=notes, subject_id=subject_id)
     for game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest, code in reversed(game_rows):
         # Basketball has no draws, so a game is either a win or a loss.
         values.setdefault(game_id, {})["win"] = 1 if team_score > opp_score else 0

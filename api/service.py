@@ -36,6 +36,7 @@ def _run(spec: QuerySpec) -> QueryResponse:
     return QueryResponse(
         subject=result.subject,
         subject_type=result.subject_type,
+        subject_id=result.subject_id,
         filters=result.filters,
         games=[asdict(game) for game in result.games],
         summary={stat: asdict(summary) for stat, summary in result.summary.items()},
