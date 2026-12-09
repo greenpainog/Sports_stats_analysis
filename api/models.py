@@ -889,3 +889,89 @@ class PlayerGameResponse(BaseModel):
     stats: dict[str, Optional[float]] = Field(description="His box score line for the game.")
     periods: list[GamePeriodLine] = Field(description="One line per quarter (and overtime); empty without play-by-play (Greek league).")
     shots: list[GameShot] = Field(description="His field-goal attempts with their spot; empty without a shot list (Greek league).")
+
+
+# --- Team page ----------------------------------------------------------------------
+
+class TeamLeague(BaseModel):
+    competition: Competition
+    games: int
+
+
+class TeamRecord(BaseModel):
+    """This league and season, every phase."""
+    wins: int
+    losses: int
+    home_wins: int
+    home_losses: int
+    away_wins: int
+    away_losses: int
+
+
+class TeamGameRow(BaseModel):
+    game_id: int
+    start_time: str
+    phase: Optional[Phase]
+    round_number: Optional[int]
+    venue: Venue
+    opponent: Named
+    team_score: int
+    opponent_score: int
+    wins: int = Field(description="The running record after this game.")
+    losses: int
+    stats: dict[str, Optional[float]] = Field(description="The team's line: points, rebounds, shooting, ...")
+
+
+class TeamUpcomingGame(BaseModel):
+    start_time: str
+    time_confirmed: bool
+    round_number: Optional[int]
+    phase: Optional[str]
+    venue: Literal["home", "away"]
+    opponent: Named
+    arena: Optional[str]
+
+
+class TeamStatLine(BaseModel):
+    stat: str
+    value: Optional[float] = Field(description="Per game; percentages 0-100.")
+    rank: Optional[int] = Field(description="Among the league's teams; 1 = best (fewest turnovers, ...).")
+    opponent: Optional[float] = Field(None, description="What opponents did against the team (box-score stats).")
+    opponent_rank: Optional[int] = Field(None, description="1 = allowed the least (forced the most turnovers).")
+
+
+class TeamPlayer(BaseModel):
+    player: Named
+    bio: PlayerBio
+    averages: PlayerAverages
+
+
+class TeamSeason(BaseModel):
+    season: str
+    wins: int
+    losses: int
+    regular_wins: int
+    regular_losses: int
+    rank: Optional[int] = Field(description="Regular-season place (in its group for the EuroCup).")
+    group: Optional[str]
+    teams_in_table: Optional[int]
+    furthest: Phase = Field(description="The latest phase it played in.")
+    points_per_game: float
+    allowed_per_game: float
+
+
+class TeamPageResponse(BaseModel):
+    team: Named
+    competition: Competition
+    season: Optional[str] = Field(description="Null when the team has no games in this league.")
+    leagues: list[TeamLeague] = Field(description="The leagues it played in this season (else in any season).")
+    seasons: list[str] = Field(description="Seasons it has games in, in this league, newest first.")
+    record: TeamRecord
+    standing: Optional[StandingRow] = Field(description="Its row in the regular-season table.")
+    standings: Optional[StandingGroup] = Field(description="The table (its group in the EuroCup) it is in.")
+    games: list[TeamGameRow] = Field(description="Played games of the season, oldest first.")
+    upcoming: list[TeamUpcomingGame] = Field(description="Its next games in this league, soonest first.")
+    team_count: int = Field(description="Teams in the league's stat ranks.")
+    stats: list[TeamStatLine]
+    players: list[TeamPlayer] = Field(description="Everyone who played for it in this league and season.")
+    history: list[TeamSeason] = Field(description="Each loaded season in this league, newest first.")
