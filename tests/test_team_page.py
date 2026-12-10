@@ -102,6 +102,7 @@ def test_players_and_history(league):
     assert page.players[0].bio["height_cm"] is None
     assert [(h.season, h.wins, h.losses, h.regular_wins, h.furthest) for h in page.history] == [
         ("2026-27", 2, 1, 1, "playoffs"), ("2025-26", 0, 1, 0, "regular_season")]
+    assert page.history[0].margin_per_game == 1.0  # (10 - 15 + 8) / 3
 
 
 def test_other_league_and_season(league):

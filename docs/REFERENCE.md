@@ -399,7 +399,8 @@ Without `season`, its latest season in that league is used. The page has:
 - `players`: everyone who played for it in that league and season, with bio and averages for
   this team, most points per game first;
 - `history`: each loaded season in that league: overall and regular-season record, its place,
-  and how far it went (`regular_season`, `play_in`, `playoffs` or `final_four`).
+  how far it went (`regular_season`, `play_in`, `playoffs` or `final_four`), and points scored,
+  allowed and the margin per game (the margin from the exact averages).
 An unknown id is a 404. A league it never played in gives `season` null and empty lists.
 
 ## Layout

@@ -323,6 +323,19 @@ show one quarter's line, and a half-court chart shows his made (dot) and missed 
 goals in that period (`GET /games/{id}/players/{id}`). The popup's name opens his page. Greek
 league games show the line only: their data has no play-by-play or shot spots.
 
+A team's name in the standings, a box score or a player's header opens its page
+(`/team/<id>`, from `GET /teams/{id}`). A club in two leagues (Panathinaikos: EL and GBL) has a
+switch between its pages. The header shows its record, place, home and away records and streak.
+The tabs are:
+- **Overview**: its next and latest game, last 5 results, key per-game stats with the league rank
+  (1st = best, so the fewest points allowed ranks 1st), and the table with its row marked;
+- **Stats**: every per-game stat with its rank, what opponents did against it, and advanced stats
+  (pace, ratings per 100 possessions, eFG%, TS%, ...);
+- **Schedule**: upcoming games, and results with the running record and the team's line;
+- **Roster**: everyone who played for it that season, with bio and averages for this team;
+- **Splits**: home/away, wins/losses, close games, phase and month;
+- **History**: each loaded season's record, place and how far it went; a season opens it.
+
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to
 `frontend/.env.local` and restart `npm run dev`. The API only stores where each picture is (the

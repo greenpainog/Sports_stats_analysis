@@ -100,6 +100,20 @@ export async function getPlayer(playerId, season, signal) {
 }
 
 /**
+ * One team's page (GET /teams/{id}) in one league (its main one if null) and season (its latest if null).
+ * Returns { team }, { team: null } when there is no team with that id, or { error }.
+ */
+export async function getTeam(teamId, competition, season, signal) {
+  const params = {}
+  if (competition) params.competition = competition
+  if (season) params.season = season
+  const { status, data } = await get(`/teams/${encodeURIComponent(teamId)}`, params, signal)
+  if (status === 404) return { team: null }
+  if (status !== 200 || !data?.team) return { error: failure(status, data) }
+  return { team: data }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *
