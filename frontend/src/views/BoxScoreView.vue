@@ -3,7 +3,7 @@
      the game cards. -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import PlayerGamePopup from '../components/PlayerGamePopup.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
@@ -65,6 +65,9 @@ function back() {
   if (window.history.state?.back) router.back()
   else router.push({ name: 'scores', query: box.value ? { date: day.value } : {} })
 }
+// A team's name opens its page in this game's league and season.
+const teamLink = (team) => ({ name: 'team', params: { id: team.id },
+  query: { league: box.value.competition, season: box.value.season } })
 </script>
 
 <template>
@@ -81,7 +84,7 @@ function back() {
         <div class="result">
           <div v-for="s in sides" :key="s.side" class="side" :class="[s.side, { won: won === s.side, lost: won && won !== s.side }]">
             <TeamBadge :team="s.team" :size="40" />
-            <span class="name">{{ s.team.name }}</span>
+            <RouterLink class="name tlink" :to="teamLink(s.team)">{{ s.team.name }}</RouterLink>
             <span class="where muted">{{ box.neutral_venue ? 'neutral' : s.side }}</span>
             <span class="score">{{ s.score }}</span>
           </div>
@@ -105,7 +108,7 @@ function back() {
       <section v-for="s in sides" :key="s.side" class="card team">
         <h2>
           <TeamBadge :team="s.team" :size="26" />
-          {{ s.team.name }}
+          <RouterLink class="tlink" :to="teamLink(s.team)">{{ s.team.name }}</RouterLink>
           <span v-if="s.coach" class="coach muted">Coach: {{ s.coach }}</span>
         </h2>
         <div class="scroll">
@@ -179,6 +182,8 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); cursor: default; }
 .strong { font-weight: 700; }
 
 .team { padding: 14px 0 6px; overflow: hidden; }
+.tlink { color: inherit; text-decoration: none; }
+.tlink:hover, .tlink:focus-visible { color: var(--accent); text-decoration: underline; }
 .team h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 17px; margin: 0 16px 8px; }
 .coach { font-size: 13px; font-weight: 400; }
 .scroll { overflow-x: auto; }

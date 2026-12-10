@@ -1,7 +1,9 @@
 <!-- One league table (or one EuroCup group). Rows in a playoff or play-in place get a
-     colored edge; the legend under the table says what each color means. -->
+     colored edge; the legend under the table says what each color means. A team's name
+     opens its page in this league; `highlight` (a team id) marks one row. -->
 <script setup>
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import { record, signed, zone, ZONE_LABELS, zonesOf } from '../lib/league.js'
 import TeamBadge from './TeamBadge.vue'
 
@@ -9,6 +11,7 @@ const props = defineProps({
   competition: { type: String, required: true },
   teams: { type: Array, required: true }, // StandingRow from GET /standings
   title: { type: String, default: '' },
+  highlight: { type: Number, default: null },
 })
 
 const leaguePoints = computed(() => props.teams.some((t) => t.league_points != null))
@@ -37,12 +40,13 @@ const zones = computed(() => zonesOf(props.competition))
           </tr>
         </thead>
         <tbody>
-          <tr v-for="t in teams" :key="t.team.id" :class="zone(competition, t.rank)">
+          <tr v-for="t in teams" :key="t.team.id" :class="[zone(competition, t.rank), { mine: t.team.id === highlight }]">
             <td class="rank">{{ t.rank }}</td>
             <td class="team">
               <div class="team-cell">
                 <TeamBadge :team="t.team" :size="24" />
-                <span class="name" :title="t.team.name">{{ t.team.name }}</span>
+                <RouterLink class="name" :title="t.team.name"
+                            :to="{ name: 'team', params: { id: t.team.id }, query: { league: competition } }">{{ t.team.name }}</RouterLink>
               </div>
             </td>
             <td>{{ t.played }}</td>
@@ -82,7 +86,10 @@ tr.playoffs .rank { box-shadow: inset 3px 0 0 var(--accent); }
 tr.play-in .rank { box-shadow: inset 3px 0 0 var(--warn); }
 .team { text-align: left; }
 .team-cell { display: flex; align-items: center; gap: 8px; min-width: 180px; max-width: 280px; }
-.name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: inherit; text-decoration: none; }
+.name:hover, .name:focus-visible { color: var(--accent); text-decoration: underline; }
+tr.mine td { background: var(--accent-soft); }
+tr.mine .name { font-weight: 700; }
 .text { text-align: left; }
 .strong { font-weight: 700; }
 .pos { color: var(--win); }

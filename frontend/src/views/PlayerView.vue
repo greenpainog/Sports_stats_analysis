@@ -4,7 +4,7 @@
      The tab and season live in the address (?tab=games&season=2025-26), so they can be shared. -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import TeamBadge from '../components/TeamBadge.vue'
@@ -85,7 +85,8 @@ function openGame(id) {
         <div class="who">
           <h1>{{ page.player.name }}</h1>
           <p v-if="page.team" class="team">
-            <TeamBadge :team="page.team" :size="22" /> {{ page.team.name }}
+            <TeamBadge :team="page.team" :size="22" />
+            <RouterLink class="tlink" :to="{ name: 'team', params: { id: page.team.id } }">{{ page.team.name }}</RouterLink>
           </p>
           <dl v-if="facts.length" class="facts">
             <div v-for="f in facts" :key="f.label"><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
@@ -235,6 +236,8 @@ function openGame(id) {
 .who { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 h1 { margin: 0; font-size: 26px; }
 .team { margin: 0; display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.tlink { color: inherit; text-decoration: none; }
+.tlink:hover, .tlink:focus-visible { color: var(--accent); text-decoration: underline; }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 4px 0 0; }
 .facts div { display: flex; flex-direction: column; }
 .facts dt { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
