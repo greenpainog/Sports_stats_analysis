@@ -78,12 +78,21 @@ from api.models import (
     GamePeriodLine,
     GameShot,
     PlayerGameResponse,
+    TeamGameRow,
+    TeamLeague,
+    TeamPageResponse,
+    TeamPlayer,
+    TeamRecord,
+    TeamSeason,
+    TeamStatLine,
+    TeamUpcomingGame,
 )
 from analysis.boxscore import box_score
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
 from analysis.player_game import player_game
+from analysis.teams import team_page
 from analysis.schedule import games_between
 from analysis.standings import standings as league_standings
 from agent.conversations import conversation_store
@@ -360,14 +369,67 @@ def standings(
         raise HTTPException(status_code=404, detail=f"No {competition} regular-season results"
                                                     f"{f' for {season}' if season else ''}.")
     images = pictures(team_ids=[row.team_id for group in found.groups for row in group.teams])
-    return StandingsResponse(competition=found.competition, season=found.season, games=found.games, groups=[
-        StandingGroup(name=group.name, teams=[StandingRow(
-            rank=row.rank, team=Named(id=row.team_id, name=row.team, image=images.team(row.team_id)),
-            played=row.played, wins=row.wins, losses=row.losses, win_pct=row.win_pct, league_points=row.league_points, points_for=row.points_for,
-            points_against=row.points_against, point_diff=row.point_diff, home_wins=row.home_wins,
-            home_losses=row.home_losses, away_wins=row.away_wins, away_losses=row.away_losses,
-            last_games=row.last_games, streak=row.streak) for row in group.teams])
-        for group in found.groups])
+    return StandingsResponse(competition=found.competition, season=found.season, games=found.games,
+                             groups=[_standing_group(group, images) for group in found.groups])
+
+
+def _standing_row(row, images):
+    return StandingRow(
+        rank=row.rank, team=Named(id=row.team_id, name=row.team, image=images.team(row.team_id)),
+        played=row.played, wins=row.wins, losses=row.losses, win_pct=row.win_pct, league_points=row.league_points,
+        points_for=row.points_for, points_against=row.points_against, point_diff=row.point_diff,
+        home_wins=row.home_wins, home_losses=row.home_losses, away_wins=row.away_wins,
+        away_losses=row.away_losses, last_games=row.last_games, streak=row.streak)
+
+
+def _standing_group(group, images):
+    return StandingGroup(name=group.name, teams=[_standing_row(row, images) for row in group.teams])
+
+
+@app.get(
+    "/teams/{team_id}",
+    response_model=TeamPageResponse,
+    responses={404: {"model": ErrorResponse, "description": "No team with that id"},
+               400: {"model": ErrorResponse, "description": "Unknown competition"}},
+)
+def team(
+    team_id: int,
+    competition: Literal["euroleague", "eurocup", "greek_league"] | None = Query(
+        None, description="Which league's page; its main league if left out (the Euroleague when it plays there)."),
+    season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
+                               description="e.g. 2025-26; its latest season in that league if left out."),
+):
+    """One team's page in one league and season.
+
+    Record, standings, played games with the running record, upcoming games, per-game stats with
+    league ranks (1 = best) and what opponents did, everyone who played for it with averages and
+    bio, and its loaded seasons in that league.
+    """
+    found = team_page(team_id, competition, season)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No team with id {team_id}.")
+    names = found.team_names
+    images = pictures(team_ids=list(names) or [team_id], player_ids=[p.player_id for p in found.players])
+
+    def named(tid):
+        return Named(id=tid, name=names.get(tid, found.name if tid == team_id else "?"), image=images.team(tid))
+
+    return TeamPageResponse(
+        team=named(team_id), competition=found.competition, season=found.season,
+        leagues=[TeamLeague(competition=c, games=n) for c, n in found.leagues], seasons=found.seasons,
+        record=TeamRecord(wins=found.wins, losses=found.losses, home_wins=found.home[0], home_losses=found.home[1],
+                          away_wins=found.away[0], away_losses=found.away[1]),
+        standing=_standing_row(found.standing, images) if found.standing else None,
+        standings=_standing_group(found.standings, images) if found.standings else None,
+        games=[TeamGameRow(**{k: v for k, v in vars(g).items() if k != "opponent_id"}, opponent=named(g.opponent_id))
+               for g in found.games],
+        upcoming=[TeamUpcomingGame(**{k: v for k, v in vars(u).items() if k != "opponent_id"},
+                                   opponent=named(u.opponent_id)) for u in found.upcoming],
+        team_count=found.team_count, stats=[TeamStatLine(**vars(s)) for s in found.stats],
+        players=[TeamPlayer(player=Named(id=p.player_id, name=p.name, image=images.player(p.player_id)),
+                            bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)))
+                 for p in found.players],
+        history=[TeamSeason(**vars(h)) for h in found.history])
 
 @app.get(
     "/games/{game_id}/players/{player_id}",

@@ -380,6 +380,28 @@ score in 26,052 of 26,057 player-games (a few missed attempts are missing from t
   that opponent (`versus`, null if he never played them).
 An unknown id is a 404.
 
+**Team page.** `GET /teams/{team_id}?competition=greek_league&season=2025-26` (`analysis/teams.py`)
+is one team in one league and season. A club in two leagues has a page per league. Without
+`competition`, the Euroleague is used when it plays there, else the league where it played most.
+Without `season`, its latest season in that league is used. The page has:
+- `leagues`: the leagues it played in that season, with game counts (for a league switch);
+- `seasons`: the seasons it has games in, in that league, newest first;
+- `record`: wins and losses in every phase, plus home and away;
+- `standing` and `standings`: its row and its regular-season table (its group in the EuroCup),
+  from `analysis/standings.py`;
+- `games`: played games, oldest first, with the running record and the team's line;
+- `upcoming`: its next fixtures in that league;
+- `stats`: per-game team stats with `rank` among the league's teams. Rank 1 is always the best:
+  most points but fewest turnovers, fouls and points allowed, the lowest defensive rating.
+  Box-score stats also have `opponent` (what opponents did against it) and `opponent_rank`
+  (1 = allowed the least, or forced the most turnovers and fouls). These come from
+  `analysis/rankings.py` over the season's played games, all phases;
+- `players`: everyone who played for it in that league and season, with bio and averages for
+  this team, most points per game first;
+- `history`: each loaded season in that league: overall and regular-season record, its place,
+  and how far it went (`regular_season`, `play_in`, `playoffs` or `final_four`).
+An unknown id is a 404. A league it never played in gives `season` null and empty lists.
+
 ## Layout
 
 | Path | What it holds |
