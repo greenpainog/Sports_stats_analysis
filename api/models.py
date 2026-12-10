@@ -958,6 +958,7 @@ class TeamSeason(BaseModel):
     furthest: Phase = Field(description="The latest phase it played in.")
     points_per_game: float
     allowed_per_game: float
+    margin_per_game: float
 
 
 class TeamPageResponse(BaseModel):

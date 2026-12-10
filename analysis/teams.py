@@ -97,6 +97,7 @@ class HistoryRow:
     furthest: str  # the latest phase it played in: 'regular_season', 'play_in', 'playoffs', 'final_four'
     points_per_game: float
     allowed_per_game: float
+    margin_per_game: float  # from the exact averages, so it can differ from the rounded two above
 
 
 @dataclass
@@ -279,7 +280,8 @@ def _history(conn, team_id, competition, seasons):
             sum(g.team_score > g.opponent_score for g in regular), sum(g.team_score < g.opponent_score for g in regular),
             row.rank if row else None, group.name if group else None, len(group.teams) if group else None,
             PHASES[reached], round(sum(g.team_score for g in games) / count, 1),
-            round(sum(g.opponent_score for g in games) / count, 1)))
+            round(sum(g.opponent_score for g in games) / count, 1),
+            round(sum(g.team_score - g.opponent_score for g in games) / count, 1)))
     return history
 
 
