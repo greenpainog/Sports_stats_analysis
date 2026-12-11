@@ -99,7 +99,7 @@ def test_next_game_with_his_record_against_that_opponent():
     page = player_page(_player_id(), now=NOW)
     upcoming = page.next_game
     assert upcoming.start_time == "2026-12-20T19:00:00Z"  # not the fixture already past
-    assert (upcoming.venue, page.team_names[upcoming.opponent_id]) == ("home", "Beta")
+    assert (upcoming.venue, page.team_names[upcoming.opponent_id], upcoming.source_game_id) == ("home", "Beta", "E2026-9")
     assert (upcoming.versus.games, upcoming.versus.wins, upcoming.versus.per_game["points"]) == (2, 1, 15)
     assert player_page(_player_id(), now="2027-01-01T00:00:00Z").next_game is None
 

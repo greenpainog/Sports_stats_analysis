@@ -844,6 +844,7 @@ class PlayerNextGame(BaseModel):
     opponent: Named
     versus: Optional[PlayerAverages] = Field(
         description="His loaded games against this opponent (every league), null if none.")
+    source_game_id: str = Field(description="The league's own game id, for GET /previews.")
 
 
 class PlayerPageResponse(BaseModel):
@@ -930,6 +931,7 @@ class TeamUpcomingGame(BaseModel):
     venue: Literal["home", "away"]
     opponent: Named
     arena: Optional[str]
+    source_game_id: str = Field(description="The league's own game id, for GET /previews.")
 
 
 class TeamStatLine(BaseModel):

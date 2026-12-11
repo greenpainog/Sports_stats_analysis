@@ -74,6 +74,7 @@ class NextGame:
     venue: str  # 'home' or 'away', for his team
     opponent_id: int
     versus: Averages | None  # his loaded games against that opponent, None if never
+    source_game_id: str = ""  # the league's own id (for the game preview)
 
 
 @dataclass
@@ -159,15 +160,16 @@ def _teams_in_order(games):
 def _next_game(conn, team_id, now):
     """His team's next fixture (any league) after `now`, or None."""
     row = conn.execute(
-        """SELECT c.source_competition_id, f.start_time, f.time_confirmed, f.home_team_id, f.away_team_id
+        """SELECT c.source_competition_id, f.start_time, f.time_confirmed, f.home_team_id, f.away_team_id,
+                  f.source_game_id
            FROM fixtures f JOIN seasons s ON s.id = f.season_id JOIN competitions c ON c.id = s.competition_id
            WHERE ? IN (f.home_team_id, f.away_team_id) AND f.start_time > ?
              AND NOT EXISTS (SELECT 1 FROM games g WHERE g.source = f.source AND g.source_game_id = f.source_game_id)
            ORDER BY f.start_time LIMIT 1""", (team_id, now)).fetchone()
     if row is None:
         return None
-    code, start, confirmed, home_id, away_id = row
-    return code, start, bool(confirmed), home_id, away_id
+    code, start, confirmed, home_id, away_id, source_id = row
+    return code, start, bool(confirmed), home_id, away_id, source_id
 
 
 def player_page(player_id, season=None, now=None):
@@ -217,10 +219,10 @@ def player_page(player_id, season=None, now=None):
     shown_season = season or (log[0].season if log else None)
     next_game = None
     if upcoming:
-        code, start, confirmed, home_id, away_id = upcoming
+        code, start, confirmed, home_id, away_id, source_id = upcoming
         opponent = away_id if home_id == team_id else home_id
         versus = [g for g in log if g.opponent_id == opponent]
         next_game = NextGame(LEAGUE.get(code, code), start, confirmed, "home" if home_id == team_id else "away",
-                             opponent, averages(versus) if versus else None)
+                             opponent, averages(versus) if versus else None, source_id)
     return PlayerPage(player_id, name, team_id, bio, shown_season, seasons, career,
                       [g for g in log if g.season == shown_season], next_game, team_names)
