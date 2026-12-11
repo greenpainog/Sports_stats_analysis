@@ -310,8 +310,8 @@ Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
 
 A player's name in a box score, a top-performances card or a search answer opens his page
 (`/player/<id>`, from `GET /players/{id}`):
-- a header with his team and bio (position, number, height, weight, age, nationality; empty for
-  Greek-league-only players, whose source has no bio);
+- a header with his team and bio (position, number, height, weight, age, nationality). Greek-league-only
+  players' bios come from their esake pages, which have no weight;
 - **Overview**: his team's next game with his record against that opponent, his latest game, his
   last 5 games, and his averages per league and season, plus career per league (loaded seasons
   only, 2024-25 on);

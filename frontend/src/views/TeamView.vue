@@ -312,9 +312,6 @@ function openPlayer(id) {
               </tbody>
             </table>
           </div>
-          <p v-if="page.competition === 'greek_league' && roster.every((r) => !r.position)" class="muted small foot">
-            No bios for Greek league players yet: the source has none.
-          </p>
         </section>
 
         <!-- Splits -->
@@ -459,7 +456,6 @@ tr.current td { background: var(--accent-soft); }
 .plink { color: inherit; text-decoration: none; font-weight: 500; }
 .plink:hover, .plink:focus-visible { color: var(--accent); text-decoration: underline; }
 .split { min-width: 120px; }
-.foot { margin: 8px 16px 6px; }
 .win { color: var(--win); }
 .loss { color: var(--loss); }
 .top { color: var(--win); font-weight: 600; }
