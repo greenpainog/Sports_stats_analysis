@@ -12,6 +12,7 @@ const router = createRouter({
     { path: '/scores', name: 'scores', component: () => import('./views/ScoresView.vue') },
     { path: '/game/:id', name: 'game', component: () => import('./views/BoxScoreView.vue'), props: true },
     { path: '/player/:id', name: 'player', component: () => import('./views/PlayerView.vue'), props: true },
+    { path: '/preview/:league/:id', name: 'preview', component: () => import('./views/PreviewView.vue'), props: true },
     { path: '/team/:id', name: 'team', component: () => import('./views/TeamView.vue'), props: true },
     { path: '/examples', name: 'examples', component: () => import('./views/ExamplesView.vue') },
     { path: '/:rest(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue') },

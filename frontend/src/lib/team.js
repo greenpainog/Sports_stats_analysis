@@ -137,6 +137,7 @@ export function roundText(phase, round) {
 export function upcomingRows(upcoming) {
   return upcoming.map((u) => ({
     key: `${u.start_time}-${u.opponent.id}`,
+    sourceId: u.source_game_id,
     when: u.time_confirmed ? WHEN.format(new Date(u.start_time)) : `${DAY.format(new Date(u.start_time))}, time TBC`,
     round: roundText(u.phase, u.round_number),
     at: u.venue === 'away' ? '@' : 'vs',

@@ -336,6 +336,17 @@ The tabs are:
 - **Splits**: home/away, wins/losses, close games, phase and month;
 - **History**: each loaded season's record, place and how far it went; a season opens it.
 
+A game that isn't played yet opens its **preview** (`/preview/<league>/<id>`, from
+`GET /previews/{league}/{id}`): from a game card on Scores or a league page, a team's next or
+upcoming game, or a player's next game. The header shows both teams with record, last 10 and
+streak. The tabs are:
+- **Preview**: season leaders and team stats side by side (with 2P%, FT% and free throw attempts;
+  the better number is marked, from the league ranks), the table with both teams marked, each
+  team's last 5, the game's facts, and every loaded meeting between them;
+- **One tab per team**: its leaders (PPG, RPG, APG, PIR) and roster, with a **Season / Career vs
+  <opponent>** switch. Career vs shows each player's loaded games against the other team, for any
+  club and in every league.
+
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to
 `frontend/.env.local` and restart `npm run dev`. The API only stores where each picture is (the

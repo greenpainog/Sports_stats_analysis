@@ -1,0 +1,422 @@
+<!-- One game's preview (/preview/euroleague/E2026-160): the two teams side by side.
+     Header: both teams with record, last 10 and streak; the tip-off (or final score) between.
+     Preview tab: season leaders and team stats (the better number marked) on the left; the table
+     with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
+     A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
+     Away team first, as on the game cards. The tab lives in the address (?tab=home). -->
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import AppIcon from '../components/AppIcon.vue'
+import PlayerPhoto from '../components/PlayerPhoto.vue'
+import StandingsTable from '../components/StandingsTable.vue'
+import TeamBadge from '../components/TeamBadge.vue'
+import { getPreview } from '../lib/api.js'
+import {
+  SIDES, gameInfo, headToHead, headerSide, lastGameRows, leaderRows, previewRoster, teamStatRows,
+} from '../lib/preview.js'
+import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
+import { timeLabel } from '../lib/dates.js'
+import { leagueName } from '../lib/stats.js'
+
+const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
+const route = useRoute()
+const router = useRouter()
+
+const tab = computed(() => (['away', 'home'].includes(route.query.tab) ? route.query.tab : 'preview'))
+const mode = ref('season')  // the team tabs' switch: 'season' or 'versus'
+
+const loading = ref(true)
+const error = ref(null)
+const preview = ref(null)
+
+let controller = null
+watch([() => props.league, () => props.id], async ([league, id]) => {
+  controller?.abort()
+  controller = new AbortController()
+  const { signal } = controller
+  loading.value = true
+  error.value = null
+  try {
+    const result = await getPreview(league, id, signal)
+    if (signal.aborted) return
+    error.value = result.error ?? null
+    preview.value = result.preview ?? null
+  } catch (err) {
+    if (!signal.aborted) error.value = String(err)
+  } finally {
+    if (!signal.aborted) loading.value = false
+  }
+}, { immediate: true })
+onBeforeUnmount(() => controller?.abort())
+
+// After the router's own title (it runs on every address change, the tab switch included).
+watch([preview, () => route.query.tab], ([p]) => {
+  document.title = p ? `${p.away.team.name} @ ${p.home.team.name} · GreenStats` : 'GreenStats'
+}, { flush: 'post' })
+
+const heads = computed(() => (preview.value ? SIDES.map((side) => ({ side, ...headerSide(preview.value[side]) })) : []))
+const info = computed(() => (preview.value ? gameInfo(preview.value) : []))
+const leaders = computed(() => (preview.value ? leaderRows(preview.value) : []))
+const stats = computed(() => (preview.value ? teamStatRows(preview.value) : []))
+const last = computed(() => (preview.value ? SIDES.map((side) => ({ side, team: preview.value[side].team,
+  games: lastGameRows(preview.value[side]) })) : []))
+const meetings = computed(() => (preview.value ? headToHead(preview.value) : { rows: [], summary: '' }))
+const both = computed(() => (preview.value ? SIDES.map((side) => preview.value[side].team.id) : []))
+const round = computed(() => (preview.value ? roundText(preview.value.phase, preview.value.round_number) : ''))
+const kickoff = computed(() => {
+  const p = preview.value
+  if (!p) return ''
+  if (p.status === 'final') return 'Final'
+  return p.time_confirmed ? timeLabel(p.start_time) : 'Time TBA'
+})
+const day = computed(() => (preview.value ? new Date(preview.value.start_time).toLocaleDateString('en-GB', {
+  weekday: 'short', day: 'numeric', month: 'short' }) : ''))
+
+// The team tab shown, and the other team (for "Career vs").
+const shown = computed(() => (preview.value && tab.value !== 'preview' ? preview.value[tab.value] : null))
+const opponent = computed(() => (preview.value && tab.value !== 'preview'
+  ? preview.value[tab.value === 'home' ? 'away' : 'home'] : null))
+const roster = computed(() => (shown.value ? previewRoster(shown.value, mode.value) : []))
+const teamLeaders = computed(() => {
+  if (!shown.value) return []
+  const labels = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
+  return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: l.value.toFixed(1) }))
+})
+
+function setTab(value) {
+  router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value } })
+}
+function back() {
+  if (window.history.state?.back) router.back()
+  else router.push({ name: 'scores' })
+}
+const teamLink = (team) => ({ name: 'team', params: { id: team.id }, query: { league: preview.value.competition } })
+function openGame(id) {
+  router.push({ name: 'game', params: { id } })
+}
+function openPlayer(id) {
+  router.push({ name: 'player', params: { id } })
+}
+</script>
+
+<template>
+  <div class="preview-page">
+    <button type="button" class="back" @click="back"><AppIcon name="chevron" :size="16" class="left-icon" /> Back</button>
+    <p v-if="loading" class="card note muted">Loading the preview…</p>
+    <p v-else-if="error" class="card note error">{{ error }}</p>
+    <p v-else-if="!preview" class="card note">No {{ leagueName(league) }} game with this id.</p>
+
+    <template v-else>
+      <header class="card matchup">
+        <div v-for="(h, i) in heads" :key="h.side" class="side" :class="h.side">
+          <TeamBadge :team="h.team" :size="64" />
+          <div class="side-text">
+            <RouterLink :to="teamLink(h.team)" class="team-name">{{ h.team.name }}</RouterLink>
+            <span class="record">{{ h.record }}</span>
+            <span class="muted small">{{ h.lastTen }}<template v-if="h.streak"> · <span :class="h.streak.startsWith('W') ? 'win' : 'loss'">{{ h.streak }}</span></template></span>
+          </div>
+          <span v-if="preview.status === 'final'" class="final-score" :class="{ lost: i === 0 ? preview.away_score < preview.home_score : preview.home_score < preview.away_score }">
+            {{ h.side === 'away' ? preview.away_score : preview.home_score }}
+          </span>
+        </div>
+        <div class="middle">
+          <span class="kickoff">{{ kickoff }}</span>
+          <span class="muted small">{{ day }}</span>
+          <span class="muted small">{{ leagueName(preview.competition) }}<template v-if="round"> · {{ round }}</template></span>
+          <RouterLink v-if="preview.game_id" :to="{ name: 'game', params: { id: preview.game_id } }" class="box-link small">Box score</RouterLink>
+        </div>
+      </header>
+
+      <nav class="tabs" aria-label="Game preview">
+        <button type="button" :class="{ active: tab === 'preview' }" @click="setTab('preview')">Preview</button>
+        <button v-for="h in heads" :key="h.side" type="button" class="team-tab" :class="{ active: tab === h.side }"
+                @click="setTab(h.side)">{{ h.team.name }}</button>
+      </nav>
+
+      <!-- Preview -->
+      <template v-if="tab === 'preview'">
+        <div class="columns">
+          <div class="column">
+            <section v-if="leaders.length" class="card versus">
+              <div class="versus-head">
+                <span class="team-cell"><TeamBadge :team="preview.away.team" :size="22" /></span>
+                <h2>Season leaders</h2>
+                <span class="team-cell right"><TeamBadge :team="preview.home.team" :size="22" /></span>
+              </div>
+              <div v-for="r in leaders" :key="r.stat" class="leader-row">
+                <template v-for="side in ['away', 'home']" :key="side">
+                  <div v-if="r[side]" class="leader" :class="side" role="link" tabindex="0"
+                       @click="openPlayer(r[side].player.id)" @keydown.enter="openPlayer(r[side].player.id)">
+                    <PlayerPhoto :player="r[side].player" :size="36" />
+                    <span class="leader-text">
+                      <span class="value" :class="{ best: r.better === side }">{{ r[side].value }}</span>
+                      <span class="muted small name">{{ r[side].player.name }}</span>
+                    </span>
+                  </div>
+                  <div v-else class="leader" :class="side"><span class="muted">–</span></div>
+                  <span v-if="side === 'away'" class="stat-label">{{ r.label }}</span>
+                </template>
+              </div>
+              <p class="foot muted small">Per game, at least half of the team's games played.</p>
+            </section>
+
+            <section v-if="stats.length" class="card versus">
+              <div class="versus-head">
+                <span class="team-cell"><TeamBadge :team="preview.away.team" :size="22" /></span>
+                <h2>Team stats</h2>
+                <span class="team-cell right"><TeamBadge :team="preview.home.team" :size="22" /></span>
+              </div>
+              <div v-for="r in stats" :key="r.stat" class="stat-row">
+                <span class="cell away">
+                  <span class="value" :class="{ best: r.better === 'away' }">{{ r.away.value }}</span>
+                  <span class="rank small" :class="r.away.tone">{{ r.away.rank }}</span>
+                </span>
+                <span class="stat-label">{{ r.label }}</span>
+                <span class="cell home">
+                  <span class="rank small" :class="r.home.tone">{{ r.home.rank }}</span>
+                  <span class="value" :class="{ best: r.better === 'home' }">{{ r.home.value }}</span>
+                </span>
+              </div>
+              <p class="foot muted small">Per game, {{ preview.season }}, all phases. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
+            </section>
+          </div>
+
+          <div class="column">
+            <StandingsTable v-for="g in preview.standings" :key="g.name ?? 'table'" :competition="preview.competition"
+                            :teams="g.teams" :highlight="both"
+                            :title="g.name ? `Group ${g.name}` : `${preview.season} ${leagueName(preview.competition)} standings`" />
+
+            <section class="card last5">
+              <h2>Last 5</h2>
+              <div class="last-grid">
+                <div v-for="t in last" :key="t.side" class="last-col">
+                  <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
+                  <p v-if="!t.games.length" class="muted small">No games yet.</p>
+                  <ol>
+                    <li v-for="g in t.games" :key="g.id" role="link" tabindex="0" @click="openGame(g.id)" @keydown.enter="openGame(g.id)">
+                      <span class="muted small date">{{ g.date }}</span>
+                      <span class="game-line">
+                        <span :class="g.won ? 'win' : 'loss'">{{ g.result }}</span>
+                        <span class="opp">{{ g.at }} <TeamBadge :team="g.opponent" :size="16" /> {{ g.opponent.name }}</span>
+                      </span>
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </section>
+
+            <section class="card info">
+              <h2>Game info</h2>
+              <dl>
+                <div v-for="r in info" :key="r.label"><dt>{{ r.label }}</dt><dd>{{ r.value }}</dd></div>
+              </dl>
+            </section>
+
+            <section class="card h2h">
+              <h2>Head-to-head</h2>
+              <p class="summary">{{ meetings.summary }}</p>
+              <ol v-if="meetings.rows.length">
+                <li v-for="m in meetings.rows" :key="m.id" role="link" tabindex="0" @click="openGame(m.id)" @keydown.enter="openGame(m.id)">
+                  <span class="muted small date">{{ m.date }}</span>
+                  <span class="league small">{{ m.league }}</span>
+                  <span class="h2h-text">{{ m.text }}</span>
+                </li>
+              </ol>
+            </section>
+          </div>
+        </div>
+      </template>
+
+      <!-- One team -->
+      <template v-else-if="shown">
+        <section v-if="teamLeaders.length" class="card team-leaders">
+          <h2>Team leaders <span class="small">{{ preview.season }}, per game</span></h2>
+          <div class="leader-cards">
+            <div v-for="l in teamLeaders" :key="l.stat" class="leader-card" role="link" tabindex="0"
+                 @click="openPlayer(l.player.id)" @keydown.enter="openPlayer(l.player.id)">
+              <span class="big-label">{{ l.label }}</span>
+              <span class="big-value">{{ l.value }}</span>
+              <span class="big-name">{{ l.player.name }}</span>
+              <PlayerPhoto :player="l.player" :size="84" />
+            </div>
+          </div>
+        </section>
+
+        <div class="switch" role="group" aria-label="Averages">
+          <button type="button" :class="{ active: mode === 'season' }" @click="mode = 'season'">Season</button>
+          <button type="button" :class="{ active: mode === 'versus' }" @click="mode = 'versus'">Career vs {{ opponent.team.name }}</button>
+        </div>
+
+        <section class="card table-card">
+          <h2 v-if="mode === 'season'">Roster <span class="muted small">{{ preview.season }} {{ leagueName(preview.competition) }}, averages for this team</span></h2>
+          <h2 v-else>Career vs {{ opponent.team.name }} <span class="muted small">Every loaded game against them (2024-25 on), any club, every league</span></h2>
+          <div class="scroll">
+            <table>
+              <thead><tr>
+                <th class="left">PLAYER</th><th class="left">#</th><th class="left wide">POS</th>
+                <th v-for="c in ROSTER_COLUMNS" :key="c.key" :title="mode === 'versus' && c.key === 'games' ? 'Games against them' : c.title"
+                    :class="{ wide: c.wide }">{{ c.label }}</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="r in roster" :key="r.player.id" class="clickable" :class="{ never: r.never }" @click="openPlayer(r.player.id)">
+                  <td class="left">
+                    <span class="who-cell"><PlayerPhoto :player="r.player" :size="28" />
+                      <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink" @click.stop>{{ r.player.name }}</RouterLink>
+                    </span>
+                  </td>
+                  <td class="left muted">{{ r.jersey }}</td>
+                  <td class="left wide muted">{{ r.position }}</td>
+                  <td v-for="c in ROSTER_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="mode === 'versus' && roster.some((r) => r.never)" class="foot muted small">
+            Greyed out: never played them in the loaded seasons.
+          </p>
+        </section>
+      </template>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.preview-page { display: flex; flex-direction: column; gap: 16px; }
+.note { padding: 18px; margin: 0; }
+.error { color: var(--loss); }
+.small { font-size: 13px; font-weight: 400; }
+h2 { margin: 0; font-size: 15px; font-weight: 700; }
+
+/* Header */
+.matchup { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 18px 20px; }
+.side { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.side.away { grid-column: 1; }
+.side.home { grid-column: 3; flex-direction: row-reverse; text-align: right; }
+.middle { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.side-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.team-name { font-size: 20px; font-weight: 700; color: inherit; text-decoration: none; }
+.team-name:hover, .team-name:focus-visible { color: var(--accent); text-decoration: underline; }
+.record { font-size: 16px; font-weight: 600; }
+.kickoff { font-size: 20px; font-weight: 700; }
+.final-score { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: auto; }
+.side.home .final-score { margin-left: 0; margin-right: auto; }
+.final-score.lost { color: var(--muted); }
+.box-link { color: var(--accent); }
+
+.tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tabs button, .switch button {
+  padding: 7px 16px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); cursor: pointer; font-size: 14px;
+}
+.tabs button:hover, .switch button:hover { border-color: var(--accent); }
+.tabs button.active, .switch button.active { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
+.team-tab { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Preview tab */
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.versus { padding: 12px 0 8px; }
+.versus-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 16px 8px; }
+.versus-head h2 { text-align: center; }
+.team-cell.right { justify-self: end; }
+.leader-row, .stat-row {
+  display: grid; grid-template-columns: 1fr 130px 1fr; align-items: center; padding: 7px 16px; border-top: 1px solid var(--border);
+}
+.stat-label { text-align: center; font-size: 13px; color: var(--muted); }
+.leader { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+.leader.home { flex-direction: row-reverse; text-align: right; }
+.leader-text { display: flex; flex-direction: column; min-width: 0; }
+.leader.home .leader-text { align-items: flex-end; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader:hover .name { color: var(--accent); }
+.value {
+  font-weight: 700; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 999px; align-self: flex-start;
+}
+.leader.home .value { align-self: flex-end; }
+.value.best { background: var(--accent); color: var(--surface); }
+.cell { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.cell.home { justify-content: flex-end; }
+.rank { color: var(--muted); min-width: 3ch; }
+.cell.home .rank { text-align: right; }
+.top { color: var(--win); font-weight: 600; }
+.bottom { color: var(--loss); }
+.foot { margin: 8px 16px 0; }
+
+.last5, .h2h, .info { padding: 14px 16px; }
+.last-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.last-col { min-width: 0; }
+.last-team { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; }
+.last-team span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.last-col li, .h2h li {
+  display: flex; flex-direction: column; gap: 1px; padding: 6px 4px; border-top: 1px solid var(--border); cursor: pointer;
+  min-width: 0;
+}
+.last-col li:hover, .h2h li:hover { background: var(--accent-soft); }
+.game-line { display: flex; gap: 8px; font-size: 14px; min-width: 0; }
+.game-line .win, .game-line .loss { font-weight: 600; flex: none; }
+.opp { display: inline-flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary { margin: 6px 0 8px; font-weight: 600; }
+.h2h li { flex-direction: row; align-items: baseline; gap: 10px; }
+.date { flex: none; min-width: 84px; }
+.league { flex: none; font-weight: 600; padding: 0 6px; border-radius: 6px; background: var(--accent-soft); }
+.h2h-text { font-size: 14px; }
+.info dl { margin: 8px 0 0; display: flex; flex-direction: column; }
+.info dl div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--border); }
+.info dt { color: var(--muted); font-size: 14px; }
+.info dd { margin: 0; font-weight: 600; text-align: right; }
+
+/* Team tabs */
+.team-leaders { padding: 14px 16px; background: var(--accent); color: var(--surface); border-color: var(--accent); }
+.team-leaders h2 .small { opacity: 0.8; margin-left: 6px; }
+.leader-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
+.leader-card {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1); cursor: pointer; text-align: center;
+}
+.leader-card:hover, .leader-card:focus-visible { background: rgba(255, 255, 255, 0.2); }
+.big-label { font-size: 12px; font-weight: 600; letter-spacing: 0.05em; opacity: 0.85; }
+.big-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.big-name { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.switch { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.table-card { padding: 14px 0 6px; overflow: hidden; }
+.table-card h2 { font-size: 16px; margin: 0 16px 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.table-card .foot { margin: 6px 16px 4px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { padding: 8px 10px; text-align: right; white-space: nowrap; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); cursor: default; }
+.left { text-align: left; }
+tbody tr { border-top: 1px solid var(--border); }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--accent-soft); }
+tr.never td { color: var(--muted); }
+.strong { font-weight: 700; }
+.who-cell { display: inline-flex; align-items: center; gap: 8px; }
+.plink { color: inherit; text-decoration: none; font-weight: 500; }
+.plink:hover, .plink:focus-visible { color: var(--accent); text-decoration: underline; }
+.win { color: var(--win); }
+.loss { color: var(--loss); }
+
+.back {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px 6px 8px;
+  border: 1px solid var(--border); background: var(--surface); border-radius: 999px; cursor: pointer; font-size: 14px;
+  color: var(--text);
+}
+.back:hover { border-color: var(--accent); }
+.left-icon { transform: rotate(90deg); }
+
+@media (max-width: 980px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .wide { display: none; }
+  .matchup { grid-template-columns: 1fr; }
+  .side.home { grid-column: 1; flex-direction: row; text-align: left; order: 2; }
+  .middle { grid-column: 1; grid-row: auto; order: 1; }
+  .side.home .final-score { margin-left: auto; margin-right: 0; }
+  .last-grid { grid-template-columns: 1fr; }
+}
+</style>

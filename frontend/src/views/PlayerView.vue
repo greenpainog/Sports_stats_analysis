@@ -67,6 +67,9 @@ function back() {
   if (window.history.state?.back) router.back()
   else router.push({ name: 'home' })
 }
+function openPreview(game) {
+  router.push({ name: 'preview', params: { league: game.competition, id: game.source_game_id } })
+}
 function openGame(id) {
   router.push({ name: 'game', params: { id } })
 }
@@ -109,7 +112,8 @@ function openGame(id) {
       <!-- Overview -->
       <template v-if="tab === 'overview'">
         <div class="cards">
-          <section v-if="next" class="card mini">
+          <section v-if="next" class="card mini link" role="link" tabindex="0" title="Game preview"
+                   @click="openPreview(next)" @keydown.enter="openPreview(next)">
             <h2>Next game</h2>
             <p class="big">
               <TeamBadge :team="next.opponent" :size="26" />
