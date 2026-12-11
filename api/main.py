@@ -76,8 +76,13 @@ from api.models import (
     PlayerPageResponse,
     PlayerSeason,
     GamePeriodLine,
+    GamePreviewResponse,
     GameShot,
     PlayerGameResponse,
+    PreviewLeader,
+    PreviewMeeting,
+    PreviewPlayer,
+    PreviewTeam,
     TeamGameRow,
     TeamLeague,
     TeamPageResponse,
@@ -88,6 +93,7 @@ from api.models import (
     TeamUpcomingGame,
 )
 from analysis.boxscore import box_score
+from analysis.game_preview import game_preview
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
@@ -430,6 +436,60 @@ def team(
                             bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)))
                  for p in found.players],
         history=[TeamSeason(**vars(h)) for h in found.history])
+
+@app.get(
+    "/previews/{competition}/{source_game_id}",
+    response_model=GamePreviewResponse,
+    responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"}},
+)
+def preview(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str):
+    """One game's preview: both teams side by side.
+
+    The game is found by its league and the league's own id (`source_game_id` in GET /games).
+    Each team: record, last 10, streak, standing, last 5 games, stats with league ranks, season
+    leaders, and its roster with this season's averages and each player's games against the other
+    team. Plus the table and every loaded meeting between them.
+    """
+    found = game_preview(competition, source_game_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No {competition} game with id {source_game_id}.")
+    names = found.team_names
+    sides = (found.home, found.away)
+    images = pictures(team_ids=list(names), player_ids=[p.player_id for s in sides for p in s.players])
+
+    def named(tid):
+        return Named(id=tid, name=names.get(tid, "?"), image=images.team(tid))
+
+    def team(side):
+        return PreviewTeam(
+            team=named(side.team_id),
+            record=TeamRecord(wins=side.wins, losses=side.losses, home_wins=side.home[0], home_losses=side.home[1],
+                              away_wins=side.away[0], away_losses=side.away[1]),
+            last_10_wins=side.last_10[0], last_10_losses=side.last_10[1], streak=side.streak,
+            standing=_standing_row(side.standing, images) if side.standing else None,
+            last_games=[TeamGameRow(**{k: v for k, v in vars(g).items() if k != "opponent_id"},
+                                    opponent=named(g.opponent_id)) for g in side.last_games],
+            stats=[TeamStatLine(**vars(s)) for s in side.stats],
+            leaders=[PreviewLeader(stat=l.stat, value=l.value, games=l.games,
+                                   player=Named(id=l.player_id, name=l.name, image=images.player(l.player_id)))
+                     for l in side.leaders],
+            players=[PreviewPlayer(player=Named(id=p.player_id, name=p.name, image=images.player(p.player_id)),
+                                   bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)),
+                                   versus=PlayerAverages(**vars(p.versus)) if p.versus else None)
+                     for p in side.players])
+
+    return GamePreviewResponse(
+        competition=found.competition, season=found.season, source_game_id=found.source_game_id,
+        game_id=found.game_id, status=found.status, start_time=found.start_time,
+        time_confirmed=found.time_confirmed, round_number=found.round_number, phase=found.phase,
+        arena=found.arena, home_score=found.home_score, away_score=found.away_score,
+        home=team(found.home), away=team(found.away),
+        standings=[_standing_group(g, images) for g in found.standings], team_count=found.team_count,
+        head_to_head=[PreviewMeeting(game_id=m.game_id, start_time=m.start_time, competition=m.competition,
+                                     season=m.season, home=named(m.home_team_id), away=named(m.away_team_id),
+                                     home_score=m.home_score, away_score=m.away_score)
+                      for m in found.head_to_head])
+
 
 @app.get(
     "/games/{game_id}/players/{player_id}",
