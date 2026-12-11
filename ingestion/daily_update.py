@@ -17,7 +17,10 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    Then save the scheduled games for the scores calendar (ingestion/fixtures.py).
    Then the links to team logos and player photos (ingestion/images.py; the
    season's people lists are fetched again once they are a week old), and
-   the player bios from those lists (ingestion/bios.py).
+   the player bios from those lists (ingestion/bios.py). Greek-only players'
+   bios come from their esake player pages, one per player, team and season,
+   each downloaded once (ingestion/esake_bios.py): a normal day fetches only the
+   pages of players new to a team.
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -36,7 +39,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import azure_upload, bios, esake, euroleague, fixtures, images, shots
+from ingestion import azure_upload, bios, esake, esake_bios, euroleague, fixtures, images, shots
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -191,10 +194,17 @@ def update_pictures(season_start):
     try:
         teams, players = images.fill_pictures(conn, download=True, refresh_season=season_start)
         with_bio = bios.fill_bios(conn)  # from the people lists just refreshed
+        greek = esake_bios.fill_esake_bios(conn)  # new Greek-only players' pages
     finally:
         conn.close()
     log.info("Pictures: links for %d team(s) and %d player(s); bios for %d player(s)", teams, players, with_bio)
-    return 0
+    log.info("Greek bios: %d new page(s), %d player(s) updated", greek["downloaded"], greek["filled"])
+    for word, count in greek["unknown_countries"].items():
+        log.warning("  Unknown esake nationality %r (%d player(s)): add it to COUNTRIES in ingestion/esake_bios.py",
+                    word, count)
+    for idplayer, error in greek["failed"]:
+        log.error("  FAILED esake player page %s: %s", idplayer, error)
+    return len(greek["failed"])
 
 
 def update_azure():

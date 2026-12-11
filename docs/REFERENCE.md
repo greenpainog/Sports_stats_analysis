@@ -370,7 +370,9 @@ score in 26,052 of 26,057 player-games (a few missed attempts are missing from t
 - `player` (with photo) and `team`, the team of his latest game;
 - `bio`: position, shirt number, height, weight, birth date and age, birth country, nationality,
   from the Euroleague people lists (`ingestion/bios.py`, filled by the daily update after the
-  pictures). Greek-league-only players aren't in those lists, so their bio is empty;
+  pictures). Greek-league-only players aren't in those lists: their position, number, height, birth
+  date and nationality come from their esake player page (`ingestion/esake_bios.py`), with no weight
+  or birth country;
 - `seasons`: one row per league and season, newest first (Euroleague before Greek league), with the
   teams he played for, games, wins and losses, per-game averages and shooting percentages (from
   summed makes and attempts). A stat no game recorded is null, not 0 (Greek plus-minus);
@@ -527,6 +529,18 @@ back.
 ## Data sources
 
 - **Euroleague / EuroCup:** the [`euroleague-api`](https://github.com/giasemidis/euroleague_api) package.
+- **Greek-only players' bios:** each one's esake player page (`EsakeplayerView?idplayer=...&mode=1`,
+  the link his name has in his latest saved box score, which names his team and season). A page is
+  saved per player, team and season (`data/raw/esake/players/player_<idplayer>_<idteam>_<idchampionship>.html`),
+  downloaded once (at least 1 s after the previous esake request) and read from there. So a new
+  player, a player who moved club and every returning player in a new season cost one request, on
+  the day of their first game for that team; anyone else costs none. The newest page's values
+  (number, position, height, birth date, nationality, photo) replace older ones; a value it leaves
+  out is kept. `python -m ingestion.esake_bios` fetches the missing pages (`--no-download`: saved
+  ones only); the daily update runs it. Positions become Guard/Forward/Center and the Greek country
+  names English (`COUNTRIES`; an unknown one is logged and left empty). A birth date that would make
+  a player under 14 is a slip on the page (some say 2025 or 2026) and is skipped. Same terms as
+  below: personal use only. December 2026: bios for all 311 Greek-only players (no weight on esake).
 - **Greek league (Stoiximan GBL):** esake.gr game pages, parsed with the standard library's
   `html.parser` (`python -m ingestion.esake --season 2026-27`). esake.gr has no robots.txt; its
   terms (read 2026-11-15) allow copies **strictly for personal use** with the source cited, and

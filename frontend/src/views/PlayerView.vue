@@ -91,7 +91,7 @@ function openGame(id) {
           <dl v-if="facts.length" class="facts">
             <div v-for="f in facts" :key="f.label"><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
           </dl>
-          <p v-else class="muted small">No bio yet: the Greek league's data has none.</p>
+          <p v-else class="muted small">No bio for him yet.</p>
         </div>
       </header>
 
