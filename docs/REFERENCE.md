@@ -405,6 +405,22 @@ Without `season`, its latest season in that league is used. The page has:
   allowed and the margin per game (the margin from the exact averages).
 An unknown id is a 404. A league it never played in gives `season` null and empty lists.
 
+**Game preview.** `GET /previews/{competition}/{source_game_id}` (`analysis/game_preview.py`)
+puts the two teams of one game side by side. The game is found by its league and the league's
+own id (`source_game_id` in `GET /games`), first among played games, else among fixtures, so
+`status` is `final` or `scheduled`. The numbers are as of now: for a played game they include it.
+It has the game's time, round, phase and arena, and for each team (`home`, `away`), in this
+league and season:
+- `record`, `last_10_wins`/`last_10_losses`, `streak` (every phase) and its `standing` row;
+- `last_games`: its last 5 games, newest first;
+- `stats`: the team page's per-game stats with ranks (1 = best) and what opponents did;
+- `leaders`: the best per-game points, rebounds, assists and PIR among players with at least
+  half of the team's games (so one big game doesn't make a leader);
+- `players`: everyone who played for it, with averages for this team and `versus`: his loaded
+  games against the other team, for any club and in every league (null if none).
+Plus `standings` (the table, or each team's EuroCup group) and `head_to_head`: every loaded
+meeting, every league, newest first. An unknown id is a 404.
+
 ## Layout
 
 | Path | What it holds |

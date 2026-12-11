@@ -976,3 +976,67 @@ class TeamPageResponse(BaseModel):
     stats: list[TeamStatLine]
     players: list[TeamPlayer] = Field(description="Everyone who played for it in this league and season.")
     history: list[TeamSeason] = Field(description="Each loaded season in this league, newest first.")
+
+
+# --- One game's preview -------------------------------------------------------------
+
+
+class PreviewLeader(BaseModel):
+    stat: Literal["points", "total_rebounds", "assists", "pir"]
+    player: Named
+    value: float = Field(description="Per game, this league and season.")
+    games: int
+
+
+class PreviewPlayer(BaseModel):
+    player: Named
+    bio: PlayerBio
+    averages: PlayerAverages = Field(description="For this team, this league and season.")
+    versus: Optional[PlayerAverages] = Field(
+        description="His loaded games against the other team (any club, every league, 2024-25 on), null if none.")
+
+
+class PreviewTeam(BaseModel):
+    team: Named
+    record: TeamRecord
+    last_10_wins: int
+    last_10_losses: int
+    streak: Optional[str] = Field(description="e.g. 'W3' (every phase); null before its first game.")
+    standing: Optional[StandingRow] = Field(description="Its row in the regular-season table.")
+    last_games: list[TeamGameRow] = Field(description="Its last 5 games in this league and season, newest first.")
+    stats: list[TeamStatLine] = Field(description="Per game, with league ranks (1 = best).")
+    leaders: list[PreviewLeader] = Field(description=(
+        "Best per-game points, rebounds, assists and PIR among players with at least half of the team's games."))
+    players: list[PreviewPlayer] = Field(description="Everyone who played for it this season, most points first.")
+
+
+class PreviewMeeting(BaseModel):
+    game_id: int
+    start_time: str
+    competition: Competition
+    season: str
+    home: Named
+    away: Named
+    home_score: int
+    away_score: int
+
+
+class GamePreviewResponse(BaseModel):
+    competition: Competition
+    season: str
+    source_game_id: str = Field(description="The league's own game id.")
+    game_id: Optional[int] = Field(description="The played game's id (for its box score), null until played.")
+    status: Literal["scheduled", "final"] = Field(description=(
+        "final: played and loaded; its numbers then include this game."))
+    start_time: str = Field(description="Tip-off, ISO 8601 UTC.")
+    time_confirmed: bool
+    round_number: Optional[int]
+    phase: Optional[str]
+    arena: Optional[str]
+    home_score: Optional[int]
+    away_score: Optional[int]
+    home: PreviewTeam
+    away: PreviewTeam
+    standings: list[StandingGroup] = Field(description="The table the teams are in (each one's group in the EuroCup).")
+    team_count: int = Field(description="Teams in the league's stat ranks.")
+    head_to_head: list[PreviewMeeting] = Field(description="Every loaded meeting, every league, newest first.")
