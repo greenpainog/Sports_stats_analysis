@@ -65,6 +65,7 @@ class Upcoming:
     venue: str  # 'home' or 'away'
     opponent_id: int
     arena: str | None
+    source_game_id: str  # the league's own id (for the game preview)
 
 
 @dataclass
@@ -204,15 +205,16 @@ def _games(conn, team_id, code, season):
 
 def _upcoming(conn, team_id, code, season, now):
     rows = conn.execute(
-        """SELECT f.start_time, f.time_confirmed, f.round_number, f.phase, f.home_team_id, f.away_team_id, f.venue
+        """SELECT f.start_time, f.time_confirmed, f.round_number, f.phase, f.home_team_id, f.away_team_id, f.venue,
+                  f.source_game_id
            FROM fixtures f JOIN seasons s ON s.id = f.season_id JOIN competitions c ON c.id = s.competition_id
            WHERE c.source_competition_id = ? AND s.name = ? AND ? IN (f.home_team_id, f.away_team_id)
              AND f.start_time > ?
              AND NOT EXISTS (SELECT 1 FROM games g WHERE g.source = f.source AND g.source_game_id = f.source_game_id)
            ORDER BY f.start_time""", (code, season, team_id, now)).fetchall()
     return [Upcoming(start, bool(confirmed), round_number, phase, "home" if home_id == team_id else "away",
-                     away_id if home_id == team_id else home_id, arena)
-            for start, confirmed, round_number, phase, home_id, away_id, arena in rows]
+                     away_id if home_id == team_id else home_id, arena, source_id)
+            for start, confirmed, round_number, phase, home_id, away_id, arena, source_id in rows]
 
 
 def _players(conn, team_id, code, season, today):

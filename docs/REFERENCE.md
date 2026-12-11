@@ -379,7 +379,7 @@ score in 26,052 of 26,057 player-games (a few missed attempts are missing from t
 - `career`: the same per league over the loaded seasons only (2024-25 on);
 - `games`: the game log of `season` (his latest season by default), every league, newest first;
 - `next_game`: his team's next fixture in any league, with his averages in all loaded games against
-  that opponent (`versus`, null if he never played them).
+  that opponent (`versus`, null if he never played them) and its `source_game_id` (for the preview).
 An unknown id is a 404.
 
 **Team page.** `GET /teams/{team_id}?competition=greek_league&season=2025-26` (`analysis/teams.py`)
@@ -392,7 +392,7 @@ Without `season`, its latest season in that league is used. The page has:
 - `standing` and `standings`: its row and its regular-season table (its group in the EuroCup),
   from `analysis/standings.py`;
 - `games`: played games, oldest first, with the running record and the team's line;
-- `upcoming`: its next fixtures in that league;
+- `upcoming`: its next fixtures in that league, each with its `source_game_id` (for the preview);
 - `stats`: per-game team stats with `rank` among the league's teams. Rank 1 is always the best:
   most points but fewest turnovers, fouls and points allowed, the lowest defensive rating.
   Box-score stats also have `opponent` (what opponents did against it) and `opponent_rank`

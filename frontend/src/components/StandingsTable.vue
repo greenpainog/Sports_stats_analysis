@@ -1,6 +1,6 @@
 <!-- One league table (or one EuroCup group). Rows in a playoff or play-in place get a
      colored edge; the legend under the table says what each color means. A team's name
-     opens its page in this league; `highlight` (a team id) marks one row. -->
+     opens its page in this league; `highlight` (a team id, or a list of them) marks rows. -->
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -11,8 +11,10 @@ const props = defineProps({
   competition: { type: String, required: true },
   teams: { type: Array, required: true }, // StandingRow from GET /standings
   title: { type: String, default: '' },
-  highlight: { type: Number, default: null },
+  highlight: { type: [Number, Array], default: null },
 })
+
+const marked = (id) => (Array.isArray(props.highlight) ? props.highlight.includes(id) : id === props.highlight)
 
 const leaguePoints = computed(() => props.teams.some((t) => t.league_points != null))
 const zones = computed(() => zonesOf(props.competition))
@@ -40,7 +42,7 @@ const zones = computed(() => zonesOf(props.competition))
           </tr>
         </thead>
         <tbody>
-          <tr v-for="t in teams" :key="t.team.id" :class="[zone(competition, t.rank), { mine: t.team.id === highlight }]">
+          <tr v-for="t in teams" :key="t.team.id" :class="[zone(competition, t.rank), { mine: marked(t.team.id) }]">
             <td class="rank">{{ t.rank }}</td>
             <td class="team">
               <div class="team-cell">

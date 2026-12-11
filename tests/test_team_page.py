@@ -80,8 +80,8 @@ def test_standings_and_upcoming(league):
     page = team_page(league["Alpha"], now=NOW)
     assert len(page.standings.teams) == 3 and page.standing.team_id == league["Alpha"]
     assert (page.standing.wins, page.standing.losses) == (1, 1)  # regular season only
-    assert [(u.start_time, u.venue, page.team_names[u.opponent_id]) for u in page.upcoming] == [
-        ("2026-12-20T19:00:00Z", "away", "Gamma")]
+    assert [(u.start_time, u.venue, page.team_names[u.opponent_id], u.source_game_id) for u in page.upcoming] == [
+        ("2026-12-20T19:00:00Z", "away", "Gamma", "E2026-9")]
 
 
 def test_stats_rank_one_is_best(league):

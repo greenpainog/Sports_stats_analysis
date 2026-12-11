@@ -2,7 +2,7 @@
      clubs in two leagues, then six tabs.
      Overview: next and latest game, last 5 results, key stats with league ranks, the standings.
      Stats: per-game stats with ranks (1st = best) and what opponents did. Schedule: played and
-     upcoming games. Roster: everyone who played, with bio and averages. Splits: the season by
+     upcoming games (an upcoming game opens its preview). Roster: everyone who played, with bio and averages. Splits: the season by
      location, result, margin, phase and month. History: each loaded season.
      The league, season and tab live in the address (?league=greek_league&season=2025-26&tab=stats). -->
 <script setup>
@@ -93,8 +93,8 @@ function back() {
 function openGame(id) {
   router.push({ name: 'game', params: { id } })
 }
-function openTeam(id) {
-  router.push({ name: 'team', params: { id }, query: { league: page.value.competition } })
+function openPreview(sourceId) {
+  router.push({ name: 'preview', params: { league: page.value.competition, id: sourceId } })
 }
 function openPlayer(id) {
   router.push({ name: 'player', params: { id } })
@@ -150,7 +150,8 @@ function openPlayer(id) {
         <!-- Overview -->
         <template v-if="tab === 'overview'">
           <div class="cards">
-            <section v-if="next" class="card mini">
+            <section v-if="next" class="card mini link" role="link" tabindex="0" title="Game preview"
+                     @click="openPreview(next.sourceId)" @keydown.enter="openPreview(next.sourceId)">
               <h2>Next game <span class="muted small">{{ next.round }}</span></h2>
               <p class="big">
                 <TeamBadge :team="next.opponent" :size="26" />
@@ -252,7 +253,7 @@ function openPlayer(id) {
               <table>
                 <thead><tr><th class="left">WHEN</th><th class="left">ROUND</th><th class="left">OPP</th><th class="left wide">ARENA</th></tr></thead>
                 <tbody>
-                  <tr v-for="u in upcoming" :key="u.key" class="clickable" @click="openTeam(u.opponent.id)">
+                  <tr v-for="u in upcoming" :key="u.key" class="clickable" title="Game preview" @click="openPreview(u.sourceId)">
                     <td class="left">{{ u.when }}</td>
                     <td class="left muted">{{ u.round }}</td>
                     <td class="left"><span class="opp"><TeamBadge :team="u.opponent" :size="20" />{{ u.at }} {{ u.opponent.name }}</span></td>

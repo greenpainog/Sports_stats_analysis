@@ -114,6 +114,18 @@ export async function getTeam(teamId, competition, season, signal) {
 }
 
 /**
+ * One game's preview (GET /previews/{competition}/{id}): both teams side by side.
+ * Returns { preview }, { preview: null } when the league has no game with that id, or { error }.
+ */
+export async function getPreview(competition, sourceGameId, signal) {
+  const path = `/previews/${encodeURIComponent(competition)}/${encodeURIComponent(sourceGameId)}`
+  const { status, data } = await get(path, {}, signal)
+  if (status === 404) return { preview: null }
+  if (status !== 200 || !data?.home) return { error: failure(status, data) }
+  return { preview: data }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *

@@ -555,7 +555,8 @@ def player(
         next_game=None if upcoming is None else PlayerNextGame(
             competition=upcoming.competition, start_time=upcoming.start_time,
             time_confirmed=upcoming.time_confirmed, venue=upcoming.venue, opponent=team(upcoming.opponent_id),
-            versus=None if upcoming.versus is None else PlayerAverages(**vars(upcoming.versus)))
+            versus=None if upcoming.versus is None else PlayerAverages(**vars(upcoming.versus)),
+            source_game_id=upcoming.source_game_id)
     )
 
 

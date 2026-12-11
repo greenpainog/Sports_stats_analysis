@@ -1,5 +1,5 @@
 <!-- One game on the Scores page or a league page's strip (showDay adds the date). A played
-     game opens its box score; upcoming games are plain cards. -->
+     game opens its box score; any other game opens its preview. -->
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -15,14 +15,16 @@ const sides = computed(() => [
   { side: 'home', team: props.game.home, score: props.game.home_score },
 ])
 const footer = computed(() => cardFooter(props.game))
+const target = computed(() => (props.game.game_id
+  ? { name: 'game', params: { id: props.game.game_id } }
+  : { name: 'preview', params: { league: props.game.competition, id: props.game.source_game_id } }))
+const label = computed(() => (props.game.game_id
+  ? `Box score: ${props.game.away.name} ${props.game.away_score}, ${props.game.home.name} ${props.game.home_score}`
+  : `Preview: ${props.game.away.name} at ${props.game.home.name}`))
 </script>
 
 <template>
-  <component
-    :is="game.game_id ? RouterLink : 'article'" :to="game.game_id ? { name: 'game', params: { id: game.game_id } } : undefined"
-    class="game card" :class="[game.status, { link: game.game_id }]"
-    :aria-label="game.game_id ? `Box score: ${game.away.name} ${game.away_score}, ${game.home.name} ${game.home_score}` : undefined"
-  >
+  <RouterLink :to="target" class="game card link" :class="game.status" :aria-label="label">
     <div class="status">
       <span v-if="game.status === 'in_progress'" class="live-dot" />
       <span v-if="showDay" class="day">{{ stripDay(game) }} ·</span>
@@ -35,7 +37,7 @@ const footer = computed(() => cardFooter(props.game))
       <span class="score">{{ s.score ?? '' }}</span>
     </div>
     <div v-if="footer" class="footer muted">{{ footer }}</div>
-  </component>
+  </RouterLink>
 </template>
 
 <style scoped>
