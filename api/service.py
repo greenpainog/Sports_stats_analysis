@@ -112,15 +112,22 @@ def _cell(value, rank, count, decimals=1):
 
 
 def matchup_text(m) -> str:
-    count = len(m.rankings.teams)
+    count, count_b = len(m.rankings.teams), len(m.rankings_b.teams)
     a, b = m.team_a, m.team_b
     width = max(len(stat) for stat in m.rankings.stats)
-    lines = [f"{a.team} ({a.games} games) vs {b.team} ({b.games} games), ranks out of {count} teams:"]
+    if m.rankings_b is m.rankings:
+        lines = [f"{a.team} ({a.games} games) vs {b.team} ({b.games} games), ranks out of {count} teams:"]
+    else:  # each team at its own venue, ranked among every team's games there
+        venue_a = m.rankings.filters.get("venue", "all games")
+        venue_b = m.rankings_b.filters["venue"]
+        out_of = f"{count} teams" if count == count_b else f"{count} and {count_b} teams"
+        lines = [f"{a.team} {venue_a} ({a.games} games) vs {b.team} {venue_b} ({b.games} games), "
+                 f"ranks out of {out_of}, each among the games at its venue:"]
     for stat in m.rankings.stats:
         # ft_rate (0.352) and ast_to (1.37) need more than one decimal.
         decimals = ADVANCED_TEAM_STATS[stat].decimals if stat in ADVANCED_TEAM_STATS else 1
         lines.append(f"  {stat:<{width}}  {_cell(a.values[stat], a.ranks[stat], count, decimals):>16}"
-                     f"  {_cell(b.values[stat], b.ranks[stat], count, decimals):>16}")
+                     f"  {_cell(b.values.get(stat), b.ranks.get(stat), count_b, decimals):>16}")
     return "\n".join(lines)
 
 
@@ -154,9 +161,12 @@ def matchup_spec(spec: MatchupSpec) -> MatchupResponse:
     m = matchup(spec.team_a, spec.team_b, **filters)
     r = m.rankings
     a, b = _row(m.team_a), _row(m.team_b)
-    a.best_ranks, b.best_ranks = best_ranks(r, m.team_a), best_ranks(r, m.team_b)
-    return MatchupResponse(stats=r.stats, filters=r.filters, per=r.per, side=r.side, team_count=len(r.teams),
-                           team_a=a, team_b=b, answer=matchup_text(m))
+    a.best_ranks, b.best_ranks = best_ranks(r, m.team_a), best_ranks(m.rankings_b, m.team_b)
+    own_venue = m.rankings_b is not r  # team_b ranked among every team's games at its own venue
+    return MatchupResponse(
+        stats=r.stats, filters={**r.filters, "venue_b": spec.venue_b} if own_venue else r.filters,
+        per=r.per, side=r.side, team_count=len(r.teams), team_b_count=len(m.rankings_b.teams) if own_venue else None,
+        team_a=a, team_b=b, answer=matchup_text(m))
 
 
 # --- Player rankings ---------------------------------------------------------
@@ -389,6 +399,30 @@ def _league_games(kind, entity_id, seasons=None):
                 WHERE {where} GROUP BY c.source_competition_id""", params).fetchall())
     finally:
         conn.close()
+
+
+def matchup_in_own_league(spec: MatchupSpec) -> MatchupSpec:
+    """A matchup that names no league is about the league both teams play in.
+
+    The Euroleague if both play there, else the one league they share (two Greek
+    clubs -> greek_league). Counted in the asked season, else in all seasons.
+    Unknown names or no shared league: unchanged (matchup explains).
+    """
+    if "competition" in spec.model_fields_set:
+        return spec
+    found = [resolve_team(name) for name in (spec.team_a, spec.team_b)]
+    if any(f.status != "match" for f in found):
+        return spec
+    seasons = [spec.season] if spec.season else None
+    shared = None
+    for in_seasons in (seasons, None):
+        games = [_league_games("team", f.id, in_seasons) for f in found]
+        shared = [league for league, code in COMPETITIONS.items() if all(g.get(code) for g in games)]
+        if shared:
+            break
+    if not shared or "euroleague" in shared:
+        return spec
+    return spec.model_copy(update={"competition": shared[0]})
 
 
 def _needs_one_league(spec: QuerySpec) -> bool:

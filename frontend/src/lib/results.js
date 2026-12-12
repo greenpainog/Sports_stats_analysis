@@ -134,8 +134,9 @@ export function rankingTable(kind, result) {
   if (kind === 'matchup') {
     return {
       columns: [{ key: 'games', label: 'GP' }, ...result.stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
-      rows: [result.team_a, result.team_b].map((t) => ({
-        rank: null, name: t.team,
+      // With venue_b each team has its own venue: "Kolossos (home)", "Aris (away)".
+      rows: [[result.team_a, result.filters?.venue ?? 'all games'], [result.team_b, result.filters?.venue_b]].map(([t, where]) => ({
+        rank: null, name: result.filters?.venue_b ? `${t.team} (${where})` : t.team,
         values: { games: t.games, ...Object.fromEntries(result.stats.map((s) =>
           [s, `${formatNumber(t.values[s])}${t.ranks[s] ? ` (${t.ranks[s]})` : ''}`])) },
       })),

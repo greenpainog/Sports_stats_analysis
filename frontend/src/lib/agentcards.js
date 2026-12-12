@@ -84,23 +84,29 @@ export function matchupCard(data) {
   const r = data.result
   const allowed = r.side === 'opponent'
   const n = r.team_count
-  const cell = (t, stat) => {
+  const nB = r.team_b_count ?? n // with venue_b, team B is ranked among the teams with games at its venue
+  const cell = (t, stat, count) => {
     const rank = t.best_ranks?.[stat] ?? null
-    return { value: valueText(stat, t.values[stat]), rank: rank ? ordinal(rank) : '', tone: rankTone(rank, n) }
+    return { value: valueText(stat, t.values[stat]), rank: rank ? ordinal(rank) : '', tone: rankTone(rank, count) }
   }
   const rows = r.stats.filter((s) => r.team_a.values[s] != null || r.team_b.values[s] != null).map((stat) => ({
-    stat, a: cell(r.team_a, stat), b: cell(r.team_b, stat),
+    stat, a: cell(r.team_a, stat, n), b: cell(r.team_b, stat, nB),
     better: betterSide(stat, r.team_a.values[stat], r.team_b.values[stat], allowed),
   }))
-  const season = r.filters?.season
-  const words = filterWords(r.filters) // the same filters for both teams: "Home", "Last 5"
+  const { season, venue, venue_b: venueB, ...rest } = r.filters ?? {}
+  // One venue for both teams goes in the title; a venue for each team goes under its name.
+  const own = Boolean(venueB)
+  const words = filterWords(own ? rest : { venue, ...rest })
+  const caption = (where, t) => [where && (VENUE[where] ?? where), plural(t.games)].filter(Boolean).join(' · ')
+  const ranksAmong = nB === n ? `${n} teams` : `${n} teams (${r.team_a.team}) and ${nB} (${r.team_b.team})`
   return {
     type: 'versus',
     title: [season, words, allowed ? 'allowed' : (r.per === 'total' ? 'totals' : 'per game')].filter(Boolean).join(' · '),
     teams: [teamOf(data, r.team_a.team_id, r.team_a.team), teamOf(data, r.team_b.team_id, r.team_b.team)],
-    captions: [plural(r.team_a.games), plural(r.team_b.games)],
+    captions: own ? [caption(venue ?? 'all', r.team_a), caption(venueB, r.team_b)]
+      : [plural(r.team_a.games), plural(r.team_b.games)],
     groups: grouped(rows),
-    note: `Rank among ${n} teams, 1st = best${allowed ? ' (allowed the least; forced, drew or blocked the most)' : ''}.`,
+    note: `Rank among ${ranksAmong}${own ? ', each at its own venue' : ''}, 1st = best${allowed ? ' (allowed the least; forced, drew or blocked the most)' : ''}.`,
   }
 }
 
@@ -112,7 +118,7 @@ function summaryText(stat, s) {
   return valueText(stat, s.per_game ?? s.value ?? s.total)
 }
 
-const VENUE = { home: 'Home', away: 'Away', neutral: 'Neutral court' }
+const VENUE = { home: 'Home', away: 'Away', neutral: 'Neutral court', all: 'All games' }
 /** What a lookup's filters say, beyond the league and season: "Home", "Last 5", "vs Aris". */
 export function filterWords(filters = {}) {
   const words = []

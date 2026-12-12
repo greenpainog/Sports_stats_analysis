@@ -11,6 +11,7 @@ value, also for stats where less is better (turnovers, fouls): the caller
 decides what "good" means. Teams with the same shown value share a rank.
 """
 from dataclasses import dataclass, field
+from typing import Optional
 
 from analysis.advanced import ADVANCED_TEAM_STATS, advanced_value, possessions
 from analysis.stat_query import (
@@ -265,15 +266,23 @@ def team_rankings(
 
 @dataclass
 class Matchup:
-    rankings: Rankings  # every team, so ranks are out of len(rankings.teams)
+    rankings: Rankings  # every team, so team_a's ranks are out of len(rankings.teams)
     team_a: TeamRow
     team_b: TeamRow
+    rankings_b: Optional[Rankings] = None  # team_b's own ranking when it has another venue; else rankings
+
+    def __post_init__(self):
+        if self.rankings_b is None:
+            self.rankings_b = self.rankings
 
 
-def matchup(team_a, team_b, stats=None, **filters):
+def matchup(team_a, team_b, stats=None, venue_b=None, **filters):
     """Two teams side by side: each one's value and league rank for every stat.
 
-    Takes the same filters as team_rankings (season, venue, side, ...).
+    Takes the same filters as team_rankings (season, venue, side, ...), for both teams.
+    venue_b: team_b's venue when it differs from team_a's ("A at home vs B away":
+        venue="home", venue_b="away"). team_b is then ranked among every team's games
+        at its own venue, team_a among every team's games at venue.
     """
     conn = get_connection()
     try:
@@ -283,11 +292,13 @@ def matchup(team_a, team_b, stats=None, **filters):
         conn.close()
     if a_id == b_id:
         raise QueryError("A matchup needs two different teams.")
-    rankings = team_rankings(stats, **filters)
+    rankings = rankings_b = team_rankings(stats, **filters)
+    if venue_b is not None and venue_b != filters.get("venue"):
+        rankings_b = team_rankings(stats, **{**filters, "venue": venue_b})
     rows = []
-    for team_id, name in ((a_id, a_name), (b_id, b_name)):
-        row = rankings.row(team_id)
+    for team_id, name, ranked in ((a_id, a_name, rankings), (b_id, b_name, rankings_b)):
+        row = ranked.row(team_id)
         if row is None:
             raise QueryError(f"{name} has no games matching these filters.")
         rows.append(row)
-    return Matchup(rankings, *rows)
+    return Matchup(rankings, *rows, rankings_b=rankings_b)

@@ -7,6 +7,7 @@ then open http://127.0.0.1:8000/docs for interactive documentation.
 import os
 import secrets
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import date
 from functools import lru_cache
 from typing import Literal
@@ -29,6 +30,7 @@ from api.service import (
     answer_spec,
     answer_spec_for_question,
     lineups_spec,
+    matchup_in_own_league,
     matchup_spec,
     names_season,
     player_profile_spec,
@@ -630,6 +632,8 @@ def ask(request: AskRequest, llm=Depends(get_llm)):
 
     if parsed.ranking is not None:
         ranking = parsed.ranking
+        if ranking.kind == "matchup":  # no league named: the league both teams play in
+            ranking = replace(ranking, spec=matchup_in_own_league(ranking.spec))
         spec = {**ranking.spec.model_dump(exclude_none=True), **({"team": ranking.focus_team}
                                                                 if ranking.focus_team else {})}
         try:

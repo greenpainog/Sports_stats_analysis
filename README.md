@@ -406,6 +406,9 @@ it from there; a picture that fails to load falls back to initials.
 - **Comparisons:** 2-4 sides in one question ("with X vs without X", "this season vs last").
 - **Rankings:** every team or player ranked on a stat; where one team or player ranks; two teams
   side by side; a player's rank in all 47 player stats.
+- **Matchups with a venue for each team:** "Kolossos at home vs Aris away" compares Kolossos's home
+  games with Aris's away games (`venue` and `venue_b`), each team ranked among every team's games
+  at its own venue. A matchup that names no league uses the league both teams play in.
 - **Lineups:** a team's best duos, trios or 5-man lineups by net rating per 100 possessions together
   ("Panathinaikos' best duo", "most used lineup", "best trio with Campazzo"). No minutes cutoff:
   groups with real minutes together (40 for duos down to 10 for 5-man lineups) are ranked first,
