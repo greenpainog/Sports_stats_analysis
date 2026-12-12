@@ -4,17 +4,21 @@ Run locally from the project root:
     uvicorn api.main:app --reload
 then open http://127.0.0.1:8000/docs for interactive documentation.
 """
+import hashlib
+import hmac
 import os
 import secrets
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import APIKeyHeader
 from openai import OpenAIError
 
@@ -44,6 +48,8 @@ from api.models import (
     AgentStep,
     AskRequest,
     AskResponse,
+    SessionResponse,
+    SignInRequest,
     AmbiguousLine,
     ClearInjuriesResponse,
     Injury,
@@ -112,6 +118,7 @@ from api.models import (
 from analysis.boxscore import box_score
 from analysis.game_preview import game_preview
 from analysis.game_projection import game_projection
+from analysis.projections import cached_models_before
 from analysis.injuries import SOURCE_NAMES, clear_team, store_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
@@ -128,29 +135,57 @@ from database.db import get_connection
 from database.remote import download_database
 from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 
-# On Azure every request (except /health, which Azure's probes call) must carry the key in
-# an X-API-Key header, so strangers can't use the app or spend the OpenAI budget. The key is
-# a Container App secret. Without SPORTS_API_KEY (on a PC) nothing is checked. In /docs,
-# click "Authorize" and paste the key.
+# The public site (Azure, where SPORTS_API_KEY is set): anyone may read, so every GET is open
+# (the pages, the stats behind them, /health, /docs). Everything else needs the key: search
+# (/ask and /agent call OpenAI, which costs money per question), the stat POST endpoints, and
+# anything that writes (injury import, odds). The key comes in an X-API-Key header (scripts, /docs:
+# click "Authorize") or, in the browser, as the cookie POST /session sets after the owner types it
+# once. Without SPORTS_API_KEY (on a PC) nothing is checked.
 API_KEY_SETTING = "SPORTS_API_KEY"
-OPEN_PATHS = {"/health"}
+READ_METHODS = {"GET", "HEAD"}
+OPEN_PATHS = {"/session"}  # signing in and out check the key themselves
+SESSION_COOKIE = "greenstats_session"
+SESSION_DAYS = 90
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def _session_token(key):
+    """What the sign-in cookie holds: derived from the key, so the key itself is never stored."""
+    return hmac.new(key.encode(), b"greenstats browser session", hashlib.sha256).hexdigest()
+
+
+def _signed_in(request, key, expected):
+    # compare_digest takes the same time however much of the value matches (no timing hints).
+    if key and secrets.compare_digest(key.encode(), expected.encode()):
+        return True
+    cookie = request.cookies.get(SESSION_COOKIE)
+    return bool(cookie) and secrets.compare_digest(cookie.encode(), _session_token(expected).encode())
 
 
 def require_api_key(request: Request, key: str | None = Security(api_key_header)):
     expected = os.environ.get(API_KEY_SETTING)
-    if not expected or request.url.path in OPEN_PATHS:
+    if not expected or request.method in READ_METHODS or request.url.path in OPEN_PATHS:
         return
-    # compare_digest takes the same time however much of the key matches (no timing hints).
-    if not key or not secrets.compare_digest(key.encode(), expected.encode()):
-        raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header.")
+    if not _signed_in(request, key, expected):
+        raise HTTPException(status_code=401, detail="This needs the site owner's key: sign in first.")
 
 
 @asynccontextmanager
 async def lifespan(app):
-    """Before the first request: on Azure, download the database (see database/remote.py)."""
+    """Before the first request: on Azure, download the database (see database/remote.py). Where the
+    web app is served, also replay every game once in the background, so the first projection page
+    after a restart doesn't wait for it (upcoming games all share that replay)."""
     download_database()
+    if os.environ.get("SPORTS_FRONTEND_DIR"):
+        threading.Thread(target=_warm_projections, daemon=True).start()
     yield
+
+
+def _warm_projections():
+    try:
+        cached_models_before("9999")  # after every played game: what any upcoming game uses
+    except Exception:  # noqa: BLE001 - only a head start; the page computes it itself if this fails
+        pass
 
 
 app = FastAPI(
@@ -160,6 +195,23 @@ app = FastAPI(
     lifespan=lifespan,
     dependencies=[Depends(require_api_key)],
 )
+
+
+class ApiPrefix:
+    """/api/games -> /games: the web app calls the API under /api (as through the dev server's proxy),
+    while scripts keep the short paths. Marks the request, so a missing API path answers 404, not the page."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and (scope["path"] == "/api" or scope["path"].startswith("/api/")):
+            path = scope["path"][4:] or "/"
+            scope = {**scope, "path": path, "raw_path": path.encode(), "state": {**scope.get("state", {}), "api": True}}
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(ApiPrefix)
 
 
 @app.exception_handler(QueryError)
@@ -202,6 +254,34 @@ def health():
     finally:
         connection.close()
     return {"status": "ok", "latest_games": {name: start[:10] for name, start in rows if start}}
+
+
+@app.get("/session", response_model=SessionResponse)
+def session(request: Request):
+    """What this browser may do: on the public site, search and imports need the owner's key."""
+    expected = os.environ.get(API_KEY_SETTING)
+    if not expected:
+        return SessionResponse(public=False, signed_in=True)
+    return SessionResponse(public=True, signed_in=_signed_in(request, None, expected))
+
+
+@app.post("/session", response_model=SessionResponse, responses={401: {"model": ErrorResponse}})
+def sign_in(body: SignInRequest, request: Request, response: Response):
+    """The owner types the key once; the browser then keeps a cookie its scripts can't read."""
+    expected = os.environ.get(API_KEY_SETTING)
+    if not expected:
+        return SessionResponse(public=False, signed_in=True)
+    if not secrets.compare_digest(body.key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="That's not the key.")
+    response.set_cookie(SESSION_COOKIE, _session_token(expected), max_age=SESSION_DAYS * 86400, httponly=True,
+                        secure=request.url.scheme == "https", samesite="strict", path="/")
+    return SessionResponse(public=True, signed_in=True)
+
+
+@app.delete("/session", response_model=SessionResponse)
+def sign_out(response: Response):
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return SessionResponse(public=bool(os.environ.get(API_KEY_SETTING)), signed_in=False)
 
 
 @app.get("/stats")
@@ -811,3 +891,28 @@ def agent(request: AgentRequest, graph=Depends(get_agent), conversations=Depends
         steps=[AgentStep(tool=name, args=_without_nulls(args), result=text, data=data)
                for name, args, text, data in result.steps],
     )
+
+
+# --- The web app (GreenStats) ---------------------------------------------------
+# In the Docker image the built Vue app sits in SPORTS_FRONTEND_DIR. Any GET that no API route
+# answered gets its file, or index.html for the app's own pages (/scores, /player/12, ...).
+# Registered last, so the API routes always win. Without the folder (on a PC: npm run dev), nothing.
+def add_web_app(target, folder):
+    """Serve the built web app in `folder` from `target` (call after every API route)."""
+    root = Path(folder).resolve()
+
+    @target.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def web_app(path: str, request: Request):
+        if request.scope.get("state", {}).get("api"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        file = (root / path).resolve()
+        if path and file.is_file() and file.is_relative_to(root):
+            # Vite names built files by content (index-3f9a.js): they never change, cache them for a year.
+            cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+            return FileResponse(file, headers={"Cache-Control": cache})
+        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+FRONTEND_DIR = os.environ.get("SPORTS_FRONTEND_DIR")
+if FRONTEND_DIR and (Path(FRONTEND_DIR) / "index.html").is_file():
+    add_web_app(app, FRONTEND_DIR)
