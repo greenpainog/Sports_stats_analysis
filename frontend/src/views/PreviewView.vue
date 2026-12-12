@@ -8,13 +8,16 @@
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
      Compare tab: every team stat for both teams side by side, by group, with a Per game /
      Allowed switch (what each team does, or what its opponents do against it; lib/compare.js).
+     Projections tab: the model's projected score next to a bookmaker's lines, with this week's
+     picture for each team (components/ProjectionsTab.vue). Loaded only when opened.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
-     the address (?tab=away, ?tab=compare). -->
+     the address (?tab=away, ?tab=compare, ?tab=projections). -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
+import ProjectionsTab from '../components/ProjectionsTab.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
@@ -36,7 +39,7 @@ const props = defineProps({ league: { type: String, required: true }, id: { type
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed(() => (['away', 'home', 'compare'].includes(route.query.tab) ? route.query.tab : 'preview'))
+const tab = computed(() => (['away', 'home', 'compare', 'projections'].includes(route.query.tab) ? route.query.tab : 'preview'))
 const mode = ref('season')  // the team tabs' switch: 'season' or 'versus'
 
 const loading = ref(true)
@@ -213,6 +216,7 @@ function openPlayer(id) {
         <button v-for="h in heads" :key="h.side" type="button" class="team-tab" :class="{ active: tab === h.side }"
                 @click="setTab(h.side)">{{ h.team.name }}</button>
         <button type="button" :class="{ active: tab === 'compare' }" @click="setTab('compare')">Compare</button>
+        <button type="button" :class="{ active: tab === 'projections' }" @click="setTab('projections')">Projections</button>
       </nav>
 
       <!-- Preview -->
@@ -363,6 +367,9 @@ function openPlayer(id) {
                       :teams="[preview[order[0]].team, preview[order[1]].team]" :keys="order" :groups="[{ rows: g.rows }]" />
         </div>
       </template>
+
+      <!-- Projections -->
+      <ProjectionsTab v-else-if="tab === 'projections'" :league="league" :id="id" :order="order" />
 
       <!-- One team -->
       <template v-else-if="shown">

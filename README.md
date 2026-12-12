@@ -426,9 +426,14 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   lines hit 75-78% of the time, so the probabilities are honest. The model misses a team's points
   by about 8.5-9 on average, slightly better than season averages (and the margin by about 10).
   The newest season's record comes with every projection (`track_record`).
-- **Odds:** not yet. Stoiximan and bet365 block automated access, and Superbet's terms allow odds
-  for personal use only, so the app doesn't fetch them. Next: a one-click "send these odds" bookmark
-  on a bookmaker's page you have open, kept on your machine only.
+- **Odds:** sent from a bookmaker's page you have open, with a bookmark, and kept on your PC only
+  (next section). The app never fetches a bookmaker.
+- **On the game page:** the **Projections** tab (`?tab=projections`, `components/ProjectionsTab.vue`)
+  shows the projected score with each team's chance to win, this week's picture and form for both
+  teams, and the bookmaker's lines. For each market's main line (the one priced closest to even) it
+  shows the side the stats favour, its price, the model's chance and the bookmaker's (its margin taken
+  out), and tags it **underdog** when that's the team the bookmaker doesn't favour. Every other line
+  opens below, both sides together. A "Check a line" box takes any bookmaker's handicap and total.
 
 ## Bookmakers' odds (on your PC only)
 
