@@ -143,3 +143,26 @@ export async function search(question, signal) {
   if (agent.status !== 200) return { error: failure(agent.status, agent.data) }
   return { source: 'agent', agent: agent.data, askMessage: ask.data.message }
 }
+
+/**
+ * Store the injuries in a report the user pasted (POST /injuries).
+ * Returns { result } ({ injuries, teams, ambiguous, unmatched }) or { error }.
+ */
+export async function pasteInjuries(competition, season, text, signal) {
+  const { status, data } = await post('/injuries', { competition, season, text }, signal)
+  if (status !== 200 || !data?.injuries) return { error: failure(status, data) }
+  return { result: data }
+}
+
+/** Forget one team's stored injuries (DELETE /injuries/teams/{id}). Returns {} or { error }. */
+export async function clearInjuries(teamId, signal) {
+  const response = await fetch(`/api/injuries/teams/${encodeURIComponent(teamId)}`, { method: 'DELETE', signal })
+  if (response.status === 200) return {}
+  let data = null
+  try {
+    data = await response.json()
+  } catch {
+    // not JSON
+  }
+  return { error: failure(response.status, data) }
+}

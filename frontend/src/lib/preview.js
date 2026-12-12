@@ -148,3 +148,45 @@ export function previewRoster(team, mode) {
   }
   return rows
 }
+
+/** Injury statuses (POST /injuries), worst first, as the page names them. */
+export const INJURY_STATUS = {
+  out: 'Out', doubtful: 'Doubtful', questionable: 'Questionable', probable: 'Probable', available: 'Available',
+  listed: 'On report',
+}
+const PASTED = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/**
+ * One team's injuries from the pasted reports: the status, how much the team leans on him
+ * (his minutes and points this season) and the report's line.
+ */
+export function injuryRows(team) {
+  const byId = new Map(team.players.map((p) => [p.player.id, p.averages]))
+  return (team.injuries ?? []).map((i) => {
+    const a = byId.get(i.player.id)
+    const usage = a?.games
+      ? `${formatAverage(a.per_game.minutes)} min · ${formatAverage(a.per_game.points)} pts · ${a.games} games`
+      : 'No games for them this season'
+    return { player: i.player, status: i.status, label: INJURY_STATUS[i.status] ?? i.status, note: i.note, usage }
+  })
+}
+
+/** 'Pasted 12 Dec, 10:00' (the newest of the team's lines, local time); '' with none. */
+export function injuriesUpdated(team) {
+  const times = (team.injuries ?? []).map((i) => i.reported_at).sort()
+  return times.length ? `Pasted ${PASTED.format(new Date(times[times.length - 1]))}` : ''
+}
+
+/** A player's injury status on a team, by player id (for the roster's marks). */
+export function injuryByPlayer(team) {
+  return new Map((team.injuries ?? []).map((i) => [i.player.id, { status: i.status, label: INJURY_STATUS[i.status] }]))
+}
+
+/** One line on what a paste stored, from POST /injuries's answer. */
+export function pasteSummary(result) {
+  const n = result.injuries.length
+  if (!n && !result.teams.length) return 'No player or team from this league found in the text.'
+  const teams = result.teams.map((t) => t.name)
+  const list = teams.length > 1 ? `${teams.slice(0, -1).join(', ')} and ${teams[teams.length - 1]}` : teams[0]
+  return `${n} player${n === 1 ? '' : 's'} stored; the list of ${list} replaced.`
+}

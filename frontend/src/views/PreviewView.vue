@@ -2,6 +2,7 @@
      Header: both teams with record, last 10 and streak; the tip-off (or final score) between.
      Preview tab: season leaders and team stats (the better number marked) on the left; the table
      with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
+     Under the team stats, the injury report: what the user pasted (POST /injuries), per team.
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
      the address (?tab=away). -->
@@ -12,9 +13,10 @@ import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
-import { getPreview } from '../lib/api.js'
+import { clearInjuries, getPreview, pasteInjuries } from '../lib/api.js'
 import {
-  gameInfo, headToHead, headerSide, lastGameRows, leaderRows, previewRoster, teamStatRows,
+  gameInfo, headToHead, headerSide, injuriesUpdated, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
+  pasteSummary, previewRoster, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
@@ -95,6 +97,47 @@ const teamLeaders = computed(() => {
   const labels = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
   return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: l.value.toFixed(1) }))
 })
+
+// The injury report: each team's stored list, and the paste box.
+const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
+  rows: injuryRows(preview.value[side]), updated: injuriesUpdated(preview.value[side]) })) : []))
+const marks = computed(() => (shown.value ? injuryByPlayer(shown.value) : new Map()))
+const pasting = ref(false)
+const pasteText = ref('')
+const pasteBusy = ref(false)
+const pasteResult = ref(null)
+const pasteError = ref(null)
+
+/** Load the preview again without the loading note (after a paste or a clear). */
+async function refresh() {
+  const result = await getPreview(props.league, props.id)
+  if (result.preview) preview.value = result.preview
+}
+async function submitPaste() {
+  pasteBusy.value = true
+  pasteError.value = null
+  try {
+    const { result, error: failed } = await pasteInjuries(preview.value.competition, preview.value.season, pasteText.value)
+    if (failed) {
+      pasteError.value = failed
+      return
+    }
+    pasteResult.value = { summary: pasteSummary(result), ambiguous: result.ambiguous, unmatched: result.unmatched }
+    pasteText.value = ''
+    pasting.value = false
+    await refresh()
+  } catch (err) {
+    pasteError.value = String(err)
+  } finally {
+    pasteBusy.value = false
+  }
+}
+async function clearTeam(team) {
+  pasteError.value = null
+  const { error: failed } = await clearInjuries(team.id)
+  if (failed) pasteError.value = failed
+  else await refresh()
+}
 
 function setTab(value) {
   router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value } })
@@ -190,6 +233,57 @@ function openPlayer(id) {
               </div>
               <p class="foot muted small">Per game, {{ preview.season }}, all phases. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
             </section>
+
+            <section class="card injuries">
+              <div class="injury-head">
+                <h2>Injury report</h2>
+                <button type="button" class="pill-button" :aria-expanded="pasting" @click="pasting = !pasting">
+                  {{ pasting ? 'Cancel' : 'Paste report' }}
+                </button>
+              </div>
+              <form v-if="pasting" class="paste" @submit.prevent="submitPaste">
+                <label for="injury-text" class="muted small">
+                  Copy an injury report (basketnews, the Euroleague's, a club's post) and paste it here.
+                  Each team it mentions gets its list replaced; a team heading ("Olympiacos") helps with surnames.
+                </label>
+                <textarea id="injury-text" v-model="pasteText" rows="8" maxlength="20000"
+                          placeholder="Olympiacos&#10;Sasha Vezenkov (calf) - out&#10;Fournier (knee): questionable"></textarea>
+                <button type="submit" class="pill-button primary" :disabled="pasteBusy || !pasteText.trim()">
+                  {{ pasteBusy ? 'Reading…' : 'Read report' }}
+                </button>
+              </form>
+              <p v-if="pasteError" class="error small">{{ pasteError }}</p>
+              <div v-if="pasteResult" class="paste-result small">
+                <p>{{ pasteResult.summary }}</p>
+                <p v-for="a in pasteResult.ambiguous" :key="a.line" class="muted">
+                  Not stored: "{{ a.line }}" could be {{ a.names.join(' or ') }}. Add the first name or a team heading.
+                </p>
+                <details v-if="pasteResult.unmatched.length">
+                  <summary class="muted">{{ pasteResult.unmatched.length }} line{{ pasteResult.unmatched.length === 1 ? '' : 's' }} with no player found</summary>
+                  <ul class="unmatched"><li v-for="(line, i) in pasteResult.unmatched" :key="i" class="muted">{{ line }}</li></ul>
+                </details>
+              </div>
+              <div class="injury-grid">
+                <div v-for="t in injuries" :key="t.side" class="injury-col">
+                  <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
+                  <p v-if="!t.rows.length" class="muted small">None reported.</p>
+                  <ul v-else class="injury-list">
+                    <li v-for="r in t.rows" :key="r.player.id">
+                      <span class="injury-line">
+                        <span class="status" :class="r.status">{{ r.label }}</span>
+                        <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
+                      </span>
+                      <span class="muted small">{{ r.usage }}</span>
+                      <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
+                    </li>
+                  </ul>
+                  <p v-if="t.updated" class="muted small updated">
+                    {{ t.updated }} · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
+                  </p>
+                </div>
+              </div>
+              <p class="muted small injury-foot">From reports you paste here; nothing is fetched. Check the time before relying on it.</p>
+            </section>
           </div>
 
           <div class="column">
@@ -273,6 +367,7 @@ function openPlayer(id) {
                   <td class="left">
                     <span class="who-cell"><PlayerPhoto :player="r.player" :size="28" />
                       <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink" @click.stop>{{ r.player.name }}</RouterLink>
+                      <span v-if="marks.get(r.player.id)" class="status" :class="marks.get(r.player.id).status">{{ marks.get(r.player.id).label }}</span>
                     </span>
                   </td>
                   <td class="left muted">{{ r.jersey }}</td>
@@ -377,6 +472,44 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .info dt { color: var(--muted); font-size: 14px; }
 .info dd { margin: 0; font-weight: 600; text-align: right; }
 
+/* Injury report */
+.injuries { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.injury-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pill-button {
+  padding: 5px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); cursor: pointer; font-size: 13px;
+}
+.pill-button:hover:not(:disabled) { border-color: var(--accent); }
+.pill-button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; align-self: flex-start; }
+.pill-button:disabled { opacity: 0.5; cursor: default; }
+.paste { display: flex; flex-direction: column; gap: 8px; }
+.paste textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 13px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text);
+}
+.paste textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.paste-result p { margin: 0 0 4px; }
+.unmatched { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }
+.injury-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.injury-col { min-width: 0; }
+.injury-list { list-style: none; margin: 0; padding: 0; }
+.injury-list li { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-top: 1px solid var(--border); min-width: 0; }
+.injury-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.report-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.updated { margin: 6px 0 0; }
+.link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.link-button:hover { text-decoration: underline; }
+.injury-foot { margin: 0; }
+.status {
+  flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; border: 1px solid currentColor;
+  text-transform: uppercase; letter-spacing: 0.03em; line-height: 18px;
+}
+.status.out { color: var(--loss); }
+.status.doubtful { color: #c2410c; }
+.status.questionable { color: #b45309; }
+.status.probable, .status.available { color: var(--win); }
+.status.listed { color: var(--muted); }
+
 /* Team tabs */
 .team-leaders { padding: 14px 16px; background: var(--accent); color: var(--surface); border-color: var(--accent); }
 .team-leaders h2 .small { opacity: 0.8; margin-left: 6px; }
@@ -427,6 +560,6 @@ tr.never td { color: var(--muted); }
   .side.second { grid-column: 1; flex-direction: row; text-align: left; order: 2; }
   .middle { grid-column: 1; grid-row: auto; order: 1; }
   .side.second .final-score { margin-left: auto; margin-right: 0; }
-  .last-grid { grid-template-columns: 1fr; }
+  .last-grid, .injury-grid { grid-template-columns: 1fr; }
 }
 </style>

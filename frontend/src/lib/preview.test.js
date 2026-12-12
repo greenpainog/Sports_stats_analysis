@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  better, gameInfo, headerSide, headToHead, lastGameRows, leaderRows, previewRoster, teamStatRows, titleCase,
+  better, gameInfo, headerSide, headToHead, injuriesUpdated, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
+  pasteSummary, previewRoster, teamStatRows, titleCase,
 } from './preview.js'
 
 const named = (id, name) => ({ id, name, image: null })
@@ -114,5 +115,45 @@ describe('roster toggle', () => {
     const rows = previewRoster(side, 'versus')
     expect(rows.map((r) => [r.player.name, r.cells.games, r.cells.points, Boolean(r.never)]))
       .toEqual([['Ace', '4', '22.0', false], ['Cy', '8', '10.0', false], ['Bo', '0', '–', true]])
+  })
+})
+
+describe('injury report', () => {
+  const injured = team(14, 'Olympiacos', {
+    players: [player(30, 'Sasha Vezenkov', averages(15, 19.8), null)],
+    injuries: [
+      { player: named(30, 'Sasha Vezenkov'), team_id: 14, status: 'out', note: 'Vezenkov (calf) - out',
+        reported_at: '2026-12-12T08:00:00Z' },
+      { player: named(33, 'New Signing'), team_id: 14, status: 'listed', note: 'New Signing (knee)',
+        reported_at: '2026-12-12T09:30:00Z' },
+    ],
+  })
+
+  it('shows each status with how much the team leans on him', () => {
+    expect(injuryRows(injured)).toEqual([
+      { player: named(30, 'Sasha Vezenkov'), status: 'out', label: 'Out', note: 'Vezenkov (calf) - out',
+        usage: '20.0 min · 19.8 pts · 15 games' },
+      { player: named(33, 'New Signing'), status: 'listed', label: 'On report', note: 'New Signing (knee)',
+        usage: 'No games for them this season' },
+    ])
+    expect(injuryRows(team(2, 'Panathinaikos'))).toEqual([])  // no injuries field at all
+  })
+
+  it('says when the newest line was pasted', () => {
+    expect(injuriesUpdated(injured)).toMatch(/^Pasted 12 Dec, \d\d:\d\d$/)
+    expect(injuriesUpdated(team(2, 'Panathinaikos', { injuries: [] }))).toBe('')
+  })
+
+  it('marks roster players by id', () => {
+    expect(injuryByPlayer(injured).get(30)).toEqual({ status: 'out', label: 'Out' })
+    expect(injuryByPlayer(injured).has(31)).toBe(false)
+  })
+
+  it('sums up a paste', () => {
+    expect(pasteSummary({ injuries: [{}, {}], teams: [named(14, 'Olympiacos'), named(2, 'Panathinaikos')] }))
+      .toBe('2 players stored; the list of Olympiacos and Panathinaikos replaced.')
+    expect(pasteSummary({ injuries: [], teams: [named(14, 'Olympiacos')] }))
+      .toBe('0 players stored; the list of Olympiacos replaced.')
+    expect(pasteSummary({ injuries: [], teams: [] })).toBe('No player or team from this league found in the text.')
   })
 })
