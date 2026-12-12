@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import AnswerBox from '../components/AnswerBox.vue'
 import ExampleList from '../components/ExampleList.vue'
 import GamesTable from '../components/GamesTable.vue'
+import SignInForm from '../components/SignInForm.vue'
 import StatTable from '../components/StatTable.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { agentCards } from '../lib/agentcards.js'
@@ -82,6 +83,9 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
 
     <template v-else-if="box">
       <AnswerBox :text="box.text" :notes="box.notes" :html="box.html" :source="box.source" />
+      <section v-if="outcome?.signIn" class="card owner">
+        <SignInForm @signed-in="run(route.query.q)" />
+      </section>
 
       <section v-if="ask?.status === 'needs_clarification' && ask.candidates.length" class="card picks">
         <h2>Did you mean</h2>
@@ -141,6 +145,7 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
 .dot:nth-child(2) { animation-delay: 0.15s; }
 .dot:nth-child(3) { animation-delay: 0.3s; }
 @keyframes pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.owner { padding: 14px 18px; }
 .picks { padding: 16px 18px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .picks h2 { font-size: 16px; width: 100%; }
 .pick { padding: 6px 12px; border-radius: 999px; background: var(--accent-soft); }

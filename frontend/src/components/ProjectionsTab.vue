@@ -9,6 +9,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import TeamBadge from './TeamBadge.vue'
 import { getProjection } from '../lib/api.js'
+import { oddsHere } from '../lib/session.js'
 import {
   PERIOD_LABELS, leans, markets, percent, range80, readAt, signed, trackText, winChance,
 } from '../lib/projection.js'
@@ -202,7 +203,7 @@ const track = computed(() => trackText(p.value?.track_record))
           </details>
         </section>
 
-        <section v-if="!offers.length" class="card block">
+        <section v-if="!offers.length && oddsHere" class="card block">
           <h2>Bookmaker odds</h2>
           <p class="small muted">No odds for this game yet. On the bookmaker's page for this game, click the
             <strong>Odds to GreenStats</strong> bookmark; its lines then show here, both sides each with the model's chance.

@@ -1,0 +1,38 @@
+// What this browser may do, from GET /session (api/main.py): on the public site (Azure) anyone can read,
+// while search (it costs money per question) and the imports need the owner's key. On a PC without a
+// key everything is allowed, and the odds (kept on that PC only) show only there.
+import { computed, reactive } from 'vue'
+import { getSession, signIn, signOut } from './api.js'
+
+export const session = reactive({ loaded: false, public: false, signedIn: false })
+
+function apply(data) {
+  session.public = Boolean(data?.public)
+  session.signedIn = Boolean(data?.signed_in)
+  session.loaded = true
+}
+
+export async function loadSession() {
+  try {
+    apply(await getSession())
+  } catch {
+    apply(null)
+  }
+}
+
+/** Sign in with the key: returns an error message, or null when it worked. */
+export async function signInWith(key) {
+  const { session: data, error } = await signIn(key)
+  if (error) return error
+  apply(data)
+  return null
+}
+
+export async function signOutNow() {
+  apply(await signOut())
+}
+
+/** The injury import and clearing the report: on a PC, or signed in on the public site. */
+export const canImport = computed(() => session.loaded && (!session.public || session.signedIn))
+/** Odds live on the owner's PC only, never on the public site. */
+export const oddsHere = computed(() => session.loaded && !session.public)
