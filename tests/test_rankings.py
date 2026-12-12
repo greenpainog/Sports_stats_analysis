@@ -140,6 +140,22 @@ def test_matchup_endpoint():
     assert body["team_a"]["ranks"] == {"total_rebounds": 1, "win_pct": 2}
     assert body["team_b"]["values"]["win_pct"] == 75.0
     assert "31.5 (#1/3)" in body["answer"] and "75.0 (#1/3)" in body["answer"]
+    assert body["team_a"]["best_ranks"] == {"total_rebounds": 1, "win_pct": 2}
+
+
+def test_best_ranks_turn_lower_is_better_around():
+    from types import SimpleNamespace as NS
+
+    from api.service import best_ranks
+
+    rows = [NS(values={"turnovers": 10.0, "points": 80.0, "pace": 70.0}),
+            NS(values={"turnovers": 14.0, "points": 90.0, "pace": 75.0}),
+            NS(values={"turnovers": 14.0, "points": 85.0, "pace": 72.0})]
+    own = NS(stats=["turnovers", "points", "pace"], side="team", teams=rows)
+    assert best_ranks(own, rows[0]) == {"turnovers": 1, "points": 3}  # fewest turnovers; pace left out
+    assert best_ranks(own, rows[2]) == {"turnovers": 2, "points": 2}  # a tie shares the better rank
+    allowed = NS(stats=["turnovers", "points"], side="opponent", teams=rows)
+    assert best_ranks(allowed, rows[0]) == {"turnovers": 3, "points": 1}  # forced the fewest; allowed the fewest
 
 
 def test_matchup_unknown_team_is_400():

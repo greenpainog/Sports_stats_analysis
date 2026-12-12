@@ -131,6 +131,21 @@ def test_only_the_last_turns_are_kept(client):
     assert saved == [f"Question {n}?" for n in range(questions - MAX_TURNS, questions)]
 
 
+def test_steps_carry_data_for_the_cards_but_the_store_does_not(client):
+    store = MemoryConversations()
+    llm = FakeLLM([AIMessage("", tool_calls=[call("query_stats", {"player": "Sam Shooter", "stats": ["fg3_pct"],
+                                                                  "season": "2024-25"})]),
+                   AIMessage("Sam Shooter scored.")])
+    app.dependency_overrides[get_agent] = lambda: build_graph(llm, seasons=["2024-25"])
+    app.dependency_overrides[get_conversations] = lambda: store
+    body = ask(client, "Sam Shooter points?")
+    data = body["steps"][0]["data"]
+    assert data["kind"] == "query" and data["result"]["subject"] == "Sam Shooter"
+    assert "summary" in data["result"] and "teams" in data
+    saved = [m for m in store.load(body["conversation_id"]) if isinstance(m, ToolMessage)]
+    assert saved and all(m.artifact is None for m in saved)
+
+
 def test_a_broken_store_still_answers(client):
     app.dependency_overrides[get_agent] = lambda: build_graph(FakeLLM([AIMessage("Answer.")]), seasons=["2024-25"])
     app.dependency_overrides[get_conversations] = lambda: BrokenStore()

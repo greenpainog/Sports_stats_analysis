@@ -96,7 +96,7 @@ def answer_spec(spec: QuerySpec) -> QueryResponse:
 # --- Rankings ----------------------------------------------------------------
 
 def _row(row) -> RankingRow:
-    return RankingRow(team=row.team, games=row.games, values=row.values, ranks=row.ranks,
+    return RankingRow(team=row.team, team_id=row.team_id, games=row.games, values=row.values, ranks=row.ranks,
                       summary={stat: asdict(s) for stat, s in row.summary.items()})
 
 
@@ -124,12 +124,39 @@ def matchup_text(m) -> str:
     return "\n".join(lines)
 
 
+# Which way is better, for best_ranks (the same rule as the team page, analysis/teams.py).
+NEUTRAL_TEAM_STATS = {"pace", "possessions", "fg3a_rate"}
+
+
+def _lower_is_better(stat, side):
+    from analysis.teams import OPPONENT_HIGHER_IS_BETTER, OWN_LOWER_IS_BETTER
+
+    if side == "opponent":
+        return stat not in OPPONENT_HIGHER_IS_BETTER | {"forced_turnovers", "forced_tov_pct"}
+    return stat in OWN_LOWER_IS_BETTER
+
+
+def best_ranks(rankings, row):
+    """stat -> rank of `row` among every team, 1 = best (ties share the better rank)."""
+    ranks = {}
+    for stat in rankings.stats:
+        mine = row.values.get(stat)
+        if stat in NEUTRAL_TEAM_STATS or mine is None:
+            continue
+        lower = _lower_is_better(stat, rankings.side)
+        values = [r.values.get(stat) for r in rankings.teams if r.values.get(stat) is not None]
+        ranks[stat] = 1 + sum(1 for v in values if (v < mine if lower else v > mine))
+    return ranks
+
+
 def matchup_spec(spec: MatchupSpec) -> MatchupResponse:
     filters = spec.model_dump(exclude={"team_a", "team_b"})
     m = matchup(spec.team_a, spec.team_b, **filters)
     r = m.rankings
+    a, b = _row(m.team_a), _row(m.team_b)
+    a.best_ranks, b.best_ranks = best_ranks(r, m.team_a), best_ranks(r, m.team_b)
     return MatchupResponse(stats=r.stats, filters=r.filters, per=r.per, side=r.side, team_count=len(r.teams),
-                           team_a=_row(m.team_a), team_b=_row(m.team_b), answer=matchup_text(m))
+                           team_a=a, team_b=b, answer=matchup_text(m))
 
 
 # --- Player rankings ---------------------------------------------------------

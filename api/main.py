@@ -714,5 +714,6 @@ def agent(request: AgentRequest, graph=Depends(get_agent), conversations=Depends
         return JSONResponse(status_code=503, content=body.model_dump())
     return AgentResponse(
         question=request.question, conversation_id=conversation_id, status="answered", answer=result.answer, check=result.check,
-        steps=[AgentStep(tool=name, args=_without_nulls(args), result=text) for name, args, text in result.steps],
+        steps=[AgentStep(tool=name, args=_without_nulls(args), result=text, data=data)
+               for name, args, text, data in result.steps],
     )

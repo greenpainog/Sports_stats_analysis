@@ -406,6 +406,10 @@ class AgentStep(BaseModel):
     tool: str
     args: dict = Field(description="The arguments the LLM filled in (validated before the tool ran).")
     result: str = Field(description="What the tool returned, which is what the LLM read.")
+    data: Optional[dict] = Field(None, description=(
+        "The same result as structured data, for the page's cards (the LLM never sees it): kind "
+        "('query' or a ranking kind), result (a QueryResponse or ranking result, like /ask's), "
+        "previous_result, season_fallback, fallback_season, and teams {id: {id, name, image}}."))
 
 
 class AgentResponse(BaseModel):
@@ -475,9 +479,13 @@ class MatchupSpec(RankingSpec):
 
 class RankingRow(BaseModel):
     team: str
+    team_id: Optional[int] = None
     games: int
     values: dict[str, Optional[float]] = Field(description="Per game, total or percentage, as ranked.")
     ranks: dict[str, Optional[int]] = Field(description="1 = highest value, also for turnovers and fouls.")
+    best_ranks: dict[str, Optional[int]] = Field({}, description=(
+        "Matchups only: 1 = best (fewest turnovers, best defensive rating; for side 'opponent', allowed "
+        "the least). Stats that are neither good nor bad (pace, possessions, 3PA rate) are left out."))
     summary: dict[str, StatSummary]
 
 
