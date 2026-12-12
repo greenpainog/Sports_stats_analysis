@@ -52,6 +52,27 @@ PLAYERS_ADDED_COLUMNS = {
 }
 
 
+# Who is injured, from an injury report the user sent from Basketnews (the
+# "Send to GreenStats" bookmark, analysis/injuries.py). One row per player, in
+# every league he plays in; a new report replaces the rows of each team it
+# mentions. status: 'out', 'doubtful', 'questionable', 'probable', 'available'
+# or 'listed' (on the report, no status word found). note: the report's line.
+# source: who wrote it ('basketnews'); source_url: the article. reported_at: ISO UTC.
+INJURIES_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS injuries (
+        player_id INTEGER PRIMARY KEY,
+        team_id INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        note TEXT NOT NULL,
+        reported_at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        FOREIGN KEY (player_id) REFERENCES players(id),
+        FOREIGN KEY (team_id) REFERENCES teams(id)
+    )
+"""
+
+
 def _add_missing_columns(cursor, table, columns):
     existing = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
     for name, column_type in columns.items():
@@ -425,6 +446,8 @@ def create_tables():
                 FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
             )
         """)
+
+        cursor.execute(INJURIES_TABLE_SQL)
 
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_start_time ON games(start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_season_time ON games(season_id, start_time)")

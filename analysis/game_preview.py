@@ -13,12 +13,14 @@ cut down to what the preview shows:
 - the roster: each player's averages this season and over his loaded games
   against the other team, for any club and league ("career" = 2024-25 on).
 
-Plus the table(s) the two teams are in and every loaded meeting between them.
+Plus the table(s) the two teams are in, every loaded meeting between them, and
+each team's injuries from the reports the user pasted (analysis/injuries.py).
 The numbers are as of now: for a game already played they include that game.
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from analysis.injuries import team_injuries
 from analysis.players import LOG_STATS, GameLogRow, averages
 from analysis.stat_query import COMPETITIONS, QueryError
 from analysis.teams import LEAGUE, team_page
@@ -62,6 +64,7 @@ class PreviewSide:
     stats: list = field(default_factory=list)  # analysis.teams.StatLine
     leaders: list = field(default_factory=list)  # Leader per LEADER_STATS (when anyone has it)
     players: list = field(default_factory=list)  # PreviewPlayer, most points per game first
+    injuries: list = field(default_factory=list)  # analysis.injuries.Injury, from pasted reports, worst first
 
 
 @dataclass
@@ -233,6 +236,7 @@ def game_preview(competition, source_game_id, now=None):
         versus = {tid: _versus(conn, [p.player_id for p in pages[tid].players], other)
                   for tid, other in ((home_id, away_id), (away_id, home_id))}
         meetings = _meetings(conn, home_id, away_id)
+        injuries = {tid: team_injuries(conn, tid) for tid in (home_id, away_id)}
         names = dict(conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)", (home_id, away_id)).fetchall())
     finally:
         conn.close()
@@ -247,5 +251,6 @@ def game_preview(competition, source_game_id, now=None):
         if page.standings is not None and all(g.name != page.standings.name for g in preview.standings):
             preview.standings.append(page.standings)
         preview.team_count = max(preview.team_count, page.team_count)
+    preview.home.injuries, preview.away.injuries = injuries[home_id], injuries[away_id]
     preview.team_names = names
     return preview

@@ -998,6 +998,19 @@ class PreviewPlayer(BaseModel):
         description="His loaded games against the other team (any club, every league, 2024-25 on), null if none.")
 
 
+InjuryStatus = Literal["out", "doubtful", "questionable", "probable", "available", "listed"]
+
+
+class Injury(BaseModel):
+    player: Named
+    team_id: int
+    status: InjuryStatus = Field(description="listed: on the report, with no status word found.")
+    note: str = Field(description="The report's line.")
+    reported_at: str = Field(description="When the report was sent to the app, ISO 8601 UTC.")
+    source: str = Field(description="Who wrote the report, as shown: 'Basketnews' (\"per Basketnews\").")
+    source_url: str = Field(description="The report's article.")
+
+
 class PreviewTeam(BaseModel):
     team: Named
     record: TeamRecord
@@ -1010,6 +1023,7 @@ class PreviewTeam(BaseModel):
     leaders: list[PreviewLeader] = Field(description=(
         "Best per-game points, rebounds, assists and PIR among players with at least half of the team's games."))
     players: list[PreviewPlayer] = Field(description="Everyone who played for it this season, most points first.")
+    injuries: list[Injury] = Field(description="From the Basketnews reports sent with POST /injuries, worst first.")
 
 
 class PreviewMeeting(BaseModel):
@@ -1042,3 +1056,29 @@ class GamePreviewResponse(BaseModel):
     standings: list[StandingGroup] = Field(description="The table the teams are in (each one's group in the EuroCup).")
     team_count: int = Field(description="Teams in the league's stat ranks.")
     head_to_head: list[PreviewMeeting] = Field(description="Every loaded meeting, every league, newest first.")
+
+
+class InjuryReportRequest(BaseModel):
+    competition: Literal["euroleague", "eurocup", "greek_league"] = Field(
+        description="Whose players to look for (this season's and last season's).")
+    season: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}$", examples=["2026-27"],
+                                  description="Default: the league's newest loaded season.")
+    text: str = Field(min_length=1, max_length=50000, description="The report's text.")
+    source_url: str = Field(max_length=500, examples=["https://basketnews.com/news-212393-euroleague-injury-report-updated.html"],
+                            description="The article's address; only https://basketnews.com is accepted.")
+
+
+class AmbiguousLine(BaseModel):
+    line: str
+    names: list[str] = Field(description="The players that surname could be.")
+
+
+class InjuryReportResponse(BaseModel):
+    injuries: list[Injury] = Field(description="What this paste stored, worst first.")
+    teams: list[Named] = Field(description="The teams whose injury list it replaced.")
+    ambiguous: list[AmbiguousLine] = Field(description="Lines with a surname of several players (not stored).")
+    unmatched: list[str] = Field(description="Lines with no player or team found.")
+
+
+class ClearInjuriesResponse(BaseModel):
+    removed: int

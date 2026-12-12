@@ -346,10 +346,24 @@ upcoming game, or a player's next game. The header shows both teams with record,
 streak, home team first. The tabs are:
 - **Preview**: season leaders and team stats side by side (with 2P%, FT% and free throw attempts;
   the better number is marked, from the league ranks), the table with both teams marked, each
-  team's last 5, the game's facts, and every loaded meeting between them;
+  team's last 5, the game's facts, every loaded meeting between them, and the **injury report**;
 - **One tab per team**: its leaders (PPG, RPG, APG, PIR) and roster, with a **Season / Career vs
   <opponent>** switch. Career vs shows each player's loaded games against the other team, for any
-  club and in every league.
+  club and in every league. Injured players are marked.
+
+The injury report is **per Basketnews**: each team has an **Injury report** button that opens its
+table of Basketnews's EuroLeague injury report (`...html#panathinaikos`) in a small window, in one
+click. Basketnews blocks scripts and doesn't allow its pages
+inside other sites, so the app never fetches or embeds it. Optionally, to list each team's injured
+players on the preview too (with minutes and points, and marked on the rosters), drag **Send to
+GreenStats** (under "Also list them here") to your bookmarks bar once, then click it on the report.
+It sends the article's text (or only what you selected) to the app's `/injuries/import` page,
+which closes itself, and the preview updates. Each line is matched to the league's players, by
+full name or by surname under a team heading, and its words give the status: out, doubtful,
+questionable (also "game-time decision", "day-to-day"), probable or available; with none the
+player is "on report". Each team's list says "per Basketnews" with the time and a link to the
+article. A report replaces the list of every team it mentions; **Clear** empties one team's list.
+Missed games (DNPs) are never read as injuries.
 
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to

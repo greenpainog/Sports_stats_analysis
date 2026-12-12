@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  better, gameInfo, headerSide, headToHead, lastGameRows, leaderRows, previewRoster, teamStatRows, titleCase,
+  better, gameInfo, headerSide, headToHead, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
+  previewRoster, reportSource, reportSummary, teamStatRows, titleCase,
 } from './preview.js'
 
 const named = (id, name) => ({ id, name, image: null })
@@ -114,5 +115,47 @@ describe('roster toggle', () => {
     const rows = previewRoster(side, 'versus')
     expect(rows.map((r) => [r.player.name, r.cells.games, r.cells.points, Boolean(r.never)]))
       .toEqual([['Ace', '4', '22.0', false], ['Cy', '8', '10.0', false], ['Bo', '0', '–', true]])
+  })
+})
+
+describe('injury report', () => {
+  const injured = team(14, 'Olympiacos', {
+    players: [player(30, 'Sasha Vezenkov', averages(15, 19.8), null)],
+    injuries: [
+      { player: named(30, 'Sasha Vezenkov'), team_id: 14, status: 'out', note: 'Vezenkov (calf) - out',
+        reported_at: '2026-12-12T08:00:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-1.html' },
+      { player: named(33, 'New Signing'), team_id: 14, status: 'listed', note: 'New Signing (knee)',
+        reported_at: '2026-12-12T09:30:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-212393-euroleague-injury-report-updated.html' },
+    ],
+  })
+
+  it('shows each status with how much the team leans on him', () => {
+    expect(injuryRows(injured)).toEqual([
+      { player: named(30, 'Sasha Vezenkov'), status: 'out', label: 'Out', note: 'Vezenkov (calf) - out',
+        usage: '20.0 min · 19.8 pts · 15 games' },
+      { player: named(33, 'New Signing'), status: 'listed', label: 'On report', note: 'New Signing (knee)',
+        usage: 'No games for them this season' },
+    ])
+    expect(injuryRows(team(2, 'Panathinaikos'))).toEqual([])  // no injuries field at all
+  })
+
+  it('names the source and time of the newest report', () => {
+    const source = reportSource(injured)
+    expect(source.text).toMatch(/^per Basketnews · 12 Dec, \d\d:\d\d$/)
+    expect(source.url).toBe('https://basketnews.com/news-212393-euroleague-injury-report-updated.html')
+    expect(reportSource(team(2, 'Panathinaikos', { injuries: [] }))).toBeNull()
+  })
+
+  it('marks roster players by id', () => {
+    expect(injuryByPlayer(injured).get(30)).toEqual({ status: 'out', label: 'Out' })
+    expect(injuryByPlayer(injured).has(31)).toBe(false)
+  })
+
+  it('sums up a report', () => {
+    expect(reportSummary({ injuries: [{}, {}], teams: [named(14, 'Olympiacos'), named(2, 'Panathinaikos')] }))
+      .toBe('Updated from Basketnews: 2 players for Olympiacos and Panathinaikos.')
+    expect(reportSummary({ injuries: [], teams: [named(14, 'Olympiacos')] }))
+      .toBe('Updated from Basketnews: 0 players for Olympiacos.')
+    expect(reportSummary({ injuries: [], teams: [] })).toBe('No player or team from this league found in the report.')
   })
 })

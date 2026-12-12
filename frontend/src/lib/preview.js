@@ -148,3 +148,49 @@ export function previewRoster(team, mode) {
   }
   return rows
 }
+
+/** Injury statuses (POST /injuries), worst first, as the page names them. */
+export const INJURY_STATUS = {
+  out: 'Out', doubtful: 'Doubtful', questionable: 'Questionable', probable: 'Probable', available: 'Available',
+  listed: 'On report',
+}
+const SENT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/**
+ * One team's injuries from the Basketnews reports: the status, how much the team leans on him
+ * (his minutes and points this season) and the report's line.
+ */
+export function injuryRows(team) {
+  const byId = new Map(team.players.map((p) => [p.player.id, p.averages]))
+  return (team.injuries ?? []).map((i) => {
+    const a = byId.get(i.player.id)
+    const usage = a?.games
+      ? `${formatAverage(a.per_game.minutes)} min · ${formatAverage(a.per_game.points)} pts · ${a.games} games`
+      : 'No games for them this season'
+    return { player: i.player, status: i.status, label: INJURY_STATUS[i.status] ?? i.status, note: i.note, usage }
+  })
+}
+
+/**
+ * Where a team's list comes from and when: { text: 'per Basketnews · 12 Dec, 10:00', url } from its
+ * newest line (local time); null with no injuries.
+ */
+export function reportSource(team) {
+  const newest = [...(team.injuries ?? [])].sort((a, b) => a.reported_at.localeCompare(b.reported_at)).at(-1)
+  if (!newest) return null
+  return { text: `per ${newest.source} · ${SENT.format(new Date(newest.reported_at))}`, url: newest.source_url }
+}
+
+/** A player's injury status on a team, by player id (for the roster's marks). */
+export function injuryByPlayer(team) {
+  return new Map((team.injuries ?? []).map((i) => [i.player.id, { status: i.status, label: INJURY_STATUS[i.status] }]))
+}
+
+/** One line on what a report stored, from POST /injuries's answer. */
+export function reportSummary(result) {
+  const n = result.injuries.length
+  if (!n && !result.teams.length) return 'No player or team from this league found in the report.'
+  const teams = result.teams.map((t) => t.name)
+  const list = teams.length > 1 ? `${teams.slice(0, -1).join(', ')} and ${teams[teams.length - 1]}` : teams[0]
+  return `Updated from Basketnews: ${n} player${n === 1 ? '' : 's'} for ${list}.`
+}

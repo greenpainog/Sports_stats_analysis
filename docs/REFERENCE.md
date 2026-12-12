@@ -419,7 +419,28 @@ league and season:
 - `players`: everyone who played for it, with averages for this team and `versus`: his loaded
   games against the other team, for any club and in every league (null if none).
 Plus `standings` (the table, or each team's EuroCup group) and `head_to_head`: every loaded
-meeting, every league, newest first. An unknown id is a 404.
+meeting, every league, newest first. An unknown id is a 404. Each team also has `injuries`,
+from the pasted reports below.
+
+**Injury reports.** `POST /injuries` with `{competition, season?, text, source_url}`
+(`analysis/injuries.py`) stores the injuries in a Basketnews report. The app never fetches
+Basketnews (its Cloudflare check blocks scripts): the user's browser opens the article and the
+"Send to GreenStats" bookmark (`frontend/src/lib/injuries.js`) opens the frontend's
+`/injuries/import` page with the article's text and address in the #fragment, and that page posts
+them here. `source_url` must be an https basketnews.com address; `season` defaults to the league's
+newest loaded season. The text is read line by line: a line starting with a team's name sets the
+team for the lines below it; a player is found by his full name, or by his surname when only one
+player of that team has it (this league's players this season and last, at the team of their
+latest game). The status is the first match in this order: specific "out" phrases ("ruled out",
+"not available", "will miss"), `doubtful`, `questionable` ("game-time decision", "day-to-day"),
+`probable`, `available`, then a bare "out"/"miss". A short line that is only a status ("Out:")
+sets it for the lines below. With no status the player is `listed`. One row per player in the
+`injuries` table (every league he plays in, with `source` and `source_url`); a report replaces the
+rows of every team it mentions. The answer lists what was stored, the teams replaced, `ambiguous`
+lines (a surname of several players, not stored) and `unmatched` lines. Each injury in GET
+/previews has `source` ("Basketnews", shown as "per Basketnews") and `source_url`.
+`DELETE /injuries/teams/{team_id}` forgets one team's list. On Azure the database is a downloaded
+copy, so sent reports last only until the app restarts.
 
 ## Layout
 

@@ -2,6 +2,9 @@
      Header: both teams with record, last 10 and streak; the tip-off (or final score) between.
      Preview tab: season leaders and team stats (the better number marked) on the left; the table
      with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
+     Under the team stats, the injury report, per Basketnews: a button per team opens that team's
+     table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
+     players here (lib/injuries.js).
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
      the address (?tab=away). -->
@@ -12,9 +15,13 @@ import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
-import { getPreview } from '../lib/api.js'
+import { clearInjuries, getPreview } from '../lib/api.js'
 import {
-  gameInfo, headToHead, headerSide, lastGameRows, leaderRows, previewRoster, teamStatRows,
+  CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, popupFeatures, reportUrl, teamReportUrl,
+} from '../lib/injuries.js'
+import {
+  gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows, previewRoster,
+  reportSource, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
@@ -95,6 +102,62 @@ const teamLeaders = computed(() => {
   const labels = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
   return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: l.value.toFixed(1) }))
 })
+
+// The injury report: each team's stored list (per Basketnews), and the Update flow.
+const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
+  rows: injuryRows(preview.value[side]), source: reportSource(preview.value[side]),
+  reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name) })) : []))
+const marks = computed(() => (shown.value ? injuryByPlayer(shown.value) : new Map()))
+const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
+const hasReport = computed(() => Boolean(preview.value && REPORT_URLS[preview.value.competition]))
+const anyStored = computed(() => injuries.value.some((t) => t.rows.length))
+const bookmark = bookmarklet(window.location.origin)
+const lastImport = ref(null) // { summary, ambiguous, unmatched } from the import tab
+const injuryError = ref(null)
+
+/** Load the preview again without the loading note (after an update or a clear). */
+async function refresh() {
+  const result = await getPreview(props.league, props.id)
+  if (result.preview) preview.value = result.preview
+}
+/**
+ * One team's part of the Basketnews report, in a small window (the same one for both buttons).
+ * Without popups (or with a modifier key) the link opens as usual.
+ */
+function openReport(event, url) {
+  startUpdate()
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return
+  const popup = window.open(url, 'basketnews-injuries', popupFeatures(window))
+  if (popup) {
+    event.preventDefault()
+    popup.opener = null // Basketnews's page gets no handle on ours
+    popup.focus()
+  }
+}
+/** Before opening Basketnews: which league and season the report is for, and the way back. */
+function startUpdate() {
+  localStorage.setItem(CONTEXT_KEY, JSON.stringify({
+    competition: preview.value.competition, season: preview.value.season, back: route.fullPath,
+  }))
+}
+// The import tab (another tab of this app) leaves its result in localStorage: reload then.
+function onStorage(event) {
+  if (event.key !== RESULT_KEY || !event.newValue) return
+  try {
+    lastImport.value = JSON.parse(event.newValue)
+  } catch {
+    lastImport.value = null
+  }
+  refresh()
+}
+window.addEventListener('storage', onStorage)
+onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
+async function clearTeam(team) {
+  injuryError.value = null
+  const { error: failed } = await clearInjuries(team.id)
+  if (failed) injuryError.value = failed
+  else await refresh()
+}
 
 function setTab(value) {
   router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value } })
@@ -190,6 +253,58 @@ function openPlayer(id) {
               </div>
               <p class="foot muted small">Per game, {{ preview.season }}, all phases. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
             </section>
+
+            <section class="card injuries">
+              <h2>Injury report <span class="muted small">per Basketnews</span></h2>
+              <div class="injury-grid">
+                <div v-for="t in injuries" :key="t.side" class="injury-col">
+                  <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
+                  <a v-if="t.reportUrl" :href="t.reportUrl" target="basketnews-injuries" rel="noopener" class="show-report"
+                     @click="openReport($event, t.reportUrl)">Injury report <span aria-hidden="true">↗</span></a>
+                  <template v-if="anyStored">
+                    <p v-if="!t.rows.length" class="muted small">Not on the report.</p>
+                    <ul v-else class="injury-list">
+                      <li v-for="r in t.rows" :key="r.player.id">
+                        <span class="injury-line">
+                          <span class="status" :class="r.status">{{ r.label }}</span>
+                          <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
+                        </span>
+                        <span class="muted small">{{ r.usage }}</span>
+                        <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
+                      </li>
+                    </ul>
+                    <p v-if="t.source" class="muted small updated">
+                      <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
+                      · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
+                    </p>
+                  </template>
+                </div>
+              </div>
+              <p v-if="hasReport" class="muted small">Each button opens that team's part of Basketnews's report in a small window.</p>
+              <p v-else class="muted small">Basketnews has no injury report for the {{ leagueName(preview.competition) }} that we know of.
+                <a :href="reportLink" target="_blank" rel="noopener" class="source-link">Open Basketnews ↗</a></p>
+              <p v-if="injuryError" class="error small">{{ injuryError }}</p>
+              <div v-if="lastImport" class="paste-result small">
+                <p>{{ lastImport.summary }}</p>
+                <p v-for="a in lastImport.ambiguous" :key="a.line" class="muted">
+                  Not stored: "{{ a.line }}" could be {{ a.names.join(' or ') }}.
+                </p>
+                <details v-if="lastImport.unmatched.length">
+                  <summary class="muted">{{ lastImport.unmatched.length }} line{{ lastImport.unmatched.length === 1 ? '' : 's' }} with no player found</summary>
+                  <ul class="unmatched"><li v-for="(line, i) in lastImport.unmatched" :key="i" class="muted">{{ line }}</li></ul>
+                </details>
+              </div>
+              <details class="how">
+                <summary class="muted small">Also list them here, with each player's minutes and points (optional)</summary>
+                <ol class="steps small">
+                  <li>Once: drag this button to your bookmarks bar:
+                    <a :href="bookmark" class="bookmark" title="Drag me to your bookmarks bar" @click.prevent>Send to GreenStats</a>
+                  </li>
+                  <li>On the Basketnews report, click the <strong>Send to GreenStats</strong> bookmark. The players show up
+                    here, marked on the rosters too.</li>
+                </ol>
+              </details>
+            </section>
           </div>
 
           <div class="column">
@@ -273,6 +388,7 @@ function openPlayer(id) {
                   <td class="left">
                     <span class="who-cell"><PlayerPhoto :player="r.player" :size="28" />
                       <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink" @click.stop>{{ r.player.name }}</RouterLink>
+                      <span v-if="marks.get(r.player.id)" class="status" :class="marks.get(r.player.id).status">{{ marks.get(r.player.id).label }}</span>
                     </span>
                   </td>
                   <td class="left muted">{{ r.jersey }}</td>
@@ -377,6 +493,43 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .info dt { color: var(--muted); font-size: 14px; }
 .info dd { margin: 0; font-weight: 600; text-align: right; }
 
+/* Injury report */
+.injuries { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.injuries > p { margin: 0; }
+.show-report {
+  align-self: flex-start; margin-bottom: 8px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; border-radius: 999px;
+  background: var(--accent); color: var(--surface); font-weight: 600; text-decoration: none;
+}
+.show-report:hover, .show-report:focus-visible { filter: brightness(1.08); }
+.how summary { cursor: pointer; }
+.steps { list-style: decimal; margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.bookmark {
+  display: inline-block; margin-left: 4px; padding: 2px 10px; border-radius: 999px; background: var(--accent);
+  color: var(--surface); font-weight: 600; text-decoration: none; cursor: grab;
+}
+.source-link { color: inherit; }
+.source-link:hover { color: var(--accent); }
+.paste-result p { margin: 0 0 4px; }
+.unmatched { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }
+.injury-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.injury-col { min-width: 0; display: flex; flex-direction: column; }
+.injury-list { list-style: none; margin: 0; padding: 0; }
+.injury-list li { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-top: 1px solid var(--border); min-width: 0; }
+.injury-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.report-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.updated { margin: 6px 0 0; }
+.link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.link-button:hover { text-decoration: underline; }
+.status {
+  flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; border: 1px solid currentColor;
+  text-transform: uppercase; letter-spacing: 0.03em; line-height: 18px;
+}
+.status.out { color: var(--loss); }
+.status.doubtful { color: #c2410c; }
+.status.questionable { color: #b45309; }
+.status.probable, .status.available { color: var(--win); }
+.status.listed { color: var(--muted); }
+
 /* Team tabs */
 .team-leaders { padding: 14px 16px; background: var(--accent); color: var(--surface); border-color: var(--accent); }
 .team-leaders h2 .small { opacity: 0.8; margin-left: 6px; }
@@ -427,6 +580,6 @@ tr.never td { color: var(--muted); }
   .side.second { grid-column: 1; flex-direction: row; text-align: left; order: 2; }
   .middle { grid-column: 1; grid-row: auto; order: 1; }
   .side.second .final-score { margin-left: auto; margin-right: 0; }
-  .last-grid { grid-template-columns: 1fr; }
+  .last-grid, .injury-grid { grid-template-columns: 1fr; }
 }
 </style>
