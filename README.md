@@ -426,6 +426,11 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   lines hit 75-78% of the time, so the probabilities are honest. The model misses a team's points
   by about 8.5-9 on average, slightly better than season averages (and the margin by about 10).
   The newest season's record comes with every projection (`track_record`).
+- **Total correction:** the ratings alone ran 1-2 points low on totals in most leagues and seasons
+  (scoring rose, and last season's and league-average play are mixed in), so the 75% Unders hit only
+  73.6% and the Overs 77.8%. Half of the league's average total miss over its last 100 games is now
+  added to each total (it can be negative: Greek league scoring fell in 2026-27), which evened them out
+  (76.8% / 75.3%) without changing the average miss. Picked on the older seasons, held on 2026-27.
 - **Against the "whiteboard" method** (`python -m eval.compare_methods`): each team's points as the
   average of its offence x its possessions and the other team's defence x its possessions, season-to-date.
   On Euroleague 2024-25, 2025-26 and 2026-27 (rounds 4-16) ours missed team points and the margin by less

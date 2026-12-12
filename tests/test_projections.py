@@ -6,6 +6,7 @@ seeded random wobble gives the model misses to measure. Every game has the same
 box-score shape, so about 75.8 possessions a game.
 """
 import random
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -96,6 +97,26 @@ def test_the_better_team_is_favoured_and_the_home_team_gets_the_edge():
     assert p.means[("game", "margin")] > -flipped.means[("game", "margin")]  # home edge both ways
     assert p.league.home_edge > 0
     assert ("game", "total") in p.means and p.sds[("game", "total")] is None  # no misses recorded yet
+
+
+def test_the_total_correction_adds_half_the_recent_total_miss_and_never_feeds_on_itself():
+    settings = Settings(half_life=12, previous_season_weight=0.5, prior_games=3)
+    plain, corrected = Model(replace(settings, total_correction=0)), Model(settings)
+    for game in _played(40):
+        plain.add(game)
+        corrected.add(game)
+    a = plain.project("euroleague", "2025-26", "Strong", "Weak")
+    b = corrected.project("euroleague", "2025-26", "Strong", "Weak")
+    assert b.total_shift == 0 and b.means == a.means  # no misses recorded yet: no correction
+    for game in _played(40)[:30]:  # 30 games each scoring 10 more than projected
+        louder = replace(game, home_points=game.home_points + 5, away_points=game.away_points + 5)
+        corrected.add(louder, replace(b, means=dict(b.means), total_shift=4.0))
+    expected = sum(corrected.total_misses) / len(corrected.total_misses) / 2
+    c = corrected.project("euroleague", "2025-26", "Strong", "Weak")
+    assert c.total_shift == pytest.approx(expected)
+    # The misses are measured before the shift: the 4.0 recorded on the projection is taken out again.
+    assert corrected.total_misses[-1] == pytest.approx(
+        _played(40)[29].home_points + _played(40)[29].away_points + 10 - (b.means[("game", "total")] - 4.0))
 
 
 def test_the_walk_only_knows_earlier_games():

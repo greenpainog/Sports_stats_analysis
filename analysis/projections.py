@@ -46,6 +46,8 @@ MIN_RESIDUALS = 60
 # Team-games used for the league averages (about a season of one league).
 LEAGUE_WINDOW = 400
 SHORT_REST_HOURS = 72
+TOTAL_CORRECTION_GAMES = 100  # the league's last games the total correction averages over
+MIN_TOTAL_MISSES = 20
 # Pseudo-games of "as expected" mixed into form averages, so one blowout can't swing them.
 FORM_SHRINK = 2
 VENUE_SHRINK = 4
@@ -63,6 +65,10 @@ class Settings:
     form_games: int = 5
     venue_weight: float = 0.0  # x the average miss of this season's games at the same venue (home/away)
     rest_penalty: float = 0.0  # points off the margin after a game less than SHORT_REST_HOURS ago
+    # Totals: the ratings ran 1-2 points low in most leagues and seasons (scoring rises, and last season's and
+    # league-average play are mixed in), so 75% Unders hit 73.6% and Overs 77.8%. Adding back this share of the
+    # league's average total miss over its last TOTAL_CORRECTION_GAMES games evened them (76.8% / 75.3%).
+    total_correction: float = 0.5
 
 
 DEFAULT_SETTINGS = Settings()
@@ -176,6 +182,7 @@ class Projection:
     sds: dict  # same keys -> standard deviation of past misses (None: too few yet)
     settings: Settings = DEFAULT_SETTINGS
     base_margin: float = 0.0  # the margin from the ratings alone, before form, venue form and rest
+    total_shift: float = 0.0  # points added to the total by the total correction (half to each team)
     form: dict = field(default_factory=dict)  # 'home'/'away' -> TeamForm
     suggestions: list = field(default_factory=list)  # Line, filled by suggest()
 
@@ -366,6 +373,7 @@ class Model:
         self.history = {}  # team_id -> [(season, possessions, points for, points against)]
         self.recent = deque(maxlen=LEAGUE_WINDOW // 2)  # Played, for the league averages
         self.residuals = {}  # (period, part) -> deque of actual - projected
+        self.total_misses = deque(maxlen=TOTAL_CORRECTION_GAMES)  # actual total - total before the correction
 
     def league(self):
         games = [g for g in self.recent]
@@ -424,6 +432,10 @@ class Model:
                 "away": self.form.team(away_id, "neutral" if neutral else "away", season, start_time, self.settings)}
         shift = (form["home"].adjustment - form["away"].adjustment) / 2  # moves the margin, not the total
         home_points, away_points = home_points + shift, away_points - shift
+        total_shift = 0.0
+        if self.settings.total_correction and len(self.total_misses) >= MIN_TOTAL_MISSES:
+            total_shift = self.settings.total_correction * sum(self.total_misses) / len(self.total_misses)
+        home_points, away_points = home_points + total_shift / 2, away_points + total_shift / 2
         means = {}
         for period in ("game", *league.shares):
             share = 1 if period == "game" else league.shares[period]
@@ -433,11 +445,14 @@ class Model:
         # Team points pool both teams' misses (home and away miss about the same).
         sds = {key: self.sd((key[0], "team") if key[1] in ("home", "away") else key) for key in means}
         return Projection(competition, season, home, away, league, neutral, poss, means, sds, self.settings,
-                          base_margin, form)
+                          base_margin, total_shift, form)
 
     def add(self, game, projection=None):
         """Record a played game; with its projection, the misses too."""
         if projection is not None:
+            # Measured before the correction, so the correction never feeds on itself.
+            self.total_misses.append(game.home_points + game.away_points
+                                     - (projection.means[("game", "total")] - projection.total_shift))
             actual = {"game": (game.home_points, game.away_points), **game.periods}
             for period, (h, a) in actual.items():
                 if (period, "total") not in projection.means:
