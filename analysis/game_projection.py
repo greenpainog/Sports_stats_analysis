@@ -14,7 +14,7 @@ from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_factors import game_factors
 from analysis.game_preview import _find_game, _meetings
 from analysis.odds import offers_for, price_lines
-from analysis.projections import (CONFIDENCE, OBVIOUS, PERIOD_NAMES, SHORT_REST_HOURS, load_all_games, models_before,
+from analysis.projections import (CONFIDENCE, OBVIOUS, PERIOD_NAMES, SHORT_REST_HOURS, TOTAL_CORRECTION_GAMES, load_all_games, models_before,
                                   suggest)
 from analysis.rankings import team_rankings
 from analysis.stat_query import COMPETITIONS, QueryError
@@ -88,6 +88,10 @@ def _method(projection):
          "Form, home/away form, rest and meetings (every league) are shown as context but don't move the "
          "numbers: in the backtest, adding them made older seasons' margins slightly worse, because the "
          "ratings already weigh recent games more."),
+        (f"Totals: the ratings lag when a league's scoring rises or falls, so {s.total_correction:.0%} of the "
+         f"league's average total miss over its last {TOTAL_CORRECTION_GAMES} games is added "
+         f"({projection.total_shift:+.1f} points here). In the backtest this evened out the 75% Overs and Unders."
+         if s.total_correction else "Totals come from the ratings alone."),
         "Halves and quarters use the league's share of points in them.",
         f"Each line's chance comes from how far off the model was in the league's earlier games. Lines "
         f"are suggested at {CONFIDENCE:.0%} or more; favourites above {OBVIOUS:.0%} get no winner pick.",

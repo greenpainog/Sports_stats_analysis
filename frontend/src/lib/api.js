@@ -126,6 +126,21 @@ export async function getPreview(competition, sourceGameId, signal) {
 }
 
 /**
+ * One game's projection (GET /previews/{competition}/{id}/projection), made from the games before tip-off.
+ * lines: optional { handicap, total }, a bookmaker's lines to check (handicap for the home team).
+ * Returns { projection }, { projection: null } when there is no such game, or { error } (also when there
+ * are no earlier games to project from).
+ */
+export async function getProjection(competition, sourceGameId, lines = {}, signal) {
+  const path = `/previews/${encodeURIComponent(competition)}/${encodeURIComponent(sourceGameId)}/projection`
+  const params = Object.fromEntries(Object.entries(lines).filter(([, v]) => v !== null && v !== undefined && v !== ''))
+  const { status, data } = await get(path, params, signal)
+  if (status === 404) return { projection: null }
+  if (status !== 200 || !data?.periods) return { error: failure(status, data) }
+  return { projection: data }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *

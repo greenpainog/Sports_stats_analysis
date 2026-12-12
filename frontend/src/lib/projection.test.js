@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest'
+import { leans, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance } from './projection.js'
+
+const line = (period, kind, side, value, price, probability) => ({
+  period, kind, side, line: value, price, probability, text: `${side} ${value ?? ''}`.trim(), implied: 1 / price, likely: false,
+})
+
+describe('numbers', () => {
+  it('normal distribution and win chance', () => {
+    expect(normalCdf(0)).toBeCloseTo(0.5, 6)
+    expect(normalCdf(1.2816)).toBeCloseTo(0.9, 3)
+    expect(normalCdf(-1.96)).toBeCloseTo(0.025, 3)
+    const chance = winChance({ margin: 4.3, margin_sd: 12.3 })
+    expect(chance.home).toBeCloseTo(0.637, 3)
+    expect(chance.home + chance.away).toBeCloseTo(1, 9)
+    expect(winChance({ margin: 4.3, margin_sd: null })).toBeNull()
+  })
+
+  it('formats', () => {
+    expect(percent(0.537)).toBe('54%')
+    expect(percent(null)).toBe('–')
+    expect(signed(4.3)).toBe('+4.3')
+    expect(signed(-4.3)).toBe('−4.3')
+    expect(range80(159.1, 17.3)).toBe('137–181')
+    expect(range80(159.1, null)).toBe('')
+  })
+})
+
+describe('markets', () => {
+  const lines = [
+    line('game', 'handicap', 'away', 5.5, 1.85, 0.54),
+    line('game', 'handicap', 'home', -5.5, 1.95, 0.46),
+    line('game', 'handicap', 'home', -9.5, 2.6, 0.3),
+    line('game', 'handicap', 'away', 9.5, 1.45, 0.7),
+    line('game', 'total', 'under', 162.5, 1.85, 0.578),
+    line('game', 'total', 'over', 162.5, 1.9, 0.422),
+    line('game', 'winner', 'away', null, 2.85, 0.363),
+    line('game', 'winner', 'home', null, 1.42, 0.637),
+    line('q1', 'total', 'over', 40.5, 1.87, null),
+    line('q1', 'total', 'under', 40.5, 1.87, null),
+    line('game', 'team_total', 'away_over', 77.5, 1.85, 0.49),
+    line('game', 'team_total', 'away_under', 77.5, 1.85, 0.51),
+  ]
+
+  it('pairs both sides of a handicap by the home line', () => {
+    expect(pairKey(lines[0])).toBe(pairKey(lines[1]))
+    expect(pairKey(lines[0])).not.toBe(pairKey(lines[2]))
+  })
+
+  it('groups, orders and marks the favoured side', () => {
+    const list = markets(lines, { home: 'Olympiacos', away: 'PAOK' })
+    expect(list.map((m) => m.title)).toEqual([
+      'Game · Winner', 'Game · Handicap', 'Game · Total points', 'Game · PAOK points', '1st quarter · Total points'])
+    const handicap = list[1]
+    expect(handicap.rows.map((r) => r.line)).toEqual([-9.5, -5.5])
+    expect(handicap.main.line).toBe(-5.5) // the closest prices
+    expect(handicap.main.sides.map((s) => s.price)).toEqual([1.95, 1.85]) // home first
+    expect(handicap.main.favoured).toBe(1) // the stats favour the away side, the underdog
+    const fair = handicap.main.sides.map((s) => s.fair)
+    expect(fair[0] + fair[1]).toBeCloseTo(1, 9)
+    expect(fair[1]).toBeCloseTo((1 / 1.85) / (1 / 1.85 + 1 / 1.95), 9)
+    const total = list[2]
+    expect(total.main.sides.map((s) => s.text)).toEqual(['over 162.5', 'under 162.5'])
+    expect(list[4].modelled).toBe(false)
+    expect(list[4].main.favoured).toBeNull()
+  })
+
+  it('leans: one per modelled market, with the edge over the bookmaker', () => {
+    const found = leans(markets(lines))
+    expect(found.map((l) => l.text)).toEqual(['home', 'away 5.5', 'under 162.5', 'away_under 77.5'])
+    const handicap = found[1]
+    expect(handicap.edge).toBeCloseTo(0.54 - handicap.fair, 9)
+    expect(handicap.underdog).toBe(true) // the away team getting 5.5 points
+    expect(found[0].underdog).toBe(false) // the shorter price to win
+    expect(found[2].underdog).toBe(false) // totals have no underdog
+    expect(leans(markets([line('game', 'winner', 'home', null, 2.1, 0.55), line('game', 'winner', 'away', null, 1.75, 0.45)]))[0].underdog).toBe(true)
+  })
+})
+
+describe('trackText', () => {
+  it('says how the backtest went', () => {
+    expect(trackText({ season: '2026-27', games: 42, winner_pct: 81, all_lines: { bets: 346, hit_pct: 78.3 } }))
+      .toBe('Tested on the 2026-27 games so far (42): lines it gave 75%+ hit 78.3% (346 lines); the team it favoured won 81%.')
+    expect(trackText(null)).toBe('')
+  })
+})
