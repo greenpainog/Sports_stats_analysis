@@ -6,8 +6,10 @@
      table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
      players here (lib/injuries.js).
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
+     Compare tab: every team stat for both teams side by side, by group, with a Per game /
+     Allowed switch (what each team does, or what its opponents do against it; lib/compare.js).
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
-     the address (?tab=away). -->
+     the address (?tab=away, ?tab=compare). -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -27,12 +29,13 @@ import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
 import { leagueName } from '../lib/stats.js'
+import { compareGroups } from '../lib/compare.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed(() => (['away', 'home'].includes(route.query.tab) ? route.query.tab : 'preview'))
+const tab = computed(() => (['away', 'home', 'compare'].includes(route.query.tab) ? route.query.tab : 'preview'))
 const mode = ref('season')  // the team tabs' switch: 'season' or 'versus'
 
 const loading = ref(true)
@@ -78,6 +81,8 @@ const heads = computed(() => {
 const info = computed(() => (preview.value ? gameInfo(preview.value) : []))
 const leaders = computed(() => (preview.value ? leaderRows(preview.value) : []))
 const stats = computed(() => (preview.value ? teamStatRows(preview.value) : []))
+const compareView = ref('own') // the Compare tab's switch: 'own' or 'allowed'
+const compared = computed(() => (preview.value ? compareGroups(preview.value, compareView.value) : []))
 const last = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
   games: lastGameRows(preview.value[side]) })) : []))
 const meetings = computed(() => (preview.value ? headToHead(preview.value) : { rows: [], summary: '' }))
@@ -93,8 +98,9 @@ const day = computed(() => (preview.value ? new Date(preview.value.start_time).t
   weekday: 'short', day: 'numeric', month: 'short' }) : ''))
 
 // The team tab shown, and the other team (for "Career vs").
-const shown = computed(() => (preview.value && tab.value !== 'preview' ? preview.value[tab.value] : null))
-const opponent = computed(() => (preview.value && tab.value !== 'preview'
+const teamTab = computed(() => ['home', 'away'].includes(tab.value))
+const shown = computed(() => (preview.value && teamTab.value ? preview.value[tab.value] : null))
+const opponent = computed(() => (preview.value && teamTab.value
   ? preview.value[tab.value === 'home' ? 'away' : 'home'] : null))
 const roster = computed(() => (shown.value ? previewRoster(shown.value, mode.value) : []))
 const teamLeaders = computed(() => {
@@ -205,6 +211,7 @@ function openPlayer(id) {
         <button type="button" :class="{ active: tab === 'preview' }" @click="setTab('preview')">Preview</button>
         <button v-for="h in heads" :key="h.side" type="button" class="team-tab" :class="{ active: tab === h.side }"
                 @click="setTab(h.side)">{{ h.team.name }}</button>
+        <button type="button" :class="{ active: tab === 'compare' }" @click="setTab('compare')">Compare</button>
       </nav>
 
       <!-- Preview -->
@@ -350,6 +357,40 @@ function openPlayer(id) {
               </ol>
             </section>
           </div>
+        </div>
+      </template>
+
+      <!-- Compare -->
+      <template v-else-if="tab === 'compare'">
+        <div class="compare-top">
+          <div class="switch" role="group" aria-label="Stats">
+            <button type="button" :class="{ active: compareView === 'own' }" @click="compareView = 'own'">Per game</button>
+            <button type="button" :class="{ active: compareView === 'allowed' }" @click="compareView = 'allowed'">Allowed</button>
+          </div>
+          <p class="muted small">{{ compareView === 'own'
+            ? `What each team does per game, ${preview.season}, all phases. Rank among ${preview.team_count} teams, 1st = best (pace: fastest).`
+            : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}</p>
+        </div>
+        <p v-if="!compared.length" class="muted">No team stats for this season yet.</p>
+        <div class="compare-grid">
+          <section v-for="g in compared" :key="g.title" class="card versus">
+            <div class="versus-head">
+              <span class="team-cell"><TeamBadge :team="preview[order[0]].team" :size="22" /></span>
+              <h2>{{ g.title }}</h2>
+              <span class="team-cell right"><TeamBadge :team="preview[order[1]].team" :size="22" /></span>
+            </div>
+            <div v-for="r in g.rows" :key="r.stat" class="stat-row">
+              <span class="cell first">
+                <span class="value" :class="{ best: r.better === order[0] }">{{ r[order[0]].value }}</span>
+                <span class="rank small" :class="r[order[0]].tone">{{ r[order[0]].rank }}</span>
+              </span>
+              <span class="stat-label">{{ r.label }}</span>
+              <span class="cell second">
+                <span class="rank small" :class="r[order[1]].tone">{{ r[order[1]].rank }}</span>
+                <span class="value" :class="{ best: r.better === order[1] }">{{ r[order[1]].value }}</span>
+              </span>
+            </div>
+          </section>
         </div>
       </template>
 
@@ -529,6 +570,12 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .status.questionable { color: #b45309; }
 .status.probable, .status.available { color: var(--win); }
 .status.listed { color: var(--muted); }
+
+/* Compare tab */
+.compare-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+.compare-top p { margin: 0; flex: 1 1 320px; }
+.compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .compare-grid { grid-template-columns: 1fr; } }
 
 /* Team tabs */
 .team-leaders { padding: 14px 16px; background: var(--accent); color: var(--surface); border-color: var(--accent); }
