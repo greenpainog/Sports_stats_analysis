@@ -28,14 +28,16 @@ LEAGUE = {code: name for name, code in COMPETITIONS.items()}
 PHASES = ("regular_season", "play_in", "playoffs", "final_four")  # how far a season went, in order
 
 # The stats tab. Box-score stats get the opponents' numbers too; advanced ones are the team's own.
-BOX_STATS = ("points", "total_rebounds", "offensive_rebounds", "defensive_rebounds", "assists", "steals",
-             "blocks", "turnovers", "fouls_committed", "fg_pct", "fg2_pct", "fg3_pct", "ft_pct",
-             "fg3_attempted", "ft_attempted", "pir")
-ADVANCED_STATS = ("pace", "off_rating", "def_rating", "net_rating", "efg_pct", "ts_pct", "tov_pct", "oreb_pct",
-                  "ast_to")
+BOX_STATS = ("points", "fastbreak_points", "paint_points", "second_chance_points", "points_off_turnovers",
+             "fg2_made", "fg2_attempted", "fg2_pct", "fg3_made", "fg3_attempted", "fg3_pct", "ft_made",
+             "ft_attempted", "ft_pct", "fg_pct", "total_rebounds", "offensive_rebounds", "defensive_rebounds",
+             "assists", "turnovers", "steals", "blocks", "blocks_against", "fouls_committed", "fouls_received",
+             "pir")
+ADVANCED_STATS = ("pace", "off_rating", "def_rating", "net_rating", "efg_pct", "ts_pct", "ft_rate", "tov_pct",
+                  "oreb_pct", "dreb_pct", "ast_to")
 # Where less is better for the team's own number; for what opponents did, less is better except these.
-OWN_LOWER_IS_BETTER = {"turnovers", "fouls_committed", "tov_pct", "def_rating"}
-OPPONENT_HIGHER_IS_BETTER = {"turnovers", "fouls_committed"}
+OWN_LOWER_IS_BETTER = {"turnovers", "fouls_committed", "blocks_against", "tov_pct", "def_rating"}
+OPPONENT_HIGHER_IS_BETTER = {"turnovers", "fouls_committed", "blocks_against"}
 # Each game's team line, for the schedule and splits.
 GAME_STATS = ("points", "total_rebounds", "offensive_rebounds", "assists", "steals", "blocks", "turnovers",
               "fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted", "pir")

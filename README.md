@@ -350,6 +350,10 @@ streak, home team first. The tabs are:
 - **One tab per team**: its leaders (PPG, RPG, APG, PIR) and roster, with a **Season / Career vs
   <opponent>** switch. Career vs shows each player's loaded games against the other team, for any
   club and in every league. Injured players are marked.
+- **Compare**: every team stat for both teams side by side, in groups (scoring, shooting,
+  rebounding, ball control, defense, fouls, overall), each with its league rank and the better
+  number marked. A **Per game / Allowed** switch shows what each team does, or what its
+  opponents do against it (points allowed, fouls drawn by opponents, ...).
 
 The injury report is **per Basketnews**: each team has an **Injury report** button that opens its
 table of Basketnews's EuroLeague injury report (`...html#panathinaikos`) in a small window, in one

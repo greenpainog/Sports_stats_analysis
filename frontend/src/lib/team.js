@@ -12,7 +12,7 @@ const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric',
 export const PHASE_NAMES = {
   regular_season: 'Regular season', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four',
 }
-const PERCENT = new Set(['fg_pct', 'fg2_pct', 'fg3_pct', 'ft_pct', 'efg_pct', 'ts_pct', 'tov_pct', 'oreb_pct'])
+const PERCENT = new Set(['fg_pct', 'fg2_pct', 'fg3_pct', 'ft_pct', 'efg_pct', 'ts_pct', 'tov_pct', 'oreb_pct', 'dreb_pct'])
 const SIGNED = new Set(['net_rating'])
 
 /** 1 -> "1st", 2 -> "2nd", 13 -> "13th", 22 -> "22nd". */
@@ -28,7 +28,7 @@ export function statValue(stat, value) {
   if (value === null || value === undefined) return '–'
   if (PERCENT.has(stat)) return `${formatAverage(value)}%`
   if (SIGNED.has(stat)) return signed(value)
-  return stat === 'ast_to' ? value.toFixed(2) : formatAverage(value)
+  return stat === 'ast_to' || stat === 'ft_rate' ? value.toFixed(2) : formatAverage(value)
 }
 
 // Neither good nor bad: rank 1 is just the highest (pace: the fastest).

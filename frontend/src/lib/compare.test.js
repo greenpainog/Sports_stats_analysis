@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest'
+import { COMPARE_GROUPS, compareGroups } from './compare.js'
+
+const line = (stat, value, rank, opponent = null, opponentRank = null) =>
+  ({ stat, value, rank, opponent, opponent_rank: opponentRank })
+
+const preview = {
+  team_count: 20,
+  home: { stats: [
+    line('points', 88.4, 2, 80.1, 5), line('paint_points', 36.9, 9, 34.2, 6), line('fg3_pct', 38.21, 3, 34.0, 4),
+    line('blocks_against', 2.3, 6, 2.4, 13), line('pace', 72.1, 4), line('ast_to', 1.456, 1),
+  ] },
+  away: { stats: [
+    line('points', 84.0, 10, 78.2, 1), line('fg3_pct', 35.0, 12, 36.1, 15),
+    line('blocks_against', 3.1, 18, 3.0, 2), line('pace', 70.5, 15), line('ast_to', 1.2, 9),
+  ] },
+}
+
+describe('the Compare tab', () => {
+  it("lists each team's own numbers by group, marking the better one", () => {
+    const groups = compareGroups(preview)
+    expect(groups.map((g) => g.title)).toEqual(['Scoring', 'Shooting', 'Ball control', 'Defense', 'Overall'])
+    const [points, paint] = groups[0].rows
+    expect(points).toEqual({
+      stat: 'points', label: 'Points', better: 'home',
+      home: { value: '88.4', rank: '2nd', tone: 'top' }, away: { value: '84.0', rank: '10th', tone: '' },
+    })
+    expect(paint.away).toEqual({ value: '–', rank: '', tone: '' }) // the away team has no such stat
+    expect(paint.better).toBeNull()
+    const rows = Object.fromEntries(groups.flatMap((g) => g.rows).map((r) => [r.stat, r]))
+    expect(rows.fg3_pct.home.value).toBe('38.2%')
+    expect(rows.ast_to.home.value).toBe('1.46')
+    expect(rows.blocks_against.better).toBe('home') // fewer shots blocked is better
+    expect(rows.pace.better).toBeNull() // neither good nor bad
+  })
+
+  it('shows what opponents did in the Allowed view, box-score stats only', () => {
+    const groups = compareGroups(preview, 'allowed')
+    const rows = Object.fromEntries(groups.flatMap((g) => g.rows).map((r) => [r.stat, r]))
+    expect(rows.points.home.value).toBe('80.1')
+    expect(rows.points.better).toBe('away') // allowed fewer: ranked 1st
+    expect(rows.blocks_against.label).toBe('Opponent shots blocked') // ones the team blocked
+    expect(rows.blocks_against.better).toBe('away')
+    expect(rows.pace).toBeUndefined()
+    expect(rows.ast_to).toBeUndefined()
+  })
+
+  it('covers every stat the team page sends', () => {
+    const stats = COMPARE_GROUPS.flatMap((g) => g.rows.map(([stat]) => stat))
+    expect(new Set(stats).size).toBe(stats.length)
+    expect(stats).toHaveLength(37)
+  })
+})
