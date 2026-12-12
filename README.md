@@ -382,6 +382,43 @@ use only and come out before any public release. To see them, add `VITE_SHOW_IMA
 Euroleague's and esake's own servers, see [REFERENCE.md](docs/REFERENCE.md)), and the browser loads
 it from there; a picture that fails to load falls back to initials.
 
+## Game projections (suggestions)
+
+`GET /previews/{league}/{id}/projection` gives each upcoming game's projected points (each team,
+the total, the margin, halves and quarters in the Euroleague and EuroCup) and **suggested lines**.
+Each line is the boldest one the model gives 75% or more, e.g. "Over 150.5 points" or "Aris +5.5".
+They are suggestions, not value bets: the goal is lines the stats back, not beating the odds.
+Favourites above 90% get no winner pick (the 1.09 kind of bet).
+
+- **Method** (also in the response): each team's points scored and allowed per 100 possessions
+  and its possessions per game, from **earlier games only**. Recent games count more, last season's
+  less, and a few games of league-average play are mixed in so small samples can't swing it.
+  Expected points = (own attack + the other team's defence - league average) x expected
+  possessions, plus the league's home edge. A line's chance comes from the spread of the model's
+  own past misses in that league.
+- **Reasons:** every line lists its projection with an 80% range, both teams' ratings, and the
+  **edges** behind it (`analysis/edges.py`): stats where one team's attack meets a defence that
+  lets exactly that through, with league ranks and games, e.g. "Aris 3-point % 35.9% (3rd best of
+  14), Kolossos allows 38.7% (2nd worst)". Edges use this season's loaded games.
+- **A bookmaker's line, both sides:** `?handicap=6.5` (the home team's line) and `?total=158.5`
+  give each side's chance, e.g. "Kolossos Rhodes +6.5: 60%, Aris Thessaloniki -6.5: 40%". That's the
+  real question: which side of the bookmaker's line the stats favour.
+- **Context** (every league): each team's record and average margin at this venue this season, its
+  last 5 games with how far it beat or missed the model's expectation, short rest (a game under 72
+  hours before, e.g. a EuroCup game on Wednesday), and the last meetings. All leagues are walked
+  together in date order, so a midweek EuroCup loss counts for Saturday's Greek league game.
+  In the backtest, letting form, home/away form or rest move the numbers made older seasons'
+  margins slightly worse (the ratings already weigh recent games more), so they are context, not
+  weights (`--tune-form` re-checks this).
+- **Backtest** (`python -m eval.backtest_projections`, `--tune` to re-pick the settings on older
+  seasons): every game projected from the games before it. In every league and season the 75%
+  lines hit 75-78% of the time, so the probabilities are honest. The model misses a team's points
+  by about 8.5-9 on average, slightly better than season averages (and the margin by about 10).
+  The newest season's record comes with every projection (`track_record`).
+- **Odds:** not yet. Stoiximan and bet365 block automated access, and Superbet's terms allow odds
+  for personal use only, so the app doesn't fetch them. Next: a one-click "send these odds" bookmark
+  on a bookmaker's page you have open, kept on your machine only.
+
 ## What you can ask
 
 - **Filters:**

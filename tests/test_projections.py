@@ -1,0 +1,224 @@
+"""Game projections: the math, the walk (earlier games only), the suggested lines and the endpoint.
+
+The hand-made league has four teams playing each other many times. Strong scores
+about 92 and allows about 70; Weak the opposite; the other two are in between. A
+seeded random wobble gives the model misses to measure. Every game has the same
+box-score shape, so about 75.8 possessions a game.
+"""
+import random
+
+import pytest
+from fastapi.testclient import TestClient
+
+import analysis.projections as projections
+import database.db as db
+from analysis.projections import (Model, Played, Settings, _above, half_point_above, half_point_below,
+                                  model_before, suggest, walk)
+from api.main import app
+from database.repositories import save_game_bundle
+from database.schema import create_tables
+
+TEAMS = {"Strong": (92, 70), "Upper": (84, 80), "Lower": (80, 84), "Weak": (70, 92)}  # scores, allows
+BOX = {"fg2_attempted": 40, "fg3_attempted": 25, "offensive_rebounds": 10, "turnovers": 12, "ft_attempted": 20}
+
+
+def _schedule(rounds=8, seed=1):
+    """(day, home, away, home points, away points, quarters) for a few double round robins."""
+    rng = random.Random(seed)
+    names, games, day = list(TEAMS), [], 0
+    for _ in range(rounds):
+        for home in names:
+            for away in names:
+                if home == away:
+                    continue
+                day += 1
+                h = round((TEAMS[home][0] + TEAMS[away][1]) / 2 + 3 + rng.gauss(0, 6))
+                a = round((TEAMS[away][0] + TEAMS[home][1]) / 2 - 3 + rng.gauss(0, 6))
+                games.append((day, home, away, h, a))
+    return games
+
+
+def _bundle(i, day, home, away, h, a):
+    def stats(side, points):
+        quarters = [points // 4] * 3 + [points - 3 * (points // 4)]
+        rows = [{"entity_type": "team", "team": side, "stat_name": k, "stat_value": v} for k, v in BOX.items()]
+        rows.append({"entity_type": "team", "team": side, "stat_name": "points", "stat_value": points})
+        rows += [{"entity_type": "team", "team": side, "stat_name": "points", "stat_value": q, "period": f"q{n}"}
+                 for n, q in enumerate(quarters, 1)]
+        return rows
+
+    season = "2025-26" if day <= 48 else "2026-27"
+    return {
+        "source": "test", "source_game_id": f"P{i}",
+        "competition": {"name": "EuroLeague", "source_competition_id": "E"}, "season": {"name": season},
+        "home_team": {"name": home, "source_team_id": home}, "away_team": {"name": away, "source_team_id": away},
+        "start_time": f"2025-{1 + day // 28:02d}-{1 + day % 28:02d}T19:00:00Z",
+        "home_score": h, "away_score": a, "phase": "regular_season", "is_neutral_venue": False,
+        "stats": stats("home", h) + stats("away", a),
+    }
+
+
+@pytest.fixture
+def league(tmp_path, monkeypatch):
+    original = db.DATABASE_FILE
+    db.DATABASE_FILE = str(tmp_path / "projections.db")
+    create_tables()
+    for i, game in enumerate(_schedule()):
+        save_game_bundle(_bundle(i, *game))
+    monkeypatch.setattr(projections, "MIN_RESIDUALS", 20)
+    yield
+    db.DATABASE_FILE = original
+
+
+# --- The math ----------------------------------------------------------------
+
+def test_line_probabilities_and_half_points():
+    assert _above(80, 10, 80) == pytest.approx(0.5)
+    assert _above(80, 10, 70) == pytest.approx(0.8413, abs=1e-4)  # one sd below
+    assert half_point_below(78.3) == 77.5 and half_point_below(78.6) == 78.5 and half_point_below(79.0) == 78.5
+    assert half_point_above(91.2) == 91.5 and half_point_above(91.6) == 92.5
+
+
+def _played(n=60, seed=2):
+    games = []
+    for i, (day, home, away, h, a) in enumerate(_schedule(seed=seed)[:n]):
+        games.append(Played(i, "2025-26", f"2025-01-01T{day:05d}", home, away, False, h, a, 75.8, {}))
+    return games
+
+
+def test_the_better_team_is_favoured_and_the_home_team_gets_the_edge():
+    model = Model(Settings(half_life=12, previous_season_weight=0.5, prior_games=3))
+    for game in _played():
+        model.add(game)
+    p = model.project("euroleague", "2025-26", "Strong", "Weak")
+    assert p.means[("game", "home")] > 85 and p.means[("game", "away")] < 77
+    flipped = model.project("euroleague", "2025-26", "Weak", "Strong")
+    assert p.means[("game", "margin")] > -flipped.means[("game", "margin")]  # home edge both ways
+    assert p.league.home_edge > 0
+    assert ("game", "total") in p.means and p.sds[("game", "total")] is None  # no misses recorded yet
+
+
+def test_the_walk_only_knows_earlier_games():
+    games = _played()
+    for model, game, projection in walk("euroleague", games):
+        if game.game_id == 40:
+            seen = projection.means
+            break
+    model = model_before("euroleague", before=games[40].start_time, games=games)
+    again = model.project("euroleague", "2025-26", games[40].home_id, games[40].away_id)
+    assert again.means == seen  # the same as on the day: later games changed nothing
+
+
+def test_suggested_lines_are_at_least_75_percent_and_signed_per_team():
+    model = Model()
+    for game in _played(120):
+        model.add(game, model.project("euroleague", game.season, game.home_id, game.away_id))
+    p = model.project("euroleague", "2025-26", "Strong", "Weak")  # 120 games: enough misses for every spread
+    lines = suggest(p)
+    assert lines and all(line.probability >= 0.75 - 1e-9 for line in lines)
+    kinds = {(line.kind, line.side) for line in lines if line.period == "game"}
+    assert {("total", "over"), ("total", "under"), ("team_total", "home_over"), ("handicap", "away")} <= kinds
+    strong = next(line for line in lines if line.kind == "handicap" and line.side == "home" and line.period == "game")
+    weak = next(line for line in lines if line.kind == "handicap" and line.side == "away" and line.period == "game")
+    assert strong.mean == pytest.approx(-weak.mean) and strong.mean > 0
+    assert strong.line < 0 < weak.line  # Strong gives points, Weak gets them
+    winner = [line for line in lines if line.kind == "winner"]
+    assert all(line.probability <= projections.OBVIOUS for line in winner)  # no 1.09-type picks
+
+
+# --- The endpoint ------------------------------------------------------------
+
+def test_projection_endpoint(league):
+    client = TestClient(app)
+    response = client.get("/previews/euroleague/P90/projection")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["home"]["team"]["name"] == "Lower" and body["away"]["team"]["name"] == "Strong"
+    game = body["periods"][0]
+    assert game["period"] == "game" and game["margin"] < 0  # Strong wins even away
+    assert {p["period"] for p in body["periods"]} >= {"first_half", "q4"}
+    assert body["suggestions"] and all(s["probability"] >= 0.75 - 1e-9 for s in body["suggestions"])
+    assert all(s["reasons"] and "projection" in s["reasons"][0] for s in body["suggestions"])
+    assert any("Strong" in s["text"] for s in body["suggestions"])
+    assert body["method"] and "earlier games only" in body["method"][0]
+    assert client.get("/previews/euroleague/NOPE/projection").status_code == 404
+
+
+def test_the_backtest_measures_the_lines(league):
+    from eval.backtest_projections import backtest
+
+    seasons = backtest("euroleague", Settings(12, 0.5, 3))
+    assert seasons and all(s["games"] > 0 for s in seasons.values())
+    newest = seasons[max(seasons)]
+    assert newest["all_lines"]["bets"] > 0 and 0 <= newest["all_lines"]["hit_pct"] <= 100
+    assert newest["team_points"] > 0 and "base_team_points" in newest
+
+
+def test_edges_show_where_an_attack_meets_a_soft_defence(league):
+    from analysis.edges import team_edges
+    from database.aliases import resolve_team
+
+    strong, weak = resolve_team("Strong").id, resolve_team("Weak").id
+    edges = team_edges("euroleague", "2026-27", strong, weak)
+    assert edges and edges[0].strength > 0 and {e.stat for e in edges} >= {"points", "off_rating"}
+    assert "Strong" in edges[0].text and "1st best of 4" in edges[0].text and "Weak allows" in edges[0].text
+    weaknesses = team_edges("euroleague", "2026-27", weak, strong)
+    assert weaknesses and all(e.strength < 0 for e in weaknesses)
+    assert "only" in weaknesses[0].text and "1st best" in weaknesses[0].text  # Strong allows the fewest
+
+
+# --- Form, venue form, rest and bookmaker lines --------------------------------
+
+def _iso(day, hour=19):
+    return f"2025-{1 + day // 28:02d}-{1 + day % 28:02d}T{hour:02d}:00:00Z"
+
+
+def _two_leagues():
+    """A league of the four teams, plus a second league where Weak plays one midweek game."""
+    league = [Played(i, "2025-26", _iso(day), home, away, False, h, a, 75.8, {})
+              for i, (day, home, away, h, a) in enumerate(_schedule(rounds=4))]
+    last_day = max(day for day, *_ in _schedule(rounds=4))
+    cup = [Played(999, "2025-26", _iso(1), "Other", "Another", False, 80, 80, 75.8, {}),  # a league's first game
+           Played(1000, "2025-26", _iso(last_day + 1), "Other", "Weak", False, 100, 60, 75.8, {})]  # has no projection
+    return {"greek_league": league, "eurocup": cup}, last_day + 2
+
+
+def test_form_counts_every_league_and_short_rest():
+    from analysis.projections import models_before
+
+    games, next_day = _two_leagues()
+    models = models_before(games_by_competition=games)
+    p = models["greek_league"].project("greek_league", "2025-26", "Strong", "Weak", start_time=_iso(next_day, 14))
+    weak = p.form["away"]
+    assert weak.recent[0].opponent_id == "Other" and weak.recent[0].margin == -40  # the cup game counts
+    assert weak.rest_hours == pytest.approx(19)  # 19:00 the day before -> 14:00
+    assert weak.venue == "away" and all(g.venue == "away" for g in weak.venue_games)
+    assert p.form["home"].adjustment == 0  # weights are 0 by default: context only
+
+
+def test_form_weights_move_the_margin_not_the_total():
+    from dataclasses import replace
+
+    from analysis.projections import LEAGUE_SETTINGS, models_before
+
+    games, next_day = _two_leagues()
+    plain = models_before(games_by_competition=games)["greek_league"]
+    weighted = {c: replace(LEAGUE_SETTINGS[c], form_weight=0.5, rest_penalty=3) for c in games}
+    tilted = models_before(settings_by_competition=weighted, games_by_competition=games)["greek_league"]
+    a = plain.project("greek_league", "2025-26", "Strong", "Weak", start_time=_iso(next_day, 14))
+    b = tilted.project("greek_league", "2025-26", "Strong", "Weak", start_time=_iso(next_day, 14))
+    assert b.form["away"].adjustment < 0  # Weak: a 40-point loss the day before, on short rest
+    assert b.means[("game", "margin")] > a.means[("game", "margin")]
+    assert b.means[("game", "total")] == pytest.approx(a.means[("game", "total")])
+
+
+def test_a_bookmaker_line_gets_both_sides(league):
+    body = TestClient(app).get("/previews/euroleague/P90/projection", params={"handicap": 6.5, "total": 150.5}).json()
+    handicap, total = body["line_checks"]
+    assert [s["text"] for s in handicap["sides"]] == ["Lower +6.5", "Strong -6.5"]
+    assert sum(s["probability"] for s in handicap["sides"]) == pytest.approx(1, abs=0.002)
+    assert handicap["favoured"].startswith("The stats favour ")
+    assert [s["text"] for s in total["sides"]] == ["Over 150.5", "Under 150.5"]
+    assert any(line.startswith("Lower at home this season") for line in body["context"])
+    assert any("meetings" in line for line in body["context"])
+    assert any("don't move the numbers" in m for m in body["method"])
