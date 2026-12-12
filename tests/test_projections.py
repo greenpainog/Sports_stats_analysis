@@ -221,4 +221,5 @@ def test_a_bookmaker_line_gets_both_sides(league):
     assert [s["text"] for s in total["sides"]] == ["Over 150.5", "Under 150.5"]
     assert any(line.startswith("Lower at home this season") for line in body["context"])
     assert any("meetings" in line for line in body["context"])
+    assert set(body["factors"]) == {"home", "away"} and body["factors"]["home"][0].startswith("Lower: ")
     assert any("don't move the numbers" in m for m in body["method"])

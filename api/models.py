@@ -1169,6 +1169,11 @@ class GameProjectionResponse(BaseModel):
         "For each market the boldest line the model gives 75% or more, with its reasons. Not value bets."))
     line_checks: list[LineCheckResponse] = Field(description=(
         "A bookmaker's lines (the handicap and total query parameters): each side's chance by the model."))
+    factors: dict[str, list[str]] = Field(description=(
+        "'home'/'away': this week's picture for each team, from games before tip-off: games in the last 7 and 14 "
+        "days, form in this league alone (for teams in two competitions), rotation depth and Greek players' "
+        "minutes next to its other competition and the league average, heaviest minutes, and the latest injury "
+        "report. Reasons to read next to a line, not weights in the model."))
     offers: list[ProjectionOffer] = Field(description=(
         "Odds sent from a bookmaker's page with the bookmark (kept on this PC only), each next to the model's chance."))
     context: list[str] = Field(description=(

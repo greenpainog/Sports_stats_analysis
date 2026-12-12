@@ -508,7 +508,7 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
         offers=[ProjectionOffer(bookmaker=BOOKMAKER_NAMES.get(o.bookmaker, o.bookmaker), fetched_at=o.fetched_at,
                                 source_url=o.source_url, lines=[PricedLineResponse(**vars(line)) for line in lines])
                 for o, lines in found.offers],
-        context=found.context, method=found.method, track_record=found.track_record)
+        factors=found.factors, context=found.context, method=found.method, track_record=found.track_record)
 
 
 @app.post("/odds/page", response_model=OddsPageResponse,

@@ -410,6 +410,17 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   In the backtest, letting form, home/away form or rest move the numbers made older seasons'
   margins slightly worse (the ratings already weigh recent games more), so they are context, not
   weights (`--tune-form` re-checks this).
+- **This week's picture** (`factors`, `analysis/game_factors.py`): a Euroleague or EuroCup club in the
+  Greek league is often not the team its ratings describe. It plays twice a week, the GBL rule on Greek
+  players shortens its rotation, and absences hit harder. So for each team, from games before tip-off:
+  - games in the last 7 and 14 days (every league), and the game just before;
+  - its record and last margins in this league alone (for teams in two competitions);
+  - rotation: players with 10+ minutes, the top 7's share of the minutes and (GBL) Greek players' share,
+    in its last 5 games of this league, next to its other competition and the league average;
+  - its heaviest minutes over the last 14 days;
+  - the latest injury report (never guessed from missed games).
+
+  These are reasons to read next to a line, not weights in the model.
 - **Backtest** (`python -m eval.backtest_projections`, `--tune` to re-pick the settings on older
   seasons): every game projected from the games before it. In every league and season the 75%
   lines hit 75-78% of the time, so the probabilities are honest. The model misses a team's points
