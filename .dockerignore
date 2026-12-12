@@ -8,4 +8,8 @@ legacy/
 eval/results/
 __pycache__/
 *.pyc
-frontend/
+# The web app is built inside the image: its sources go in, never local installs, builds or
+# frontend/.env.local (it can turn photos on or hold a key).
+frontend/node_modules/
+frontend/dist/
+frontend/.env*

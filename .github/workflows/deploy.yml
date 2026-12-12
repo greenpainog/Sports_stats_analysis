@@ -20,6 +20,8 @@ on:
       - "database/**"
       - "ingestion/**"
       - "llm/**"
+      - "frontend/**"
+      - ".dockerignore"
       - "Dockerfile"
       - "requirements.txt"
   workflow_dispatch:  # the "Run workflow" button (works from main only)
