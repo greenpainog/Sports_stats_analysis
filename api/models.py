@@ -1120,6 +1120,41 @@ class LineCheckResponse(BaseModel):
     favoured: str = Field(examples=["The stats favour Kolossos Rhodes +6.5 (62%)."])
 
 
+class PricedLineResponse(BaseModel):
+    period: str
+    kind: Literal["winner", "handicap", "total", "team_total"]
+    side: str
+    line: Optional[float]
+    price: float = Field(description="Decimal odds.")
+    text: str = Field(examples=["Kolossos Rhodes +7.5"])
+    probability: Optional[float] = Field(description="The model's chance it wins, 0-1 (null: spread not known yet).")
+    implied: float = Field(description="1 / price: the bookmaker's chance, its margin included.")
+    likely: bool = Field(description="The model gives it 75% or more, and the price isn't an obvious one (1.15+).")
+
+
+class ProjectionOffer(BaseModel):
+    bookmaker: str = Field(examples=["Stoiximan"])
+    fetched_at: str
+    source_url: str
+    lines: list[PricedLineResponse] = Field(description="Most likely first.")
+
+
+class OddsPageRequest(BaseModel):
+    url: str = Field(max_length=1000, examples=["https://www.stoiximan.gr/apodoseis/kolossos-aris/0000/"],
+                     description="The bookmaker page's address (Stoiximan, Superbet or bet365).")
+    text: str = Field(min_length=1, max_length=400000, description="The page's text.")
+
+
+class OddsPageResponse(BaseModel):
+    status: Literal["stored", "saved"] = Field(description=(
+        "stored: odds read and kept for the game; saved: the page was only saved (no reader yet, or no odds read)."))
+    message: str
+    bookmaker: str
+    competition: Optional[str] = None
+    source_game_id: Optional[str] = None
+    prices: int = 0
+
+
 class GameProjectionResponse(BaseModel):
     """A suggestion, not a promise: see method and track_record."""
     competition: Competition
@@ -1134,6 +1169,8 @@ class GameProjectionResponse(BaseModel):
         "For each market the boldest line the model gives 75% or more, with its reasons. Not value bets."))
     line_checks: list[LineCheckResponse] = Field(description=(
         "A bookmaker's lines (the handicap and total query parameters): each side's chance by the model."))
+    offers: list[ProjectionOffer] = Field(description=(
+        "Odds sent from a bookmaker's page with the bookmark (kept on this PC only), each next to the model's chance."))
     context: list[str] = Field(description=(
         "Each team's record at this venue and its last games (every league), short rest, and the last meetings."))
     method: list[str]

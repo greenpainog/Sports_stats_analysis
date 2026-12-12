@@ -86,6 +86,10 @@ from api.models import (
     GamePreviewResponse,
     GameProjectionResponse,
     LineCheckResponse,
+    OddsPageRequest,
+    OddsPageResponse,
+    PricedLineResponse,
+    ProjectionOffer,
     LineCheckSide,
     GameShot,
     PlayerGameResponse,
@@ -112,6 +116,7 @@ from analysis.injuries import SOURCE_NAMES, clear_team, store_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
+from analysis.odds import BOOKMAKER_NAMES, OddsError, store_page
 from analysis.player_game import player_game
 from analysis.teams import team_page
 from analysis.schedule import games_between
@@ -500,7 +505,34 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
         line_checks=[LineCheckResponse(kind=c.kind, line=c.line, favoured=c.favoured,
                                        sides=[LineCheckSide(text=t, probability=p) for t, p in c.sides])
                      for c in found.line_checks],
+        offers=[ProjectionOffer(bookmaker=BOOKMAKER_NAMES.get(o.bookmaker, o.bookmaker), fetched_at=o.fetched_at,
+                                source_url=o.source_url, lines=[PricedLineResponse(**vars(line)) for line in lines])
+                for o, lines in found.offers],
         context=found.context, method=found.method, track_record=found.track_record)
+
+
+@app.post("/odds/page", response_model=OddsPageResponse,
+          responses={400: {"model": ErrorResponse, "description": "Not a bookmaker's page, or no game of ours fits"},
+                     403: {"model": ErrorResponse, "description": "On Azure: odds are kept on the user's PC only"}})
+def store_odds_page(request: OddsPageRequest):
+    """A bookmaker's game page, sent by the "Odds to GreenStats" bookmark from the user's own browser.
+
+    The app never fetches a bookmaker. The page is saved as it came under data/raw/odds/, then (once
+    that bookmaker has a reader) its odds are matched to our game by the two team names and the date
+    and kept in data/odds/odds.db, which is never uploaded. They then appear in the game's projection
+    (`offers`), each price next to the model's chance. Refused on Azure (where SPORTS_API_KEY is set).
+    """
+    if os.environ.get(API_KEY_SETTING):
+        raise HTTPException(status_code=403, detail="Odds are kept on your PC only: use the app on your PC.")
+    try:
+        result = store_page(request.url, request.text)
+    except OddsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    offer = result.offer
+    return OddsPageResponse(status=result.status, message=result.message, bookmaker=result.bookmaker,
+                            competition=offer.competition if offer else None,
+                            source_game_id=offer.source_game_id if offer else None,
+                            prices=len(offer.prices) if offer else 0)
 
 
 @app.get(

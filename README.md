@@ -419,6 +419,30 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   for personal use only, so the app doesn't fetch them. Next: a one-click "send these odds" bookmark
   on a bookmaker's page you have open, kept on your machine only.
 
+## Bookmakers' odds (on your PC only)
+
+Stoiximan and bet365 block scripts (403), so GreenStats never fetches a bookmaker. You open a
+game's page in your own browser and click the **Odds to GreenStats** bookmark (set it up at
+`/odds/import`: drag the button to your bookmarks bar). The bookmark opens `/odds/import` and hands
+it the page's text with `postMessage`; the page accepts it only from a Stoiximan, Superbet or bet365
+window. If the bookmaker's site cuts the link between the windows, a shorter text goes in the
+address's #fragment instead. Then `POST /odds/page`:
+
+- saves the page as it came under `data/raw/odds/<bookmaker>/` (readers are built from these copies);
+- once that bookmaker has a reader (`analysis/odds.py`, `READERS`), matches the page to our game by
+  the two team names (Greek names are transliterated: Κολοσσός Ρόδου -> kolossos rodou) and the date,
+  and keeps its odds in `data/odds/odds.db`, replacing that bookmaker's older odds for the game.
+
+The game's projection then lists them under `offers`: each price with the model's chance, the
+bookmaker's (1 / price), most likely first. `likely` marks the ones the model gives 75% or more,
+except obvious prices under 1.15.
+
+Odds are for you alone: `data/odds/` is a file of its own that the deploy never uploads, and
+`POST /odds/page` refuses to run where `SPORTS_API_KEY` is set (Azure).
+
+**Status:** no reader yet. The first saved Stoiximan page is what the Stoiximan reader will be
+written from.
+
 ## What you can ask
 
 - **Filters:**
