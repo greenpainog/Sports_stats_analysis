@@ -1142,7 +1142,7 @@ class ProjectionOffer(BaseModel):
 class OddsPageRequest(BaseModel):
     url: str = Field(max_length=1000, examples=["https://www.stoiximan.gr/apodoseis/kolossos-aris/0000/"],
                      description="The bookmaker page's address (Stoiximan, Superbet or bet365).")
-    text: str = Field(min_length=1, max_length=400000, description="The page's text.")
+    text: str = Field(min_length=1, max_length=2000000, description="The page's text (or, from Stoiximan, its event data as JSON).")
 
 
 class OddsPageResponse(BaseModel):

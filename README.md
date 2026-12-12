@@ -440,8 +440,19 @@ except obvious prices under 1.15.
 Odds are for you alone: `data/odds/` is a file of its own that the deploy never uploads, and
 `POST /odds/page` refuses to run where `SPORTS_API_KEY` is set (Azure).
 
-**Status:** no reader yet. The first saved Stoiximan page is what the Stoiximan reader will be
-written from.
+**Stoiximan** has a reader (`read_stoiximan`). Its game pages keep every market in the page's own data
+(`window["initial_state"]`), so the bookmark sends that instead of the visible text. It reads
+the winner, the handicaps, the totals and the team totals with every alternative line, for the game,
+the 1st half and the 1st quarter, keyed on Stoiximan's market codes (`STOIXIMAN_MARKETS`). Player
+props, the 3-way result and other specials are skipped. Reload the page before clicking: the data is
+from when the page loaded.
+
+A page saved with **Ctrl+S** works too:
+
+    python -m analysis.odds "C:\Users\you\Downloads\Ολυμπιακός - ΠΑΟΚ Μπάσκετ Αποδόσεις _ Stoiximan.html"
+
+Halves and quarters get no model chance in the Greek league (no quarter scores there). Superbet and
+bet365 have no reader yet: their pages are only saved.
 
 ## What you can ask
 

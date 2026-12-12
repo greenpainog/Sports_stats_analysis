@@ -18,6 +18,7 @@ describe('odds bookmark', () => {
     expect(code).toContain('"http://localhost:5173/odds/import"')
     expect(code).toContain(`slice(0,${MAX_TEXT})`)
     expect(code).toContain(`slice(0,${HASH_TEXT})`)
+    expect(code).toContain("JSON.stringify({stoiximan_event:ev})")  // Stoiximan: the page's own data
     // The page's text goes only to our own origin.
     expect(code).toContain('w.postMessage({greenstats:\'odds\',u:u,t:t},"http://localhost:5173")')
   })

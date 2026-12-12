@@ -10,6 +10,7 @@ deploy never uploads, and the API refuses to take odds where it runs on Azure.
 """
 
 import difflib
+import json
 import re
 import sqlite3
 import unicodedata
@@ -321,8 +322,109 @@ def offers_for(competition, source_game_id, odds_db=None):
 
 # --- Reading pages ----------------------------------------------------------------
 
+# Stoiximan's market type codes -> (period, kind, team for a team total). Read from a saved
+# Olympiacos - PAOK page (2026-12-12). Codes not listed (3-way result, half/full time, margin bands,
+# overtime, player props, ...) are skipped.
+STOIXIMAN_MARKETS = {
+    "H2HT": ("game", "winner", None),  # Νικητής (overtime included)
+    "FHOT": ("game", "handicap", None),  # Χάντικαπ
+    "FTPO": ("game", "total", None),  # Πόντοι
+    "OUHO": ("game", "team_total", "home"),  # Πόντοι <home team>
+    "OUAO": ("game", "team_total", "away"),
+    "1DNB": ("first_half", "winner", None),  # 1ο Ημίχρονο - Νικητής
+    "FAHT": ("first_half", "handicap", None),
+    "OUH1": ("first_half", "total", None),
+    "FH1H": ("first_half", "team_total", "home"),
+    "FH1A": ("first_half", "team_total", "away"),
+    "T1DN": ("q1", "winner", None),  # 1η Περίοδος - Νικητής
+    "FT1H": ("q1", "handicap", None),
+    "FP1O": ("q1", "total", None),
+}
+_OVER = ("over", "πάνω")
+_UNDER = ("under", "κάτω")
+
+
+def _stoiximan_event(text):
+    """The page's event data: from the bookmark ('{"stoiximan_event": ...}') or a saved page's HTML."""
+    text = (text or "").lstrip()
+    try:
+        if text.startswith("{"):
+            data = json.loads(text)
+            return data.get("stoiximan_event") if isinstance(data, dict) else None
+        marker = text.find('window["initial_state"]')
+        if marker < 0:
+            return None
+        start = text.index("=", marker) + 1
+        state, _end = json.JSONDecoder().raw_decode(text[start:].lstrip())
+        return state["data"]["event"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _selections(market):
+    yield from market.get("selections") or []
+    for row in (market.get("tableLayout") or {}).get("rows") or []:
+        for group in row.get("groupSelections") or []:
+            yield from group.get("selections") or []
+
+
+def _team_side(selection, teams):
+    """'home'/'away' for a selection named after a team ('ΠΑΟΚ +5.5'), else None."""
+    team_id = str(selection.get("teamId") or "")
+    for side, (pid, name) in teams.items():
+        if team_id and team_id == pid:
+            return side
+    name = (selection.get("name") or "").strip()
+    # The longer name first, in case one team's name starts with the other's.
+    for side, (_pid, team) in sorted(teams.items(), key=lambda t: -len(t[1][1])):
+        if name == team or name.startswith(team + " "):
+            return side
+    return None
+
+
+def read_stoiximan(text):
+    """A Stoiximan game page -> ParsedPage, or None when it isn't one."""
+    event = _stoiximan_event(text)
+    if not event or len(event.get("participants") or []) != 2:
+        return None
+    home, away = event["participants"]
+    teams = {"home": (str(home.get("id")), home["name"]), "away": (str(away.get("id")), away["name"])}
+    start = event.get("startTime")
+    start_time = (datetime.fromtimestamp(start / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                  if isinstance(start, (int, float)) else None)
+    markets = list(event.get("markets") or []) + list((event.get("sixPackLayout") or {}).get("columns") or [])
+    prices, seen = [], set()
+    for market in markets:
+        known = STOIXIMAN_MARKETS.get(market.get("type"))
+        if known is None:
+            continue
+        period, kind, team = known
+        for sel in _selections(market):
+            price, line = sel.get("price"), sel.get("handicap")
+            if not isinstance(price, (int, float)) or price <= 1:
+                continue
+            name = (sel.get("name") or "").strip().lower()
+            if kind in ("winner", "handicap"):
+                side = _team_side(sel, teams)
+                if side is None:
+                    continue
+                line = None if kind == "winner" else float(line)
+                if (period, kind, side, line) not in seen:  # the top box repeats the main lines
+                    seen.add((period, kind, side, line))
+                    prices.append(Price(period, kind, side, line, float(price)))
+            else:
+                direction = "over" if name.startswith(_OVER) else "under" if name.startswith(_UNDER) else None
+                if direction is None or line is None:
+                    continue
+                side = direction if kind == "total" else f"{team}_{direction}"
+                if (period, kind, side, float(line)) not in seen:
+                    seen.add((period, kind, side, float(line)))
+                    prices.append(Price(period, kind, side, float(line), float(price)))
+    return ParsedPage(home["name"], away["name"], start_time, prices)
+
+
 # bookmaker -> function(text) -> ParsedPage. A reader is written from a saved page of that bookmaker.
-READERS = {}
+READERS = {"stoiximan": read_stoiximan}
 
 
 def store_page(url, text, now=None, raw_dir=None, odds_db=None, conn=None):
@@ -373,3 +475,39 @@ def price_lines(projection, names, prices, confidence=CONFIDENCE):
                                 round(1 / p.price, 3), likely))
     return sorted(lines, key=lambda line: -(line.probability or 0))
 
+
+
+# --- Saved pages (Ctrl+S) ----------------------------------------------------------
+
+def page_url(html):
+    """A saved page's own address (from its schema.org data or canonical link), or None."""
+    for pattern in (r'"@type":"SportsEvent".*?"url":"(https://[^"]+)"', r'<link rel="canonical" href="(https://[^"]+)"'):
+        found = re.search(pattern, html, re.S)
+        if found:
+            return found.group(1)
+    return None
+
+
+def main(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Store the odds of bookmaker pages saved with Ctrl+S.")
+    parser.add_argument("pages", nargs="+", help="saved .html files")
+    args = parser.parse_args(argv)
+    for path in args.pages:
+        html = Path(path).read_text(encoding="utf-8", errors="replace")
+        url = page_url(html)
+        if url is None:
+            print(f"{path}: no page address found in it; not a saved bookmaker page?")
+            continue
+        try:
+            result = store_page(url, html)
+        except OddsError as exc:
+            print(f"{path}: {exc}")
+            continue
+        where = f" -> {result.offer.competition} {result.offer.source_game_id}" if result.offer else ""
+        print(f"{path}: {result.message}{where}")
+
+
+if __name__ == "__main__":
+    main()

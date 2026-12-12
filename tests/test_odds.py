@@ -101,3 +101,61 @@ def test_odds_are_refused_on_azure(local_odds, monkeypatch):
                                     headers={"X-API-Key": "secret"})
     assert response.status_code == 403
     assert not (local_odds / "raw").exists()
+
+
+# --- The Stoiximan reader ------------------------------------------------------
+# A made-up event in the shape of Stoiximan's page data (window["initial_state"].data.event),
+# as seen on a saved Olympiacos - PAOK page: the top box repeats the main lines, the market
+# list holds every alternative line in table rows, and unknown markets are skipped.
+
+def _sel(name, price, handicap=0.0, team_id=None):
+    return {"id": name, "name": name, "price": price, "handicap": handicap,
+            **({"teamId": team_id} if team_id else {})}
+
+
+STOIXIMAN_EVENT = {
+    "participants": [{"name": "Ολυμπιακός", "id": "1"}, {"name": "ΠΑΟΚ", "id": "2"}],
+    "startTime": 1797159600000,  # 2026-12-13T11:00:00Z
+    "sixPackLayout": {"columns": [
+        {"type": "H2HT", "selections": [_sel("Ολυμπιακός", 1.42, team_id="1"), _sel("ΠΑΟΚ", 2.85, team_id="2")]},
+        {"type": "FHOT", "selections": [_sel("Ολυμπιακός -5.5", 1.88, -5.5, "1"), _sel("ΠΑΟΚ +5.5", 1.85, 5.5, "2")]},
+        {"type": "FTPO", "selections": [_sel("Over 162.5", 1.9, 162.5), _sel("Under 162.5", 1.85, 162.5)]},
+    ]},
+    "markets": [
+        {"type": "FHOT", "selections": [], "tableLayout": {"rows": [
+            {"groupSelections": [{"selections": [_sel("Ολυμπιακός -5.5", 1.88, -5.5), _sel("ΠΑΟΚ +5.5", 1.85, 5.5)]}]},
+            {"groupSelections": [{"selections": [_sel("Ολυμπιακός -20.5", 7.0, -20.5),
+                                                 _sel("ΠΑΟΚ +20.5", 1.06, 20.5)]}]}]}},
+        {"type": "OUAO", "selections": [_sel("Over 78.5", 1.85, 78.5), _sel("Under 78.5", 1.83, 78.5)]},
+        {"type": "FAHT", "selections": [_sel("Ολυμπιακός -8.5", 3.05, -8.5), _sel("ΠΑΟΚ +8.5", 1.3, 8.5)]},
+        {"type": "ARD1", "selections": [_sel("Ισοπαλία", 10.75)]},  # 3-way result: skipped
+        {"type": "PLNP", "selections": [_sel("20+", 2.07)]},  # a player's points: skipped
+    ],
+}
+
+
+def test_the_stoiximan_reader():
+    import json
+
+    from analysis.odds import page_url, read_stoiximan
+
+    page = read_stoiximan(json.dumps({"stoiximan_event": STOIXIMAN_EVENT}))  # what the bookmark sends
+    assert (page.home_name, page.away_name, page.start_time) == ("Ολυμπιακός", "ΠΑΟΚ", "2026-12-13T11:00:00Z")
+    got = {(p.period, p.kind, p.side, p.line): p.price for p in page.prices}
+    assert got == {
+        ("game", "winner", "home", None): 1.42, ("game", "winner", "away", None): 2.85,
+        ("game", "handicap", "home", -5.5): 1.88, ("game", "handicap", "away", 5.5): 1.85,  # once, not twice
+        ("game", "handicap", "home", -20.5): 7.0, ("game", "handicap", "away", 20.5): 1.06,
+        ("game", "total", "over", 162.5): 1.9, ("game", "total", "under", 162.5): 1.85,
+        ("game", "team_total", "away_over", 78.5): 1.85, ("game", "team_total", "away_under", 78.5): 1.83,
+        ("first_half", "handicap", "home", -8.5): 3.05, ("first_half", "handicap", "away", 8.5): 1.3,
+    }
+
+    # A page saved with Ctrl+S: the same data inside the HTML, and its own address.
+    url = "https://www.stoiximan.gr/apodoseis/olybiakos-paok/96809677/"
+    html = ('<html><script type="application/ld+json">{"@context":"http://schema.org","@type":"SportsEvent",'
+            f'"name":"Ολυμπιακός - ΠΑΟΚ","url":"{url}"}}</script>'
+            f'<script>window["initial_state"] = {json.dumps({"data": {"event": STOIXIMAN_EVENT}})}</script></html>')
+    assert len(read_stoiximan(html).prices) == len(page.prices)
+    assert page_url(html) == url
+    assert read_stoiximan("just some text") is None
