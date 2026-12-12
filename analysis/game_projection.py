@@ -12,6 +12,7 @@ from pathlib import Path
 
 from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_preview import _find_game, _meetings
+from analysis.odds import offers_for, price_lines
 from analysis.projections import (CONFIDENCE, OBVIOUS, PERIOD_NAMES, SHORT_REST_HOURS, load_all_games, models_before,
                                   suggest)
 from analysis.rankings import team_rankings
@@ -64,6 +65,7 @@ class GameProjection:
     track_record: dict | None  # the backtest's newest season for this league, if run
     context: list = field(default_factory=list)  # venue form, last games, rest, meetings, as sentences
     line_checks: list = field(default_factory=list)  # LineCheck for lines the caller gave
+    offers: list = field(default_factory=list)  # (Offer, [PricedLine]) per bookmaker with stored odds
 
 
 def _method(projection):
@@ -287,4 +289,6 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
     return GameProjection(competition, season, source_game_id, game["start_time"], home_id, away_id,
                           {home_id: names["home"], away_id: names["away"]}, projection, suggestions, edges,
                           _method(projection), _track_record(competition),
-                          _context(projection, names, all_names, meetings, home_id), checks)
+                          _context(projection, names, all_names, meetings, home_id), checks,
+                          [(offer, price_lines(projection, names, offer.prices, confidence))
+                           for offer in offers_for(competition, source_game_id)])
