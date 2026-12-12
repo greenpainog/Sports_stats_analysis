@@ -154,6 +154,13 @@ export async function sendInjuryReport(competition, season, text, sourceUrl, sig
   return { result: data }
 }
 
+/** A bookmaker's page the odds bookmark sent (POST /odds/page). Returns { result } or { error }. */
+export async function sendOddsPage(url, text, signal) {
+  const { status, data } = await post('/odds/page', { url, text }, signal)
+  if (status !== 200 || !data?.status) return { error: failure(status, data) }
+  return { result: data }
+}
+
 /** Forget one team's stored injuries (DELETE /injuries/teams/{id}). Returns {} or { error }. */
 export async function clearInjuries(teamId, signal) {
   const response = await fetch(`/api/injuries/teams/${encodeURIComponent(teamId)}`, { method: 'DELETE', signal })

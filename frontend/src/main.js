@@ -14,6 +14,7 @@ const router = createRouter({
     { path: '/player/:id', name: 'player', component: () => import('./views/PlayerView.vue'), props: true },
     { path: '/preview/:league/:id', name: 'preview', component: () => import('./views/PreviewView.vue'), props: true },
     { path: '/injuries/import', name: 'injury-import', component: () => import('./views/InjuryImportView.vue') },
+    { path: '/odds/import', name: 'odds-import', component: () => import('./views/OddsImportView.vue') },
     { path: '/team/:id', name: 'team', component: () => import('./views/TeamView.vue'), props: true },
     { path: '/examples', name: 'examples', component: () => import('./views/ExamplesView.vue') },
     { path: '/:rest(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue') },
