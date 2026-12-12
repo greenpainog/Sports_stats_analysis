@@ -2,7 +2,8 @@
      Header: both teams with record, last 10 and streak; the tip-off (or final score) between.
      Preview tab: season leaders and team stats (the better number marked) on the left; the table
      with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
-     Under the team stats, the injury report: what the user pasted (POST /injuries), per team.
+     Under the team stats, the injury report per team, per Basketnews: the Update button opens the
+     report in a new tab, where the "Send to GreenStats" bookmark sends it back (lib/injuries.js).
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
      the address (?tab=away). -->
@@ -13,10 +14,11 @@ import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
-import { clearInjuries, getPreview, pasteInjuries } from '../lib/api.js'
+import { clearInjuries, getPreview } from '../lib/api.js'
+import { CONTEXT_KEY, RESULT_KEY, bookmarklet, reportUrl } from '../lib/injuries.js'
 import {
-  gameInfo, headToHead, headerSide, injuriesUpdated, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
-  pasteSummary, previewRoster, teamStatRows,
+  gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows, previewRoster,
+  reportSource, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
@@ -98,44 +100,42 @@ const teamLeaders = computed(() => {
   return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: l.value.toFixed(1) }))
 })
 
-// The injury report: each team's stored list, and the paste box.
+// The injury report: each team's stored list (per Basketnews), and the Update flow.
 const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
-  rows: injuryRows(preview.value[side]), updated: injuriesUpdated(preview.value[side]) })) : []))
+  rows: injuryRows(preview.value[side]), source: reportSource(preview.value[side]) })) : []))
 const marks = computed(() => (shown.value ? injuryByPlayer(shown.value) : new Map()))
-const pasting = ref(false)
-const pasteText = ref('')
-const pasteBusy = ref(false)
-const pasteResult = ref(null)
-const pasteError = ref(null)
+const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
+const bookmark = bookmarklet(window.location.origin)
+const lastImport = ref(null) // { summary, ambiguous, unmatched } from the import tab
+const injuryError = ref(null)
 
-/** Load the preview again without the loading note (after a paste or a clear). */
+/** Load the preview again without the loading note (after an update or a clear). */
 async function refresh() {
   const result = await getPreview(props.league, props.id)
   if (result.preview) preview.value = result.preview
 }
-async function submitPaste() {
-  pasteBusy.value = true
-  pasteError.value = null
-  try {
-    const { result, error: failed } = await pasteInjuries(preview.value.competition, preview.value.season, pasteText.value)
-    if (failed) {
-      pasteError.value = failed
-      return
-    }
-    pasteResult.value = { summary: pasteSummary(result), ambiguous: result.ambiguous, unmatched: result.unmatched }
-    pasteText.value = ''
-    pasting.value = false
-    await refresh()
-  } catch (err) {
-    pasteError.value = String(err)
-  } finally {
-    pasteBusy.value = false
-  }
+/** Before opening Basketnews: which league and season the report is for, and the way back. */
+function startUpdate() {
+  localStorage.setItem(CONTEXT_KEY, JSON.stringify({
+    competition: preview.value.competition, season: preview.value.season, back: route.fullPath,
+  }))
 }
+// The import tab (another tab of this app) leaves its result in localStorage: reload then.
+function onStorage(event) {
+  if (event.key !== RESULT_KEY || !event.newValue) return
+  try {
+    lastImport.value = JSON.parse(event.newValue)
+  } catch {
+    lastImport.value = null
+  }
+  refresh()
+}
+window.addEventListener('storage', onStorage)
+onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
 async function clearTeam(team) {
-  pasteError.value = null
+  injuryError.value = null
   const { error: failed } = await clearInjuries(team.id)
-  if (failed) pasteError.value = failed
+  if (failed) injuryError.value = failed
   else await refresh()
 }
 
@@ -236,31 +236,31 @@ function openPlayer(id) {
 
             <section class="card injuries">
               <div class="injury-head">
-                <h2>Injury report</h2>
-                <button type="button" class="pill-button" :aria-expanded="pasting" @click="pasting = !pasting">
-                  {{ pasting ? 'Cancel' : 'Paste report' }}
-                </button>
+                <h2>Injury report <span class="muted small">per Basketnews</span></h2>
+                <a :href="reportLink" target="_blank" rel="noopener" class="pill-button" @click="startUpdate">
+                  Update from Basketnews
+                </a>
               </div>
-              <form v-if="pasting" class="paste" @submit.prevent="submitPaste">
-                <label for="injury-text" class="muted small">
-                  Copy an injury report (basketnews, the Euroleague's, a club's post) and paste it here.
-                  Each team it mentions gets its list replaced; a team heading ("Olympiacos") helps with surnames.
-                </label>
-                <textarea id="injury-text" v-model="pasteText" rows="8" maxlength="20000"
-                          placeholder="Olympiacos&#10;Sasha Vezenkov (calf) - out&#10;Fournier (knee): questionable"></textarea>
-                <button type="submit" class="pill-button primary" :disabled="pasteBusy || !pasteText.trim()">
-                  {{ pasteBusy ? 'Reading…' : 'Read report' }}
-                </button>
-              </form>
-              <p v-if="pasteError" class="error small">{{ pasteError }}</p>
-              <div v-if="pasteResult" class="paste-result small">
-                <p>{{ pasteResult.summary }}</p>
-                <p v-for="a in pasteResult.ambiguous" :key="a.line" class="muted">
-                  Not stored: "{{ a.line }}" could be {{ a.names.join(' or ') }}. Add the first name or a team heading.
+              <details class="how">
+                <summary class="muted small">How to update</summary>
+                <ol class="steps small">
+                  <li>Once: drag this button to your bookmarks bar:
+                    <a :href="bookmark" class="bookmark" title="Drag me to your bookmarks bar" @click.prevent>Send to GreenStats</a>
+                  </li>
+                  <li>Click <strong>Update from Basketnews</strong>. The report opens in a new tab.</li>
+                  <li>On that page, click the <strong>Send to GreenStats</strong> bookmark. The report comes back here
+                    (its tab closes by itself). To send only part of a page, select it first.</li>
+                </ol>
+              </details>
+              <p v-if="injuryError" class="error small">{{ injuryError }}</p>
+              <div v-if="lastImport" class="paste-result small">
+                <p>{{ lastImport.summary }}</p>
+                <p v-for="a in lastImport.ambiguous" :key="a.line" class="muted">
+                  Not stored: "{{ a.line }}" could be {{ a.names.join(' or ') }}.
                 </p>
-                <details v-if="pasteResult.unmatched.length">
-                  <summary class="muted">{{ pasteResult.unmatched.length }} line{{ pasteResult.unmatched.length === 1 ? '' : 's' }} with no player found</summary>
-                  <ul class="unmatched"><li v-for="(line, i) in pasteResult.unmatched" :key="i" class="muted">{{ line }}</li></ul>
+                <details v-if="lastImport.unmatched.length">
+                  <summary class="muted">{{ lastImport.unmatched.length }} line{{ lastImport.unmatched.length === 1 ? '' : 's' }} with no player found</summary>
+                  <ul class="unmatched"><li v-for="(line, i) in lastImport.unmatched" :key="i" class="muted">{{ line }}</li></ul>
                 </details>
               </div>
               <div class="injury-grid">
@@ -277,12 +277,13 @@ function openPlayer(id) {
                       <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
                     </li>
                   </ul>
-                  <p v-if="t.updated" class="muted small updated">
-                    {{ t.updated }} · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
+                  <p v-if="t.source" class="muted small updated">
+                    <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
+                    · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
                   </p>
                 </div>
               </div>
-              <p class="muted small injury-foot">From reports you paste here; nothing is fetched. Check the time before relying on it.</p>
+              <p class="muted small injury-foot">Per Basketnews, sent from your browser; the app never fetches it. Check the time before relying on it.</p>
             </section>
           </div>
 
@@ -480,14 +481,15 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
   color: var(--text); cursor: pointer; font-size: 13px;
 }
 .pill-button:hover:not(:disabled) { border-color: var(--accent); }
-.pill-button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; align-self: flex-start; }
-.pill-button:disabled { opacity: 0.5; cursor: default; }
-.paste { display: flex; flex-direction: column; gap: 8px; }
-.paste textarea {
-  width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 13px; padding: 8px 10px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text);
+.pill-button { text-decoration: none; }
+.how summary { cursor: pointer; }
+.steps { list-style: decimal; margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.bookmark {
+  display: inline-block; margin-left: 4px; padding: 2px 10px; border-radius: 999px; background: var(--accent);
+  color: var(--surface); font-weight: 600; text-decoration: none; cursor: grab;
 }
-.paste textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.source-link { color: inherit; }
+.source-link:hover { color: var(--accent); }
 .paste-result p { margin: 0 0 4px; }
 .unmatched { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }
 .injury-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }

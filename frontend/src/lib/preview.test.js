@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  better, gameInfo, headerSide, headToHead, injuriesUpdated, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
-  pasteSummary, previewRoster, teamStatRows, titleCase,
+  better, gameInfo, headerSide, headToHead, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
+  previewRoster, reportSource, reportSummary, teamStatRows, titleCase,
 } from './preview.js'
 
 const named = (id, name) => ({ id, name, image: null })
@@ -123,9 +123,9 @@ describe('injury report', () => {
     players: [player(30, 'Sasha Vezenkov', averages(15, 19.8), null)],
     injuries: [
       { player: named(30, 'Sasha Vezenkov'), team_id: 14, status: 'out', note: 'Vezenkov (calf) - out',
-        reported_at: '2026-12-12T08:00:00Z' },
+        reported_at: '2026-12-12T08:00:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-1.html' },
       { player: named(33, 'New Signing'), team_id: 14, status: 'listed', note: 'New Signing (knee)',
-        reported_at: '2026-12-12T09:30:00Z' },
+        reported_at: '2026-12-12T09:30:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-212393-euroleague-injury-report-updated.html' },
     ],
   })
 
@@ -139,9 +139,11 @@ describe('injury report', () => {
     expect(injuryRows(team(2, 'Panathinaikos'))).toEqual([])  // no injuries field at all
   })
 
-  it('says when the newest line was pasted', () => {
-    expect(injuriesUpdated(injured)).toMatch(/^Pasted 12 Dec, \d\d:\d\d$/)
-    expect(injuriesUpdated(team(2, 'Panathinaikos', { injuries: [] }))).toBe('')
+  it('names the source and time of the newest report', () => {
+    const source = reportSource(injured)
+    expect(source.text).toMatch(/^per Basketnews · 12 Dec, \d\d:\d\d$/)
+    expect(source.url).toBe('https://basketnews.com/news-212393-euroleague-injury-report-updated.html')
+    expect(reportSource(team(2, 'Panathinaikos', { injuries: [] }))).toBeNull()
   })
 
   it('marks roster players by id', () => {
@@ -149,11 +151,11 @@ describe('injury report', () => {
     expect(injuryByPlayer(injured).has(31)).toBe(false)
   })
 
-  it('sums up a paste', () => {
-    expect(pasteSummary({ injuries: [{}, {}], teams: [named(14, 'Olympiacos'), named(2, 'Panathinaikos')] }))
-      .toBe('2 players stored; the list of Olympiacos and Panathinaikos replaced.')
-    expect(pasteSummary({ injuries: [], teams: [named(14, 'Olympiacos')] }))
-      .toBe('0 players stored; the list of Olympiacos replaced.')
-    expect(pasteSummary({ injuries: [], teams: [] })).toBe('No player or team from this league found in the text.')
+  it('sums up a report', () => {
+    expect(reportSummary({ injuries: [{}, {}], teams: [named(14, 'Olympiacos'), named(2, 'Panathinaikos')] }))
+      .toBe('Updated from Basketnews: 2 players for Olympiacos and Panathinaikos.')
+    expect(reportSummary({ injuries: [], teams: [named(14, 'Olympiacos')] }))
+      .toBe('Updated from Basketnews: 0 players for Olympiacos.')
+    expect(reportSummary({ injuries: [], teams: [] })).toBe('No player or team from this league found in the report.')
   })
 })

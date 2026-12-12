@@ -1005,8 +1005,10 @@ class Injury(BaseModel):
     player: Named
     team_id: int
     status: InjuryStatus = Field(description="listed: on the report, with no status word found.")
-    note: str = Field(description="The report's line, as pasted.")
-    reported_at: str = Field(description="When it was pasted, ISO 8601 UTC.")
+    note: str = Field(description="The report's line.")
+    reported_at: str = Field(description="When the report was sent to the app, ISO 8601 UTC.")
+    source: str = Field(description="Who wrote the report, as shown: 'Basketnews' (\"per Basketnews\").")
+    source_url: str = Field(description="The report's article.")
 
 
 class PreviewTeam(BaseModel):
@@ -1021,7 +1023,7 @@ class PreviewTeam(BaseModel):
     leaders: list[PreviewLeader] = Field(description=(
         "Best per-game points, rebounds, assists and PIR among players with at least half of the team's games."))
     players: list[PreviewPlayer] = Field(description="Everyone who played for it this season, most points first.")
-    injuries: list[Injury] = Field(description="From the injury reports pasted with POST /injuries, worst first.")
+    injuries: list[Injury] = Field(description="From the Basketnews reports sent with POST /injuries, worst first.")
 
 
 class PreviewMeeting(BaseModel):
@@ -1059,8 +1061,11 @@ class GamePreviewResponse(BaseModel):
 class InjuryReportRequest(BaseModel):
     competition: Literal["euroleague", "eurocup", "greek_league"] = Field(
         description="Whose players to look for (this season's and last season's).")
-    season: str = Field(pattern=r"^\d{4}-\d{2}$", examples=["2026-27"])
-    text: str = Field(min_length=1, max_length=20000, description="The report, pasted as text.")
+    season: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}$", examples=["2026-27"],
+                                  description="Default: the league's newest loaded season.")
+    text: str = Field(min_length=1, max_length=50000, description="The report's text.")
+    source_url: str = Field(max_length=500, examples=["https://basketnews.com/news-212393-euroleague-injury-report-updated.html"],
+                            description="The article's address; only https://basketnews.com is accepted.")
 
 
 class AmbiguousLine(BaseModel):

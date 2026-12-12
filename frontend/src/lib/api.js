@@ -145,11 +145,11 @@ export async function search(question, signal) {
 }
 
 /**
- * Store the injuries in a report the user pasted (POST /injuries).
- * Returns { result } ({ injuries, teams, ambiguous, unmatched }) or { error }.
+ * Store the injuries in a Basketnews report sent by the bookmark (POST /injuries).
+ * season: null for the league's newest. Returns { result } ({ injuries, teams, ambiguous, unmatched }) or { error }.
  */
-export async function pasteInjuries(competition, season, text, signal) {
-  const { status, data } = await post('/injuries', { competition, season, text }, signal)
+export async function sendInjuryReport(competition, season, text, sourceUrl, signal) {
+  const { status, data } = await post('/injuries', { competition, season, text, source_url: sourceUrl }, signal)
   if (status !== 200 || !data?.injuries) return { error: failure(status, data) }
   return { result: data }
 }

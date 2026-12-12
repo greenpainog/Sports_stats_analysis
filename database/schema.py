@@ -52,11 +52,12 @@ PLAYERS_ADDED_COLUMNS = {
 }
 
 
-# Who is injured, from an injury report the user pasted on a game preview
-# (analysis/injuries.py). One row per player, in every league he plays in; a new
-# paste replaces the rows of each team it mentions. status: 'out', 'doubtful',
-# 'questionable', 'probable', 'available' or 'listed' (on the report, no status
-# word found). note: the report's line, as pasted. reported_at: ISO UTC.
+# Who is injured, from an injury report the user sent from Basketnews (the
+# "Send to GreenStats" bookmark, analysis/injuries.py). One row per player, in
+# every league he plays in; a new report replaces the rows of each team it
+# mentions. status: 'out', 'doubtful', 'questionable', 'probable', 'available'
+# or 'listed' (on the report, no status word found). note: the report's line.
+# source: who wrote it ('basketnews'); source_url: the article. reported_at: ISO UTC.
 INJURIES_TABLE_SQL = """
     CREATE TABLE IF NOT EXISTS injuries (
         player_id INTEGER PRIMARY KEY,
@@ -64,6 +65,8 @@ INJURIES_TABLE_SQL = """
         status TEXT NOT NULL,
         note TEXT NOT NULL,
         reported_at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        source_url TEXT NOT NULL,
         FOREIGN KEY (player_id) REFERENCES players(id),
         FOREIGN KEY (team_id) REFERENCES teams(id)
     )

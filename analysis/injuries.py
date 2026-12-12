@@ -1,8 +1,9 @@
-"""Injury reports pasted by the user: read the text, match it to players, store it.
+"""Injury reports from Basketnews: read the article's text, match it to players, store it.
 
-No site is fetched: basketnews blocks scripts, so the user copies a report
-(basketnews, the Euroleague's, a club's tweet) and pastes it on a game preview.
-The text is read line by line:
+The app never fetches Basketnews itself: its Cloudflare check blocks scripts. The
+user opens the report in their own browser and clicks the "Send to GreenStats"
+bookmark, which hands the article's text and address to the app (the frontend's
+/injuries/import page, then POST /injuries). The text is read line by line:
 
 - a line that starts with a team's name ("Olympiacos:") sets the team for the
   lines below it, until the next team;
@@ -14,13 +15,14 @@ The text is read line by line:
   word anywhere the player is 'listed': on the report, status unknown.
 
 Candidates are the players of this league in this season or the one before,
-each at the team of his latest game here. A new paste
+each at the team of his latest game here. A new report
 replaces the stored injuries of every team it mentions, so a player who is no
 longer on that team's list is no longer shown as injured.
 """
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from analysis.stat_query import COMPETITIONS, QueryError
 from database.aliases import normalize_name, player_name_variants
@@ -28,7 +30,10 @@ from database.db import get_connection
 from database.schema import INJURIES_TABLE_SQL
 
 STATUSES = ("out", "doubtful", "questionable", "probable", "available", "listed")
-MAX_TEXT = 20000  # characters in one paste
+MAX_TEXT = 50000  # characters in one report
+# Where reports may come from: host -> (source id, name shown, "per Basketnews").
+SOURCES = {"basketnews.com": ("basketnews", "Basketnews")}
+SOURCE_NAMES = {source: name for source, name in SOURCES.values()}
 MAX_NOTE = 200  # characters of the report's line kept as the note
 MIN_SURNAME = 3  # shorter surnames ("Ho") are only found with the first name
 MIN_TEAM_ALIAS = 4  # shorter team names ("PAO") only count at the start of a line
@@ -56,11 +61,13 @@ class Injury:
     status: str
     note: str
     reported_at: str
+    source: str = "basketnews"
+    source_url: str = ""
 
 
 @dataclass
-class PasteResult:
-    injuries: list = field(default_factory=list)  # Injury, as stored by this paste
+class ReportResult:
+    injuries: list = field(default_factory=list)  # Injury, as stored by this report
     team_ids: list = field(default_factory=list)  # teams whose list it replaced
     ambiguous: list = field(default_factory=list)  # (line, [player names]) for a surname of several players
     unmatched: list = field(default_factory=list)  # lines with no player and no team
@@ -96,6 +103,23 @@ def _is_heading(text):
         for phrase in phrases:
             rest = rest.replace(f" {phrase} ", " ")
     return len(rest.split()) <= HEADING_EXTRA_WORDS
+
+
+def source_of(url):
+    """'basketnews' for an https Basketnews address; QueryError for anything else."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    for allowed, (source, _) in SOURCES.items():
+        if parsed.scheme == "https" and (host == allowed or host.endswith("." + allowed)):
+            return source
+    raise QueryError("Only Basketnews reports are read: open the report on basketnews.com first.")
+
+
+def latest_season(conn, code):
+    """The newest season with a loaded game in a league, e.g. '2026-27'; None if none."""
+    return conn.execute("""SELECT MAX(s.name) FROM games g JOIN seasons s ON s.id = g.season_id
+                           JOIN competitions c ON c.id = s.competition_id
+                           WHERE c.source_competition_id = ?""", (code,)).fetchone()[0]
 
 
 def _previous_season(season):
@@ -148,7 +172,7 @@ def _line_team(text, aliases):
 
 
 def parse_report(text, players, aliases):
-    """Read a pasted report: ([(player, status, line)], ambiguous, unmatched, team ids it names).
+    """Read a report: ([(player, status, line)], ambiguous, unmatched, team ids it names).
 
     players: _Player candidates; aliases: (normalized alias, team id), longest first.
     """
@@ -203,33 +227,40 @@ def parse_report(text, players, aliases):
     return list(found.values()), ambiguous, unmatched, teams
 
 
-def paste_report(competition, season, text, now=None):
-    """Store the injuries in a pasted report; the PasteResult.
+def store_report(competition, season, text, source_url, now=None):
+    """Store the injuries in a report's text; the ReportResult.
 
     competition: 'euroleague', 'eurocup' or 'greek_league' (whose players are looked for).
-    season: e.g. '2026-27'. now: ISO UTC time (tests); the current time by default.
+    season: e.g. '2026-27'; None for the league's newest loaded season.
+    source_url: the article's address (only Basketnews is accepted).
+    now: ISO UTC time (tests); the current time by default.
     """
     if competition not in COMPETITIONS:
         raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    if not re.fullmatch(r"\d{4}-\d{2}", season or ""):
+    if season is not None and not re.fullmatch(r"\d{4}-\d{2}", season):
         raise QueryError("season must look like 2026-27.")
+    source = source_of(source_url)
     if len(text) > MAX_TEXT:
         raise QueryError(f"The report is too long (more than {MAX_TEXT} characters).")
     now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = get_connection()
     try:
         conn.execute(INJURIES_TABLE_SQL)
+        season = season or latest_season(conn, COMPETITIONS[competition])
+        if season is None:
+            raise QueryError(f"No {competition} games are loaded yet.")
         players = _candidates(conn, COMPETITIONS[competition], season)
         aliases = _team_aliases(conn, {p.team_id for p in players})
         found, ambiguous, unmatched, teams = parse_report(text, players, aliases)
-        result = PasteResult(team_ids=sorted(teams), ambiguous=ambiguous, unmatched=unmatched)
+        result = ReportResult(team_ids=sorted(teams), ambiguous=ambiguous, unmatched=unmatched)
         with conn:
             for tid in teams:
                 conn.execute("DELETE FROM injuries WHERE team_id = ?", (tid,))
             for p, team_id, status, note in found:
-                conn.execute("INSERT OR REPLACE INTO injuries (player_id, team_id, status, note, reported_at) "
-                             "VALUES (?, ?, ?, ?, ?)", (p.player_id, team_id, status, note, now))
-                result.injuries.append(Injury(p.player_id, p.name, team_id, status, note, now))
+                conn.execute("INSERT OR REPLACE INTO injuries (player_id, team_id, status, note, reported_at, "
+                             "source, source_url) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (p.player_id, team_id, status, note, now, source, source_url))
+                result.injuries.append(Injury(p.player_id, p.name, team_id, status, note, now, source, source_url))
         result.injuries.sort(key=lambda i: (STATUSES.index(i.status), i.name))
         return result
     finally:
@@ -240,7 +271,7 @@ def team_injuries(conn, team_id):
     """The stored injuries of one team, worst status first."""
     conn.execute(INJURIES_TABLE_SQL)
     rows = conn.execute(
-        """SELECT i.player_id, p.name, i.team_id, i.status, i.note, i.reported_at
+        """SELECT i.player_id, p.name, i.team_id, i.status, i.note, i.reported_at, i.source, i.source_url
            FROM injuries i JOIN players p ON p.id = i.player_id WHERE i.team_id = ?""", (team_id,)).fetchall()
     injuries = [Injury(*row) for row in rows]
     injuries.sort(key=lambda i: (STATUSES.index(i.status) if i.status in STATUSES else len(STATUSES), i.name))
