@@ -113,6 +113,7 @@ def test_prompt_names_the_current_season():
     assert "the current one is 2026-27" in prompt and "Every number in your answer must come from a tool result" in prompt
     assert "never write a table" in prompt  # the page draws the numbers as cards
     assert "call query_stats once per team" in prompt  # matchup filters apply to both teams
+    assert 'venue "home" and venue_b "away"' in prompt  # except each team's own venue
 
 
 SHOOTER_3P = call("query_stats", {"player": "Sam Shooter", "stats": ["fg3_pct"]})

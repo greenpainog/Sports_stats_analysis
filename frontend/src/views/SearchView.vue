@@ -56,10 +56,15 @@ const box = computed(() => {
     const text = result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec)
     return { text, notes }
   }
-  return { text: rankingHeadline(a.ranking_kind, a.ranking_result, a.message), notes: a.ranking_result?.notes ?? [] }
+  // The ranking's own answer, not the message: with last season added, the message opens with that note.
+  const text = rankingHeadline(a.ranking_kind, a.ranking_result, a.ranking_result?.answer ?? a.message)
+  return { text, notes: [...notes, ...(a.ranking_result?.notes ?? [])] }
 })
 
 const ranking = computed(() => (ask.value?.ranking_result ? rankingTable(ask.value.ranking_kind, ask.value.ranking_result) : null))
+// Last season, added for context: a ranking table for a ranking question, else the games.
+const previousRanking = computed(() => (ask.value?.ranking_kind && ask.value.previous_season_result
+  ? rankingTable(ask.value.ranking_kind, ask.value.previous_season_result) : null))
 const comparison = computed(() => (result.value?.comparison ? comparisonTable(result.value) : null))
 const byLeague = computed(() => (result.value && !result.value.comparison ? leagueTable(result.value) : null))
 const related = computed(() => relatedSearches(ask.value))
@@ -90,13 +95,15 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
                  :show-rank="false" />
       <GamesTable v-if="!comparison && result && result.games.length" :result="result" />
 
-      <template v-if="ask?.previous_season_result">
-        <h2 class="sub">{{ ask.fallback_season }}</h2>
-        <GamesTable :result="ask.previous_season_result" />
-      </template>
-
       <StatTable v-if="ranking" :columns="ranking.columns" :rows="ranking.rows" :name-label="rankingName"
                  :show-rank="ask.ranking_kind !== 'matchup' && ask.ranking_kind !== 'player_profile'" />
+
+      <template v-if="ask?.previous_season_result">
+        <h2 class="sub">{{ ask.fallback_season }}</h2>
+        <StatTable v-if="previousRanking" :columns="previousRanking.columns" :rows="previousRanking.rows"
+                   :name-label="rankingName" :show-rank="ask.ranking_kind !== 'matchup' && ask.ranking_kind !== 'player_profile'" />
+        <GamesTable v-else :result="ask.previous_season_result" />
+      </template>
 
       <template v-for="(c, i) in cards" :key="i">
         <VersusCard v-if="c.type === 'versus'" :title="c.title" :teams="c.teams" :keys="['a', 'b']" :groups="c.groups"

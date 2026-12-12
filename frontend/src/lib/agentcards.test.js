@@ -54,6 +54,21 @@ describe('cards under the agent answer', () => {
     expect(rows.pace).toMatchObject({ a: { rank: '' }, better: null })
   })
 
+  it("puts each team's own venue under its name", () => {
+    const row = (id, name, games, values, best) => ({ team: name, team_id: id, games, values, ranks: {}, best_ranks: best, summary: {} })
+    const steps = [{ tool: 'matchup', data: { kind: 'matchup', teams, result: {
+      stats: ['points'], filters: { season: '2026-27', venue: 'home', venue_b: 'away', last_n: 5 }, per: 'game', side: 'team',
+      team_count: 14, team_b_count: 13,
+      team_a: row(94, 'Kolossos Rhodes', 5, { points: 87.2 }, { points: 3 }),
+      team_b: row(42, 'Aris Thessaloniki', 4, { points: 80.2 }, { points: 4 }),
+    } } }]
+    const [card] = agentCards(steps)
+    expect(card.title).toBe('2026-27 · Last 5 · per game')
+    expect(card.captions).toEqual(['Home · 5 games', 'Away · 4 games'])
+    expect(card.note).toBe('Rank among 14 teams (Kolossos Rhodes) and 13 (Aris Thessaloniki), each at its own venue, 1st = best.')
+    expect(card.groups[0].rows[0]).toMatchObject({ a: { rank: '3rd' }, b: { rank: '4th' }, better: 'a' })
+  })
+
   it('uses tables for rankings and for one team alone, and skips errors', () => {
     const ranking = { tool: 'team_rankings', data: { kind: 'team_rankings', teams: {}, result: {
       stats: ['points'], teams: [{ team: 'Aris Thessaloniki', games: 16, values: { points: 85.8 }, ranks: { points: 1 } }] } } }

@@ -217,6 +217,15 @@ def test_a_field_the_kind_doesnt_use_is_retried():
     assert "does not use: player" in llm.calls[1][1][2]["content"]
 
 
+def test_a_matchup_can_give_each_team_its_own_venue():
+    result, _ = parse("Alpha at home vs Beta away", llm_output(ranking=ranking(
+        kind="matchup", team="Alpha", other_team="Beta", venue="home", other_venue="away")))
+    assert (result.ranking.spec.venue, result.ranking.spec.venue_b) == ("home", "away")
+    bad = llm_output(ranking=ranking(kind="team_rankings", other_venue="away"))
+    result, _ = parse("rank teams", bad, bad)
+    assert result.status == "invalid" and "does not use: other_venue" in result.reason
+
+
 def test_per40_is_rejected_for_teams():
     bad = llm_output(ranking=ranking(kind="team_rankings", per="per40"))
     result, _ = parse("team points per 40", bad, bad)

@@ -8,8 +8,8 @@ import pytest
 
 import database.db as db
 from analysis.stat_query import query_stats
-from api.models import QuerySpec
-from api.service import answer_spec, with_own_league
+from api.models import MatchupSpec, QuerySpec
+from api.service import answer_spec, matchup_in_own_league, with_own_league
 from database.repositories import save_game_bundle
 from database.schema import create_tables
 
@@ -110,3 +110,15 @@ def test_no_games_in_the_asked_season_looks_at_all_seasons():
 
 def test_unknown_names_are_left_to_the_query():
     assert _league(player="Nobody Here") == "euroleague"
+
+
+def test_a_matchup_with_no_league_uses_the_league_both_teams_play_in():
+    def league(**fields):
+        return matchup_in_own_league(MatchupSpec(**fields)).competition
+
+    assert league(team_a="Gamma", team_b="Delta", season="2026-27") == "greek_league"
+    assert league(team_a="Gamma", team_b="Delta", season="2024-25") == "greek_league"  # no games then: any season
+    assert league(team_a="Alpha", team_b="Beta") == "euroleague"
+    assert league(team_a="Gamma", team_b="Alpha") == "euroleague"  # no shared league: matchup explains
+    assert league(team_a="Gamma", team_b="Delta", competition="euroleague") == "euroleague"  # named: kept
+    assert league(team_a="Gamma", team_b="Nobody") == "euroleague"

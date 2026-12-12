@@ -31,6 +31,7 @@ from api.service import (
     answer_ranking_for_question,
     answer_spec_for_question,
     lineups_spec,
+    matchup_in_own_league,
     matchup_spec,
     player_profile_spec,
     player_rankings_spec,
@@ -160,7 +161,7 @@ def team_rankings(args: TeamRankingsArgs, season_named=True) -> ToolOutput:
 
 
 def matchup(spec: MatchupSpec, season_named=True) -> ToolOutput:
-    return _ranked("matchup", spec, season_named)
+    return _ranked("matchup", matchup_in_own_league(spec), season_named)
 
 
 def player_rankings(args: PlayerRankingsArgs, season_named=True) -> ToolOutput:
@@ -269,8 +270,9 @@ TOOLS = {tool.name: tool for tool in (
          "side='opponent' for what teams allowed. Set team to point out one team's rank."),
     Tool("matchup", MatchupSpec, matchup,
          "Two teams side by side with their value and league rank for each stat. Its filters (venue, last_n, "
-         "...) apply to BOTH teams; when the teams need different filters (A at home vs B away), use "
-         "query_stats once per team instead, with the same stats in both calls."),
+         "...) apply to BOTH teams, except venue_b: A at home vs B away is venue 'home', venue_b 'away'. When "
+         "the teams need other different filters (A's last 5 vs B's season), use query_stats once per team "
+         "instead, with the same stats in both calls."),
     Tool("player_rankings", PlayerRankingsArgs, player_rankings,
          "List the league's (or one team's) players by a stat: leaders, top N."),
     Tool("player_profile", PlayerProfileSpec, player_profile,

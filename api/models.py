@@ -475,6 +475,9 @@ class MatchupSpec(RankingSpec):
 
     team_a: str = Field(description="First team, e.g. 'Panathinaikos'.")
     team_b: str = Field(description="Second team, e.g. 'Virtus'.")
+    venue_b: Optional[Venue] = Field(None, description=(
+        "team_b's venue when it differs from team_a's (venue): 'A at home vs B away' -> venue 'home', "
+        "venue_b 'away'. team_b is then ranked among every team's games at that venue. null = the same as venue."))
 
 
 class RankingRow(BaseModel):
@@ -504,6 +507,8 @@ class MatchupResponse(BaseModel):
     per: str
     side: str
     team_count: int = Field(description="Ranks are out of this many teams.")
+    team_b_count: Optional[int] = Field(None, description=(
+        "With venue_b: team_b's ranks are out of this many teams (those with games at its venue)."))
     team_a: RankingRow
     team_b: RankingRow
     answer: str = Field(description="A readable side-by-side table.")

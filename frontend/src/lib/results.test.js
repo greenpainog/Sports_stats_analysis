@@ -147,6 +147,14 @@ describe('comparison and ranking tables', () => {
       + 'over 14 games (217 different lineups played together). 1 of the 2 shown played under 40 minutes together '
       + '(small samples).')
   })
+  it("names each team's own venue in a matchup", () => {
+    const row = (team, points) => ({ team, games: 5, values: { points }, ranks: { points: 2 }, summary: {} })
+    const result = { stats: ['points'], filters: { venue: 'home', venue_b: 'away' }, per: 'game', side: 'team',
+      team_count: 14, team_b_count: 14, team_a: row('Kolossos', 87.2), team_b: row('Aris', 80.2) }
+    expect(rankingTable('matchup', result).rows.map((r) => r.name)).toEqual(['Kolossos (home)', 'Aris (away)'])
+    const shared = { ...result, filters: { venue: 'home' } }
+    expect(rankingTable('matchup', shared).rows.map((r) => r.name)).toEqual(['Kolossos', 'Aris'])
+  })
   it('falls back to the first line of the text answer', () => {
     expect(rankingHeadline('lineups', null, 'Real Madrid lineups:\n1. ...')).toBe('Real Madrid lineups')
   })

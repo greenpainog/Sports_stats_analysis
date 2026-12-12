@@ -100,6 +100,17 @@ def test_matchup_gives_both_ranks():
     assert len(m.rankings.teams) == 3
 
 
+def test_matchup_ranks_each_team_at_its_own_venue():
+    m = matchup("Alpha", "Beta", ["total_rebounds"], season="2024-25", venue="home", venue_b="away")
+    home = team_rankings(["total_rebounds"], season="2024-25", venue="home")
+    away = team_rankings(["total_rebounds"], season="2024-25", venue="away")
+    assert m.team_a.values == home.row(m.team_a.team_id).values and m.team_a.ranks == home.row(m.team_a.team_id).ranks
+    assert m.team_b.values == away.row(m.team_b.team_id).values and m.team_b.ranks == away.row(m.team_b.team_id).ranks
+    assert m.rankings.filters["venue"] == "home" and m.rankings_b.filters["venue"] == "away"
+    same = matchup("Alpha", "Beta", ["total_rebounds"], season="2024-25", venue="away", venue_b="away")
+    assert same.rankings_b is same.rankings  # venue_b equal to venue changes nothing
+
+
 def test_matchup_errors():
     with pytest.raises(QueryError, match="two different"):
         matchup("Alpha", "alpha", season="2024-25")
@@ -141,6 +152,16 @@ def test_matchup_endpoint():
     assert body["team_b"]["values"]["win_pct"] == 75.0
     assert "31.5 (#1/3)" in body["answer"] and "75.0 (#1/3)" in body["answer"]
     assert body["team_a"]["best_ranks"] == {"total_rebounds": 1, "win_pct": 2}
+
+
+def test_matchup_endpoint_with_a_venue_for_each_team():
+    body = client.post("/matchup", json={"team_a": "Alpha", "team_b": "Beta", "season": "2024-25",
+                                         "stats": ["total_rebounds"], "venue": "home", "venue_b": "away"}).json()
+    assert body["filters"] == {"season": "2024-25", "venue": "home", "venue_b": "away"}
+    assert body["team_count"] == 3 and body["team_b_count"] == 3
+    assert body["answer"].splitlines()[0].startswith("Alpha home (") and " vs Beta away (" in body["answer"]
+    plain = client.post("/matchup", json={"team_a": "Alpha", "team_b": "Beta", "season": "2024-25"}).json()
+    assert plain["team_b_count"] is None and "venue_b" not in plain["filters"]
 
 
 def test_best_ranks_turn_lower_is_better_around():
