@@ -84,12 +84,16 @@ from api.models import (
     PlayerSeason,
     GamePeriodLine,
     GamePreviewResponse,
+    GameProjectionResponse,
     GameShot,
     PlayerGameResponse,
     PreviewLeader,
     PreviewMeeting,
     PreviewPlayer,
     PreviewTeam,
+    ProjectedPeriod,
+    ProjectionSuggestion,
+    ProjectionTeam,
     TeamGameRow,
     TeamLeague,
     TeamPageResponse,
@@ -101,6 +105,7 @@ from api.models import (
 )
 from analysis.boxscore import box_score
 from analysis.game_preview import game_preview
+from analysis.game_projection import game_projection
 from analysis.injuries import SOURCE_NAMES, clear_team, store_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
@@ -444,6 +449,50 @@ def team(
                             bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)))
                  for p in found.players],
         history=[TeamSeason(**vars(h)) for h in found.history])
+
+@app.get(
+    "/previews/{competition}/{source_game_id}/projection",
+    response_model=GameProjectionResponse,
+    responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"},
+               400: {"model": ErrorResponse, "description": "No earlier games to project from"}},
+)
+def projection(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str):
+    """One game's projection, as suggestions: each team's points, the total, the margin and lines.
+
+    Made from the games before tip-off only. Every suggested line is the boldest one the model
+    gives 75% or more, with the stats behind it; `method` says how, and `track_record` how the
+    model did in the league's newest season (run `python -m eval.backtest_projections` to fill it).
+    """
+    try:
+        found = game_projection(competition, source_game_id)
+    except QueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No {competition} game with id {source_game_id}.")
+    p = found.projection
+    images = pictures(team_ids=[found.home_id, found.away_id])
+
+    def team(side, rating):
+        tid = found.home_id if side == "home" else found.away_id
+        return ProjectionTeam(team=Named(id=tid, name=found.names[tid], image=images.team(tid)),
+                              offence=round(rating.offence, 1), defence=round(rating.defence, 1),
+                              possessions=round(rating.possessions, 1), games=rating.games,
+                              edges=[e.text for e in found.edges[side]])
+
+    def sd(value):
+        return None if value is None else round(value, 1)
+
+    periods = [ProjectedPeriod(period=period, home=round(p.means[(period, "home")], 1),
+                               away=round(p.means[(period, "away")], 1), total=round(p.means[(period, "total")], 1),
+                               margin=round(p.means[(period, "margin")], 1), team_sd=sd(p.sds[(period, "home")]),
+                               total_sd=sd(p.sds[(period, "total")]), margin_sd=sd(p.sds[(period, "margin")]))
+               for period in p.periods()]
+    return GameProjectionResponse(
+        competition=competition, season=found.season, source_game_id=source_game_id, start_time=found.start_time,
+        home=team("home", p.home), away=team("away", p.away), possessions=round(p.possessions, 1), periods=periods,
+        suggestions=[ProjectionSuggestion(**vars(s)) for s in found.suggestions], method=found.method,
+        track_record=found.track_record)
+
 
 @app.get(
     "/previews/{competition}/{source_game_id}",

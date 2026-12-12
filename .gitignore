@@ -13,3 +13,4 @@ data/backups/
 data/logs/
 data/update.lock
 data/azure-upload.json
+data/projections/

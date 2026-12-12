@@ -1,0 +1,166 @@
+"""Backtest the game projections: how far off were they, and did the lines hit?
+
+    python -m eval.backtest_projections            # every league, the report + data/projections/backtest.json
+    python -m eval.backtest_projections --tune     # also try other settings (picked on older seasons only)
+
+Every played game is projected from the games before it only, as if it were the
+day of the game (analysis/projections.walk). Then the result is compared:
+- the average miss (MAE) for each team's points, the total and the margin, next to
+  a plain baseline (each team's season-to-date points scored and allowed, averaged);
+- how often the projected winner won;
+- the suggested lines (analysis/projections.suggest, 75% each): how often they hit.
+  If the model is honest, about 75%. The line numbers come from the model itself,
+  not from a bookmaker (no bookmaker odds history is available).
+
+Games count once both teams have MIN_SEASON_GAMES earlier games that season
+(earlier games still feed the ratings). The newest season is the honest test:
+with --tune, settings are compared on the older seasons only.
+"""
+import argparse
+import itertools
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from analysis.projections import LEAGUE_SETTINGS, PERIOD_NAMES, Settings, load_games, suggest, walk
+from analysis.stat_query import COMPETITIONS
+
+MIN_SEASON_GAMES = 3
+OUTPUT = Path(__file__).resolve().parent.parent / "data" / "projections" / "backtest.json"
+
+
+def _won(line, game):
+    """Did a suggested line win? None for a push (can't happen with .5 lines) or a missing period."""
+    if line.period == "game":
+        h, a = game.home_points, game.away_points
+    elif line.period in game.periods:
+        h, a = game.periods[line.period]
+    else:
+        return None
+    if line.kind == "total":
+        return (h + a > line.line) if line.side == "over" else (h + a < line.line)
+    if line.kind == "team_total":
+        team, direction = line.side.split("_")
+        points = h if team == "home" else a
+        return points > line.line if direction == "over" else points < line.line
+    margin = h - a if line.side == "home" else a - h
+    if line.kind == "handicap":
+        return margin + line.line > 0
+    return margin > 0  # winner
+
+
+def backtest(competition, settings=None, games=None):
+    """{season: metrics} for one league."""
+    games = games if games is not None else load_games(competition)
+    settings = settings or LEAGUE_SETTINGS[competition]
+    seasons = {}
+    for model, game, projection in walk(competition, games, settings):
+        if projection is None:
+            continue
+        home, away = projection.home, projection.away
+        # Baseline: season-to-date averages (before this game), when both teams have games.
+        base = None
+        h_hist = [g for g in model.history.get(game.home_id, []) if g[0] == game.season]
+        a_hist = [g for g in model.history.get(game.away_id, []) if g[0] == game.season]
+        if min(home.games, away.games) < MIN_SEASON_GAMES or projection.sds.get(("game", "total")) is None:
+            continue
+        avg = lambda hist, i: sum(g[i] for g in hist) / len(hist)  # noqa: E731
+        base_home = (avg(h_hist, 2) + avg(a_hist, 3)) / 2
+        base_away = (avg(a_hist, 2) + avg(h_hist, 3)) / 2
+        base = (base_home, base_away)
+
+        s = seasons.setdefault(game.season, {"games": 0, "team_points": 0.0, "total": 0.0, "margin": 0.0,
+                                             "base_team_points": 0.0, "base_total": 0.0, "base_margin": 0.0,
+                                             "winner_right": 0, "lines": {}, "winner_bins": {}})
+        s["games"] += 1
+        ph, pa = projection.means[("game", "home")], projection.means[("game", "away")]
+        h, a = game.home_points, game.away_points
+        s["team_points"] += (abs(h - ph) + abs(a - pa)) / 2
+        s["total"] += abs(h + a - ph - pa)
+        s["margin"] += abs(h - a - (ph - pa))
+        s["base_team_points"] += (abs(h - base[0]) + abs(a - base[1])) / 2
+        s["base_total"] += abs(h + a - sum(base))
+        s["base_margin"] += abs(h - a - (base[0] - base[1]))
+        s["winner_right"] += (ph > pa) == (h > a)
+        p_home = projection.probability("game", "winner", "home")
+        if p_home is not None:
+            p_fav = max(p_home, 1 - p_home)
+            band = f"{int(p_fav * 10) * 10}-{int(p_fav * 10) * 10 + 10}%"
+            b = s["winner_bins"].setdefault(band, [0, 0])
+            b[0] += 1
+            b[1] += (p_home >= 0.5) == (h > a)
+        for line in suggest(projection):
+            won = _won(line, game)
+            if won is None:
+                continue
+            key = f"{line.period}:{line.kind}"
+            tally = s["lines"].setdefault(key, [0, 0, 0.0])  # bets, wins, sum of probabilities
+            tally[0] += 1
+            tally[1] += won
+            tally[2] += line.probability
+    for s in seasons.values():
+        n = s["games"]
+        for k in ("team_points", "total", "margin", "base_team_points", "base_total", "base_margin"):
+            s[k] = round(s[k] / n, 2)
+        s["winner_pct"] = round(100 * s.pop("winner_right") / n, 1)
+        s["lines"] = {k: {"bets": b, "hit_pct": round(100 * w / b, 1), "expected_pct": round(100 * p / b, 1)}
+                      for k, (b, w, p) in sorted(s["lines"].items())}
+        s["winner_bins"] = {k: {"games": g, "right_pct": round(100 * r / g, 1)}
+                            for k, (g, r) in sorted(s["winner_bins"].items())}
+        all_bets = sum(v["bets"] for v in s["lines"].values())
+        s["all_lines"] = {"bets": all_bets, "hit_pct": round(
+            sum(v["bets"] * v["hit_pct"] for v in s["lines"].values()) / all_bets, 1) if all_bets else None}
+    return dict(sorted(seasons.items()))
+
+
+def tune(competition, games):
+    """The settings with the smallest team-points miss on every season but the newest."""
+    best = None
+    for half_life, prior, previous in itertools.product((6, 12, 25), (3, 6, 10), (0.25, 0.5, 0.8)):
+        settings = Settings(half_life, previous, prior)
+        seasons = backtest(competition, settings, games)
+        older = [s for name, s in seasons.items() if name != max(seasons)]
+        if not older:
+            continue
+        miss = sum(s["team_points"] * s["games"] for s in older) / sum(s["games"] for s in older)
+        if best is None or miss < best[0]:
+            best = (miss, settings)
+    return best
+
+
+def report(results):
+    lines = []
+    for competition, r in results.items():
+        lines.append(f"\n== {competition} (settings {r['settings']})")
+        for season, s in r["seasons"].items():
+            lines.append(f"  {season}: {s['games']} games | miss per team {s['team_points']} "
+                         f"(baseline {s['base_team_points']}), total {s['total']} ({s['base_total']}), "
+                         f"margin {s['margin']} ({s['base_margin']}) | winner {s['winner_pct']}% "
+                         f"| 75% lines hit {s['all_lines']['hit_pct']}% of {s['all_lines']['bets']}")
+            for key, v in s["lines"].items():
+                period, kind = key.split(":")
+                name = f"{PERIOD_NAMES[period] or 'game'} {kind.replace('_', ' ')}"
+                lines.append(f"      {name:<28} {v['bets']:>5} bets  hit {v['hit_pct']:>5}%  (model said {v['expected_pct']}%)")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--tune", action="store_true", help="try other settings, picked on older seasons")
+    args = parser.parse_args()
+    results = {}
+    for competition in COMPETITIONS:
+        games = load_games(competition)
+        settings = LEAGUE_SETTINGS[competition]
+        if args.tune:
+            miss, settings = tune(competition, games)
+            print(f"{competition}: best settings on older seasons {settings} (team miss {miss:.2f})")
+        results[competition] = {"settings": asdict(settings), "seasons": backtest(competition, settings, games)}
+    print(report(results))
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT.write_text(json.dumps(results, indent=1), encoding="utf-8")
+    print(f"\nSaved {OUTPUT}")
+
+
+if __name__ == "__main__":
+    main()

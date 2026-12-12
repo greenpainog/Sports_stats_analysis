@@ -1071,6 +1071,61 @@ class GamePreviewResponse(BaseModel):
     head_to_head: list[PreviewMeeting] = Field(description="Every loaded meeting, every league, newest first.")
 
 
+class ProjectionTeam(BaseModel):
+    team: Named
+    offence: float = Field(description="Points scored per 100 possessions, as the model rates it.")
+    defence: float = Field(description="Points allowed per 100 possessions (lower is better).")
+    possessions: float = Field(description="Possessions per game.")
+    games: int = Field(description="This season's earlier games the rating rests on.")
+    edges: list[str] = Field(description=(
+        "Where this team's attack meets a defence that lets it through (strongest first), then where it "
+        "struggles against a defence that stops it."))
+
+
+class ProjectedPeriod(BaseModel):
+    period: Literal["game", "first_half", "second_half", "q1", "q2", "q3", "q4"]
+    home: float
+    away: float
+    total: float
+    margin: float = Field(description="Home minus away.")
+    team_sd: Optional[float] = Field(description="Spread of the model's past misses on a team's points.")
+    total_sd: Optional[float]
+    margin_sd: Optional[float]
+
+
+class ProjectionSuggestion(BaseModel):
+    period: str
+    kind: Literal["winner", "handicap", "total", "team_total"]
+    side: str = Field(description=(
+        "total: over/under; team_total: home_over, home_under, away_over, away_under; winner and "
+        "handicap: home/away."))
+    line: Optional[float] = Field(description="Handicap lines are added to that team's score: -4.5 = wins by 5+.")
+    text: str = Field(examples=["Olympiacos Piraeus over 78.5 points"])
+    probability: float = Field(description="The model's chance, 0-1.")
+    mean: float = Field(description="The projected number the line is about (points, total or this team's margin).")
+    low: float = Field(description="80% range, low end.")
+    high: float
+    reasons: list[str] = Field(description="The projection and the stats behind the line.")
+
+
+class GameProjectionResponse(BaseModel):
+    """A suggestion, not a promise: see method and track_record."""
+    competition: Competition
+    season: str
+    source_game_id: str
+    start_time: str
+    home: ProjectionTeam
+    away: ProjectionTeam
+    possessions: float = Field(description="Expected possessions in the game.")
+    periods: list[ProjectedPeriod]
+    suggestions: list[ProjectionSuggestion] = Field(description=(
+        "For each market the boldest line the model gives 75% or more, with its reasons. Not value bets."))
+    method: list[str]
+    track_record: Optional[dict] = Field(description=(
+        "The backtest of this league's newest season (eval/backtest_projections.py): average misses next to "
+        "a season-average baseline, winners right, and how often the 75% lines hit. Null until it is run."))
+
+
 class InjuryReportRequest(BaseModel):
     competition: Literal["euroleague", "eurocup", "greek_league"] = Field(
         description="Whose players to look for (this season's and last season's).")
