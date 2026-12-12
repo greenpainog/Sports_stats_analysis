@@ -79,17 +79,31 @@ const plain = (stat) => stat.replace(/_/g, ' ')
 export const shortLabel = (stat) => LABELS[stat]?.[0] ?? plain(stat).toUpperCase()
 export const longLabel = (stat) => LABELS[stat]?.[1] ?? plain(stat)
 
+/**
+ * value.toFixed(decimals), except that an exact half rounds to even, as the backend's Python does
+ * (80.25 -> "80.2", not "80.3"), so the numbers on the page match the agent's and /ask's text.
+ * Only values exactly halfway (in binary) are ties: 1.05 is a hair above, so it stays "1.1".
+ */
+export function toFixed(value, decimals = 1) {
+  const scaled = value * 10 ** decimals
+  if (Number.isInteger(value * 2 ** (decimals + 1)) && Math.abs(scaled % 1) === 0.5) {
+    const down = Math.floor(scaled)
+    return ((down % 2 === 0 ? down : down + 1) / 10 ** decimals).toFixed(decimals)
+  }
+  return value.toFixed(decimals)
+}
+
 /** "21", "1.3", "-4" (whole numbers without a decimal), strings unchanged, null as an en dash. */
 export function formatNumber(value, decimals = 1) {
   if (value === null || value === undefined) return '–'
   if (typeof value === 'string') return value
-  return Number.isInteger(value) ? String(value) : value.toFixed(decimals)
+  return Number.isInteger(value) ? String(value) : toFixed(value, decimals)
 }
 
 /** Averages always keep one decimal: "14.0", "35.3". */
 export function formatAverage(value) {
   if (value === null || value === undefined) return '–'
-  return typeof value === 'number' ? value.toFixed(1) : value
+  return typeof value === 'number' ? toFixed(value, 1) : value
 }
 
 /** A stat's average line: per game, a percentage, a record or a rating. */

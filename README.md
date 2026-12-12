@@ -167,7 +167,11 @@ flowchart LR
 - **Every number in the answer is checked** against the tool results. An unbacked number is
   sent back to the LLM once; if it is still there, you get the raw tool results instead.
 - **Every step is in the response:** each tool, its arguments and its result, so any answer can
-  be traced.
+  be traced. Each stat or ranking step also has `data`: the same result as structured data
+  (the LLM never sees it), which the web app draws as cards under a short written answer.
+- **Wrong labels are refused:** a `compare` side is always the same team, so a side labelled with
+  another team's name ("Kolossos home" vs "Aris away") comes back as an error telling the agent
+  to look each team up on its own.
 - **Follow-ups:** send back the `conversation_id`, and "And Zalgiris?" keeps the earlier stats
   and filters. On Azure, conversations are kept in Blob Storage, so they survive restarts, for 30 days.
 
@@ -275,7 +279,10 @@ python -m pytest
 
 A Vue app in `frontend/`: ask a question, get the answer sentence on top and the game-by-game
 table under it, with Average and Total rows and related searches. Ranking questions show a
-ranking table. Questions `/ask` can't turn into one query go to `/agent`. "GreenStats" and its
+ranking table. Questions `/ask` can't turn into one query go to `/agent`, whose answer is a short
+summary with cards drawn from its lookups' data: two teams side by side (both logos, the filters
+and games under each, grouped like the preview's Compare tab, ranks where the lookup has them,
+the better number marked), and tables for rankings. "GreenStats" and its
 logo are placeholder names. Needs Node 22.12 or newer.
 
 ```powershell

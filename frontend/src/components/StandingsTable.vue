@@ -5,6 +5,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { record, signed, zone, ZONE_LABELS, zonesOf } from '../lib/league.js'
+import { formatAverage } from '../lib/stats.js'
 import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({
@@ -55,7 +56,7 @@ const zones = computed(() => zonesOf(props.competition))
             <td class="strong">{{ t.wins }}</td>
             <td>{{ t.losses }}</td>
             <td v-if="leaguePoints" class="strong">{{ t.league_points }}</td>
-            <td class="wide">{{ t.win_pct.toFixed(1) }}</td>
+            <td class="wide">{{ formatAverage(t.win_pct) }}</td>
             <td :class="t.point_diff > 0 ? 'pos' : t.point_diff < 0 ? 'neg' : ''">{{ signed(t.point_diff) }}</td>
             <td class="wide">{{ record(t.home_wins, t.home_losses) }}</td>
             <td class="wide">{{ record(t.away_wins, t.away_losses) }}</td>

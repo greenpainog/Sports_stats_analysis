@@ -17,6 +17,7 @@ import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
+import VersusCard from '../components/VersusCard.vue'
 import { clearInjuries, getPreview } from '../lib/api.js'
 import {
   CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, popupFeatures, reportUrl, teamReportUrl,
@@ -28,7 +29,7 @@ import {
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
-import { leagueName } from '../lib/stats.js'
+import { formatAverage, leagueName } from '../lib/stats.js'
 import { compareGroups } from '../lib/compare.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
@@ -106,7 +107,7 @@ const roster = computed(() => (shown.value ? previewRoster(shown.value, mode.val
 const teamLeaders = computed(() => {
   if (!shown.value) return []
   const labels = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
-  return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: l.value.toFixed(1) }))
+  return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: formatAverage(l.value) }))
 })
 
 // The injury report: each team's stored list (per Basketnews), and the Update flow.
@@ -241,25 +242,10 @@ function openPlayer(id) {
               <p class="foot muted small">Per game, at least half of the team's games played.</p>
             </section>
 
-            <section v-if="stats.length" class="card versus">
-              <div class="versus-head">
-                <span class="team-cell"><TeamBadge :team="preview[order[0]].team" :size="22" /></span>
-                <h2>Team stats</h2>
-                <span class="team-cell right"><TeamBadge :team="preview[order[1]].team" :size="22" /></span>
-              </div>
-              <div v-for="r in stats" :key="r.stat" class="stat-row">
-                <span class="cell first">
-                  <span class="value" :class="{ best: r.better === order[0] }">{{ r[order[0]].value }}</span>
-                  <span class="rank small" :class="r[order[0]].tone">{{ r[order[0]].rank }}</span>
-                </span>
-                <span class="stat-label">{{ r.label }}</span>
-                <span class="cell second">
-                  <span class="rank small" :class="r[order[1]].tone">{{ r[order[1]].rank }}</span>
-                  <span class="value" :class="{ best: r.better === order[1] }">{{ r[order[1]].value }}</span>
-                </span>
-              </div>
+            <VersusCard v-if="stats.length" title="Team stats" :teams="[preview[order[0]].team, preview[order[1]].team]"
+                        :keys="order" :groups="[{ rows: stats }]">
               <p class="foot muted small">Per game, {{ preview.season }}, all phases. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
-            </section>
+            </VersusCard>
 
             <section class="card injuries">
               <h2>Injury report <span class="muted small">per Basketnews</span></h2>
@@ -373,24 +359,8 @@ function openPlayer(id) {
         </div>
         <p v-if="!compared.length" class="muted">No team stats for this season yet.</p>
         <div class="compare-grid">
-          <section v-for="g in compared" :key="g.title" class="card versus">
-            <div class="versus-head">
-              <span class="team-cell"><TeamBadge :team="preview[order[0]].team" :size="22" /></span>
-              <h2>{{ g.title }}</h2>
-              <span class="team-cell right"><TeamBadge :team="preview[order[1]].team" :size="22" /></span>
-            </div>
-            <div v-for="r in g.rows" :key="r.stat" class="stat-row">
-              <span class="cell first">
-                <span class="value" :class="{ best: r.better === order[0] }">{{ r[order[0]].value }}</span>
-                <span class="rank small" :class="r[order[0]].tone">{{ r[order[0]].rank }}</span>
-              </span>
-              <span class="stat-label">{{ r.label }}</span>
-              <span class="cell second">
-                <span class="rank small" :class="r[order[1]].tone">{{ r[order[1]].rank }}</span>
-                <span class="value" :class="{ best: r.better === order[1] }">{{ r[order[1]].value }}</span>
-              </span>
-            </div>
-          </section>
+          <VersusCard v-for="g in compared" :key="g.title" :title="g.title"
+                      :teams="[preview[order[0]].team, preview[order[1]].team]" :keys="order" :groups="[{ rows: g.rows }]" />
         </div>
       </template>
 
@@ -487,7 +457,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .versus-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 16px 8px; }
 .versus-head h2 { text-align: center; }
 .team-cell.right { justify-self: end; }
-.leader-row, .stat-row {
+.leader-row {
   display: grid; grid-template-columns: 1fr 130px 1fr; align-items: center; padding: 7px 16px; border-top: 1px solid var(--border);
 }
 .stat-label { text-align: center; font-size: 13px; color: var(--muted); }
