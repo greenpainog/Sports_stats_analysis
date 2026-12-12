@@ -42,6 +42,11 @@ from api.models import (
     AgentStep,
     AskRequest,
     AskResponse,
+    AmbiguousLine,
+    ClearInjuriesResponse,
+    Injury,
+    InjuryReportRequest,
+    InjuryReportResponse,
     BoxPeriod,
     BoxPlayer,
     BoxScoreResponse,
@@ -94,6 +99,7 @@ from api.models import (
 )
 from analysis.boxscore import box_score
 from analysis.game_preview import game_preview
+from analysis.injuries import clear_team, paste_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
@@ -476,7 +482,8 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
             players=[PreviewPlayer(player=Named(id=p.player_id, name=p.name, image=images.player(p.player_id)),
                                    bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)),
                                    versus=PlayerAverages(**vars(p.versus)) if p.versus else None)
-                     for p in side.players])
+                     for p in side.players],
+            injuries=[_injury(i, images) for i in side.injuries])
 
     return GamePreviewResponse(
         competition=found.competition, season=found.season, source_game_id=found.source_game_id,
@@ -489,6 +496,42 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
                                      season=m.season, home=named(m.home_team_id), away=named(m.away_team_id),
                                      home_score=m.home_score, away_score=m.away_score)
                       for m in found.head_to_head])
+
+
+def _injury(found, images=None):
+    image = images.player(found.player_id) if images else None
+    return Injury(player=Named(id=found.player_id, name=found.name, image=image), team_id=found.team_id,
+                  status=found.status, note=found.note, reported_at=found.reported_at)
+
+
+@app.post("/injuries", response_model=InjuryReportResponse)
+def paste_injuries(request: InjuryReportRequest):
+    """Store the injuries in a report the user pasted (from basketnews, the Euroleague's report...).
+
+    Each line is matched to this league's players (this season and last): by full name, or by
+    surname within the team named on the line or above it ("Olympiacos:"). The status comes from
+    the line's words ("out", "doubtful", "questionable", "probable", "available"); with none, the
+    player is 'listed'. The paste replaces the stored list of every team it mentions. Nothing is
+    fetched from any site. Shown on GET /previews.
+    """
+    result = paste_report(request.competition, request.season, request.text)
+    conn = get_connection()
+    try:
+        marks = ",".join("?" * len(result.team_ids))
+        names = dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({marks})", result.team_ids).fetchall())
+    finally:
+        conn.close()
+    return InjuryReportResponse(
+        injuries=[_injury(i) for i in result.injuries],
+        teams=[Named(id=tid, name=names.get(tid, "?")) for tid in result.team_ids],
+        ambiguous=[AmbiguousLine(line=line, names=names_) for line, names_ in result.ambiguous],
+        unmatched=result.unmatched)
+
+
+@app.delete("/injuries/teams/{team_id}", response_model=ClearInjuriesResponse)
+def clear_injuries(team_id: int):
+    """Forget one team's stored injuries."""
+    return ClearInjuriesResponse(removed=clear_team(team_id))
 
 
 @app.get(

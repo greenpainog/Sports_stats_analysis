@@ -346,10 +346,19 @@ upcoming game, or a player's next game. The header shows both teams with record,
 streak, home team first. The tabs are:
 - **Preview**: season leaders and team stats side by side (with 2P%, FT% and free throw attempts;
   the better number is marked, from the league ranks), the table with both teams marked, each
-  team's last 5, the game's facts, and every loaded meeting between them;
+  team's last 5, the game's facts, every loaded meeting between them, and the **injury report**;
 - **One tab per team**: its leaders (PPG, RPG, APG, PIR) and roster, with a **Season / Career vs
   <opponent>** switch. Career vs shows each player's loaded games against the other team, for any
-  club and in every league.
+  club and in every league. Injured players are marked.
+
+The injury report comes from reports you paste: no site is fetched (basketnews blocks scripts).
+Click **Paste report**, paste the text of an injury report (basketnews, the Euroleague's, a club's
+post) and click **Read report**. Each line is matched to the league's players, by full name or by
+surname under a team heading ("Olympiacos"), and its words give the status: out, doubtful,
+questionable (also "game-time decision", "day-to-day"), probable or available; with none the
+player is "on report". Each player shows his minutes and points this season, so you can see how
+much the team loses. A paste replaces the list of every team it mentions; **Clear** empties one
+team's list. Lines it couldn't match, or surnames shared by two players, are listed after the paste.
 
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to

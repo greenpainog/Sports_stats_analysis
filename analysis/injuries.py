@@ -1,0 +1,258 @@
+"""Injury reports pasted by the user: read the text, match it to players, store it.
+
+No site is fetched: basketnews blocks scripts, so the user copies a report
+(basketnews, the Euroleague's, a club's tweet) and pastes it on a game preview.
+The text is read line by line:
+
+- a line that starts with a team's name ("Olympiacos:") sets the team for the
+  lines below it, until the next team;
+- a player is found by his full name anywhere, or by his surname alone when it
+  belongs to one player of that line's team (or of the team above it);
+- the status comes from words on the line ("out", "doubtful", "questionable",
+  "game-time decision", "probable", "available"...). A short line with a status
+  and no player ("Out:") gives that status to the lines below it. With no status
+  word anywhere the player is 'listed': on the report, status unknown.
+
+Candidates are the players of this league in this season or the one before,
+each at the team of his latest game here. A new paste
+replaces the stored injuries of every team it mentions, so a player who is no
+longer on that team's list is no longer shown as injured.
+"""
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from analysis.stat_query import COMPETITIONS, QueryError
+from database.aliases import normalize_name, player_name_variants
+from database.db import get_connection
+from database.schema import INJURIES_TABLE_SQL
+
+STATUSES = ("out", "doubtful", "questionable", "probable", "available", "listed")
+MAX_TEXT = 20000  # characters in one paste
+MAX_NOTE = 200  # characters of the report's line kept as the note
+MIN_SURNAME = 3  # shorter surnames ("Ho") are only found with the first name
+MIN_TEAM_ALIAS = 4  # shorter team names ("PAO") only count at the start of a line
+HEADING_EXTRA_WORDS = 1  # "Out:", "Questionable players": a status and at most this many other words
+
+# Checked in this order: the first status with a phrase on the line wins. The
+# specific "out" phrases come first ("not available" is not "available"), and
+# the bare "out"/"miss" last, because those also turn up in other sentences.
+STATUS_PHRASES = (
+    ("out", ("ruled out", "unavailable", "not available", "will not play", "won t play", "will miss",
+             "sidelined", "season ending", "out for", "out indefinitely")),
+    ("doubtful", ("doubtful", "unlikely to play", "unlikely")),
+    ("questionable", ("questionable", "game time decision", "gtd", "day to day", "uncertain", "50 50")),
+    ("probable", ("probable", "likely to play", "expected to play")),
+    ("available", ("available", "cleared", "will play", "fit to play")),
+    ("out", ("out", "miss", "misses", "missing")),
+)
+
+
+@dataclass
+class Injury:
+    player_id: int
+    name: str
+    team_id: int
+    status: str
+    note: str
+    reported_at: str
+
+
+@dataclass
+class PasteResult:
+    injuries: list = field(default_factory=list)  # Injury, as stored by this paste
+    team_ids: list = field(default_factory=list)  # teams whose list it replaced
+    ambiguous: list = field(default_factory=list)  # (line, [player names]) for a surname of several players
+    unmatched: list = field(default_factory=list)  # lines with no player and no team
+
+
+@dataclass
+class _Player:
+    player_id: int
+    name: str
+    team_id: int
+    full: list  # normalized full names ('sasha vezenkov', and 'vezenkov sasha')
+    surname: str  # normalized, '' when too short to use alone
+
+
+def _contains(text, phrase):
+    """Whole words: ' out ' is in ' he is out ', not in ' without '."""
+    return f" {phrase} " in text
+
+
+def status_of(text):
+    """The status words on one normalized line say, or None."""
+    padded = f" {text} "
+    for status, phrases in STATUS_PHRASES:
+        if any(_contains(padded, phrase) for phrase in phrases):
+            return status
+    return None
+
+
+def _is_heading(text):
+    """'Out:' or 'Game-time decision': a status and (almost) nothing else."""
+    rest = f" {text} "
+    for _, phrases in STATUS_PHRASES:
+        for phrase in phrases:
+            rest = rest.replace(f" {phrase} ", " ")
+    return len(rest.split()) <= HEADING_EXTRA_WORDS
+
+
+def _previous_season(season):
+    start = int(season[:4])
+    return f"{start - 1}-{str(start)[2:]}"
+
+
+def _candidates(conn, code, season):
+    """Every player of the league this season or last, at his latest team."""
+    rows = conn.execute(
+        """SELECT a.player_id, p.name, a.team_id, MAX(g.start_time)
+           FROM game_appearances a JOIN games g ON g.id = a.game_id JOIN seasons s ON s.id = g.season_id
+           JOIN competitions c ON c.id = s.competition_id JOIN players p ON p.id = a.player_id
+           WHERE c.source_competition_id = ? AND s.name IN (?, ?)
+           GROUP BY a.player_id""", (code, season, _previous_season(season))).fetchall()
+    players = []
+    for player_id, name, team_id, _ in rows:
+        parts = normalize_name(name).split()
+        full = [" ".join(parts)]
+        if len(parts) >= 2:
+            full.append(" ".join(parts[1:] + parts[:1]))  # 'VEZENKOV, Sasha' style
+        variants = player_name_variants(name)
+        surname = normalize_name(variants[2]) if len(variants) > 2 else ""
+        players.append(_Player(player_id, name, team_id, full, surname if len(surname) >= MIN_SURNAME else ""))
+    return players
+
+
+def _team_aliases(conn, team_ids):
+    """(normalized alias, team id), longest first, for the teams the players play for."""
+    if not team_ids:
+        return []
+    marks = ",".join("?" * len(team_ids))
+    rows = conn.execute(f"SELECT id, name FROM teams WHERE id IN ({marks})", list(team_ids)).fetchall()
+    rows += conn.execute(f"SELECT team_id, alias FROM team_aliases WHERE team_id IN ({marks})",
+                         list(team_ids)).fetchall()
+    aliases = {(normalize_name(alias), tid) for tid, alias in rows if normalize_name(alias)}
+    return sorted(aliases, key=lambda pair: -len(pair[0]))
+
+
+def _line_team(text, aliases):
+    """(team id named on the line or None, whether the line starts with it)."""
+    padded = f" {text} "
+    for alias, tid in aliases:
+        if text == alias or text.startswith(alias + " "):
+            return tid, True
+    for alias, tid in aliases:
+        if len(alias) >= MIN_TEAM_ALIAS and _contains(padded, alias):
+            return tid, False
+    return None, False
+
+
+def parse_report(text, players, aliases):
+    """Read a pasted report: ([(player, status, line)], ambiguous, unmatched, team ids it names).
+
+    players: _Player candidates; aliases: (normalized alias, team id), longest first.
+    """
+    found, ambiguous, unmatched, teams = {}, [], [], set()
+    context_team, context_status = None, None
+    by_surname = {}
+    for p in players:
+        if p.surname:
+            by_surname.setdefault(p.surname, []).append(p)
+
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        norm = normalize_name(line)
+        if not norm:
+            continue
+        line_team, starts = _line_team(norm, aliases)
+        if starts:
+            context_team, context_status = line_team, None
+        team = line_team or context_team
+        if line_team:
+            teams.add(line_team)
+
+        rest = f" {norm} "
+        matched = []
+        for p in players:  # full names first; take them out so their surname isn't read again
+            for name in p.full:
+                if _contains(rest, name):
+                    matched.append(p)
+                    rest = rest.replace(f" {name} ", " # ")
+                    break
+        for surname, owners in by_surname.items():
+            if not _contains(rest, surname):
+                continue
+            owners = [p for p in owners if p not in matched]
+            if team is not None:
+                owners = [p for p in owners if p.team_id == team]
+            if len(owners) == 1:
+                matched.append(owners[0])
+            elif len(owners) > 1:
+                ambiguous.append((line, sorted(p.name for p in owners)))
+
+        status = status_of(norm)
+        if not matched:
+            if status and _is_heading(norm):
+                context_status = status
+            elif not line_team:
+                unmatched.append(line)
+            continue
+        for p in matched:
+            found[p.player_id] = (p, p.team_id, status or context_status or "listed", line[:MAX_NOTE])
+            teams.add(p.team_id)
+    return list(found.values()), ambiguous, unmatched, teams
+
+
+def paste_report(competition, season, text, now=None):
+    """Store the injuries in a pasted report; the PasteResult.
+
+    competition: 'euroleague', 'eurocup' or 'greek_league' (whose players are looked for).
+    season: e.g. '2026-27'. now: ISO UTC time (tests); the current time by default.
+    """
+    if competition not in COMPETITIONS:
+        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if not re.fullmatch(r"\d{4}-\d{2}", season or ""):
+        raise QueryError("season must look like 2026-27.")
+    if len(text) > MAX_TEXT:
+        raise QueryError(f"The report is too long (more than {MAX_TEXT} characters).")
+    now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = get_connection()
+    try:
+        conn.execute(INJURIES_TABLE_SQL)
+        players = _candidates(conn, COMPETITIONS[competition], season)
+        aliases = _team_aliases(conn, {p.team_id for p in players})
+        found, ambiguous, unmatched, teams = parse_report(text, players, aliases)
+        result = PasteResult(team_ids=sorted(teams), ambiguous=ambiguous, unmatched=unmatched)
+        with conn:
+            for tid in teams:
+                conn.execute("DELETE FROM injuries WHERE team_id = ?", (tid,))
+            for p, team_id, status, note in found:
+                conn.execute("INSERT OR REPLACE INTO injuries (player_id, team_id, status, note, reported_at) "
+                             "VALUES (?, ?, ?, ?, ?)", (p.player_id, team_id, status, note, now))
+                result.injuries.append(Injury(p.player_id, p.name, team_id, status, note, now))
+        result.injuries.sort(key=lambda i: (STATUSES.index(i.status), i.name))
+        return result
+    finally:
+        conn.close()
+
+
+def team_injuries(conn, team_id):
+    """The stored injuries of one team, worst status first."""
+    conn.execute(INJURIES_TABLE_SQL)
+    rows = conn.execute(
+        """SELECT i.player_id, p.name, i.team_id, i.status, i.note, i.reported_at
+           FROM injuries i JOIN players p ON p.id = i.player_id WHERE i.team_id = ?""", (team_id,)).fetchall()
+    injuries = [Injury(*row) for row in rows]
+    injuries.sort(key=lambda i: (STATUSES.index(i.status) if i.status in STATUSES else len(STATUSES), i.name))
+    return injuries
+
+
+def clear_team(team_id):
+    """Forget one team's injuries; how many rows went."""
+    conn = get_connection()
+    try:
+        conn.execute(INJURIES_TABLE_SQL)
+        with conn:
+            return conn.execute("DELETE FROM injuries WHERE team_id = ?", (team_id,)).rowcount
+    finally:
+        conn.close()
