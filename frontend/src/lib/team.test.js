@@ -23,7 +23,7 @@ describe('ordinal and values', () => {
   })
   it('formats each kind of stat', () => {
     expect(statValue('points', 85.66)).toBe('85.7')
-    expect(statValue('fg3_pct', 36.25)).toBe('36.3%')
+    expect(statValue('fg3_pct', 36.25)).toBe('36.2%') // an exact half rounds to even, like the backend
     expect(statValue('net_rating', 10)).toBe('+10.0')
     expect(statValue('ast_to', 1.5)).toBe('1.50')
     expect(statValue('points', null)).toBe('–')

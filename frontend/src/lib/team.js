@@ -2,7 +2,7 @@
 // Plain functions (no Vue), so they are easy to test.
 import { venueWord } from './matchup.js'
 import { formatDate } from './results.js'
-import { formatAverage, formatNumber, leagueName, longLabel, shortLabel } from './stats.js'
+import { formatAverage, formatNumber, leagueName, longLabel, shortLabel, toFixed } from './stats.js'
 import { leagueShort, signed } from './player.js'
 
 const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -28,7 +28,7 @@ export function statValue(stat, value) {
   if (value === null || value === undefined) return '–'
   if (PERCENT.has(stat)) return `${formatAverage(value)}%`
   if (SIGNED.has(stat)) return signed(value)
-  return stat === 'ast_to' || stat === 'ft_rate' ? value.toFixed(2) : formatAverage(value)
+  return stat === 'ast_to' || stat === 'ft_rate' ? toFixed(value, 2) : formatAverage(value)
 }
 
 // Neither good nor bad: rank 1 is just the highest (pace: the fastest).

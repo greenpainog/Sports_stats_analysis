@@ -2,6 +2,8 @@
 
 Each tool is a plain function that takes one validated Pydantic model and
 returns text: the same answer text /ask shows, which is what the LLM reads.
+The stat and ranking tools return a ToolOutput: that text plus the same result
+as structured data, which the page draws as cards and the LLM never sees.
 Nothing here imports LangGraph. The graph (agent/graph.py) wraps TOOLS, so the
 tools can be tested without an LLM and the agent framework could be swapped.
 
@@ -36,7 +38,7 @@ from api.service import (
     rankings_spec,
     team_rankings_text,
 )
-from database.aliases import resolve_player, resolve_team
+from database.aliases import normalize_name, resolve_player, resolve_team
 from database.db import get_connection
 
 Competition = Literal["euroleague", "eurocup", "greek_league"]
@@ -68,34 +70,108 @@ class TeamRosterArgs(BaseModel):
 
 # --- Tools -------------------------------------------------------------------
 
-def query_stats(spec: QuerySpec, season_named=True) -> str:
+@dataclass
+class ToolOutput:
+    text: str  # what the LLM reads
+    data: Optional[dict] = None  # the same result for the page's cards (AgentStep.data)
+
+
+def _team_ids(value):
+    """Every team id in a dumped result: team subjects and ranking rows."""
+    ids = set()
+    if isinstance(value, dict):
+        if value.get("subject_type") == "team" and value.get("subject_id"):
+            ids.add(value["subject_id"])
+        if value.get("team_id"):
+            ids.add(value["team_id"])
+        for item in value.values():
+            ids |= _team_ids(item)
+    elif isinstance(value, list):
+        for item in value:
+            ids |= _team_ids(item)
+    return ids
+
+
+def _output(kind, answer):
+    """A SeasonAnswer as a ToolOutput: its text, and its results as JSON with the teams' logos."""
+    from analysis.images import pictures
+
+    dump = lambda r: r.model_dump(mode="json", exclude={"answer"}) if r is not None else None
+    data = {"kind": kind, "result": dump(answer.result), "previous_result": dump(answer.previous_result),
+            "season_fallback": answer.fallback, "fallback_season": answer.previous}
+    ids = _team_ids(data)
+    names = {}
+    if ids:
+        conn = get_connection()
+        try:
+            marks = ",".join("?" * len(ids))
+            names = dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({marks})", sorted(ids)).fetchall())
+        finally:
+            conn.close()
+    logos = pictures(team_ids=ids)
+    data["teams"] = {str(i): {"id": i, "name": names.get(i), "image": logos.team(i)} for i in sorted(ids)}
+    return ToolOutput(answer.text, data)
+
+
+def _other_team_in_labels(spec: QuerySpec):
+    """(label, team name) when a compare side of a team question is labelled with another team, else None.
+
+    Every side is the same subject, so "Kolossos home" vs "Aris away" would really be Kolossos away
+    under Aris's name: the number check can't see a wrong label. A team the side (or the whole
+    question) plays against is fine: "vs Aris".
+    """
+    if not spec.team or not spec.compare:
+        return None
+    found = resolve_team(spec.team)
+    subject = found.candidates[0][0] if found.status == "match" else None
+    conn = get_connection()
+    try:
+        aliases = conn.execute("SELECT a.normalized, t.id, t.name FROM team_aliases a JOIN teams t ON t.id = a.team_id "
+                               "WHERE length(a.normalized) >= 4").fetchall()
+    finally:
+        conn.close()
+    for side in spec.compare:
+        label = f" {normalize_name(side.label)} "
+        against = {normalize_name(o) for o in (side.opponent, spec.opponent) if o}
+        for alias, team_id, name in aliases:
+            if team_id != subject and f" {alias} " in label and alias not in against                     and not any(alias in o or o in alias for o in against):
+                return side.label, name
+    return None
+
+
+def query_stats(spec: QuerySpec, season_named=True) -> ToolOutput:
     """One player's or team's stats with any filters (opponent, venue, last N, with/without a player, ...)."""
-    return answer_spec_for_question(spec, season_named).text
+    wrong = _other_team_in_labels(spec)
+    if wrong:
+        raise QueryError(f"every compare side is {spec.team}, but the side '{wrong[0]}' is labelled with another "
+                         f"team ({wrong[1]}). For two teams, call query_stats once per team with that team's "
+                         "filters (the same stats in both calls).")
+    return _output("query", answer_spec_for_question(spec, season_named))
 
 
 def _ranked(kind, spec, season_named, focus_team=None):
     from llm.question_parser import RankingRequest
 
-    return answer_ranking_for_question(RankingRequest(kind, spec, focus_team), season_named).text
+    return _output(kind, answer_ranking_for_question(RankingRequest(kind, spec, focus_team), season_named))
 
 
-def team_rankings(args: TeamRankingsArgs, season_named=True) -> str:
+def team_rankings(args: TeamRankingsArgs, season_named=True) -> ToolOutput:
     return _ranked("team_rankings", RankingSpec(**args.model_dump(exclude={"team"})), season_named, args.team)
 
 
-def matchup(spec: MatchupSpec, season_named=True) -> str:
+def matchup(spec: MatchupSpec, season_named=True) -> ToolOutput:
     return _ranked("matchup", spec, season_named)
 
 
-def player_rankings(args: PlayerRankingsArgs, season_named=True) -> str:
+def player_rankings(args: PlayerRankingsArgs, season_named=True) -> ToolOutput:
     return _ranked("player_rankings", args, season_named)
 
 
-def player_profile(spec: PlayerProfileSpec, season_named=True) -> str:
+def player_profile(spec: PlayerProfileSpec, season_named=True) -> ToolOutput:
     return _ranked("player_profile", spec, season_named)
 
 
-def lineup_rankings(spec: LineupSpec, season_named=True) -> str:
+def lineup_rankings(spec: LineupSpec, season_named=True) -> ToolOutput:
     return _ranked("lineups", spec, season_named)
 
 
@@ -170,7 +246,7 @@ def team_roster(args: TeamRosterArgs, season_named=True) -> str:
 class Tool:
     name: str
     args: type  # the Pydantic model the LLM fills in
-    run: Callable[..., str]  # (args, season_named) -> text
+    run: Callable[..., "str | ToolOutput"]  # (args, season_named) -> text, or text and data
     description: str  # what the LLM reads to choose a tool
 
 
@@ -192,7 +268,9 @@ TOOLS = {tool.name: tool for tool in (
          "quarter/half points like points_q4, points_first_half). "
          "side='opponent' for what teams allowed. Set team to point out one team's rank."),
     Tool("matchup", MatchupSpec, matchup,
-         "Two teams side by side with their value and league rank for each stat."),
+         "Two teams side by side with their value and league rank for each stat. Its filters (venue, last_n, "
+         "...) apply to BOTH teams; when the teams need different filters (A at home vs B away), use "
+         "query_stats once per team instead, with the same stats in both calls."),
     Tool("player_rankings", PlayerRankingsArgs, player_rankings,
          "List the league's (or one team's) players by a stat: leaders, top N."),
     Tool("player_profile", PlayerProfileSpec, player_profile,
@@ -210,22 +288,28 @@ TOOLS = {tool.name: tool for tool in (
 )}
 
 
-def run_tool(name: str, raw_args: dict, season_named: bool = True) -> str:
+def run_tool_output(name: str, raw_args: dict, season_named: bool = True) -> ToolOutput:
     """Validate raw_args (from the LLM) against the tool's model and run it.
 
-    Always returns text: the answer, or "Error: ..." for an unknown tool,
-    invalid arguments or a question the data can't answer.
+    Always returns a ToolOutput: the answer (with its data, for the stat and ranking tools), or
+    "Error: ..." for an unknown tool, invalid arguments or a question the data can't answer.
     """
     tool = TOOLS.get(name)
     if tool is None:
-        return f"Error: there is no tool named '{name}'. Tools: {', '.join(TOOLS)}."
+        return ToolOutput(f"Error: there is no tool named '{name}'. Tools: {', '.join(TOOLS)}.")
     try:
         args = tool.args.model_validate(raw_args)
     except ValidationError as exc:
         problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in exc.errors())
-        return f"Error: invalid arguments for {name}: {problems}"
+        return ToolOutput(f"Error: invalid arguments for {name}: {problems}")
     try:
-        return tool.run(args, season_named)
+        out = tool.run(args, season_named)
     except QueryError as exc:
         hint = f" Candidates: {', '.join(name for _, name in exc.candidates)}." if exc.candidates else ""
-        return f"Error: {exc}{hint}"
+        return ToolOutput(f"Error: {exc}{hint}")
+    return out if isinstance(out, ToolOutput) else ToolOutput(out)
+
+
+def run_tool(name: str, raw_args: dict, season_named: bool = True) -> str:
+    """run_tool_output's text only: what the LLM reads."""
+    return run_tool_output(name, raw_args, season_named).text

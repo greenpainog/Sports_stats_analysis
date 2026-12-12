@@ -1,4 +1,5 @@
-<!-- The results page for /search?q=...: the answer box, the tables, related searches. -->
+<!-- The results page for /search?q=...: the answer box, the tables, related searches.
+     An agent answer gets cards drawn from its lookups' data (lib/agentcards.js). -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -6,6 +7,8 @@ import AnswerBox from '../components/AnswerBox.vue'
 import ExampleList from '../components/ExampleList.vue'
 import GamesTable from '../components/GamesTable.vue'
 import StatTable from '../components/StatTable.vue'
+import VersusCard from '../components/VersusCard.vue'
+import { agentCards } from '../lib/agentcards.js'
 import { search } from '../lib/api.js'
 import { relatedSearches } from '../lib/related.js'
 import { comparisonTable, firstLine, headline, leagueTable, rankingHeadline, rankingTable } from '../lib/results.js'
@@ -60,6 +63,7 @@ const ranking = computed(() => (ask.value?.ranking_result ? rankingTable(ask.val
 const comparison = computed(() => (result.value?.comparison ? comparisonTable(result.value) : null))
 const byLeague = computed(() => (result.value && !result.value.comparison ? leagueTable(result.value) : null))
 const related = computed(() => relatedSearches(ask.value))
+const cards = computed(() => (agent.value ? agentCards(agent.value.steps) : []))
 const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 'TEAM', matchup: 'TEAM',
   player_profile: 'STAT', lineups: 'LINEUP' })[ask.value?.ranking_kind] ?? 'NAME')
 </script>
@@ -94,6 +98,17 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
       <StatTable v-if="ranking" :columns="ranking.columns" :rows="ranking.rows" :name-label="rankingName"
                  :show-rank="ask.ranking_kind !== 'matchup' && ask.ranking_kind !== 'player_profile'" />
 
+      <template v-for="(c, i) in cards" :key="i">
+        <VersusCard v-if="c.type === 'versus'" :title="c.title" :teams="c.teams" :keys="['a', 'b']" :groups="c.groups"
+                    :captions="c.captions" named>
+          <p v-if="c.note" class="foot muted small">{{ c.note }}</p>
+        </VersusCard>
+        <div v-else class="table-block">
+          <h2 v-if="c.title" class="sub">{{ c.title }}</h2>
+          <StatTable :columns="c.columns" :rows="c.rows" :name-label="c.nameLabel" :show-rank="c.showRank" />
+        </div>
+      </template>
+
       <details v-if="agent?.steps?.length" class="card steps">
         <summary>How the agent found this ({{ agent.steps.length }} lookups)</summary>
         <pre v-for="(step, i) in agent.steps" :key="i"><b>{{ step.tool }}</b> {{ JSON.stringify(step.args) }}
@@ -123,6 +138,7 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
 .picks h2 { font-size: 16px; width: 100%; }
 .pick { padding: 6px 12px; border-radius: 999px; background: var(--accent-soft); }
 .sub { font-size: 16px; }
+.table-block { display: flex; flex-direction: column; gap: 8px; }
 .steps { padding: 14px 18px; }
 .steps summary { cursor: pointer; color: var(--muted); }
 .steps pre { white-space: pre-wrap; font-size: 12px; margin: 12px 0 0; color: var(--muted); }

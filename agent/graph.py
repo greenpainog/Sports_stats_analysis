@@ -26,7 +26,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
-from agent.tools import TOOLS, run_tool
+from agent.tools import TOOLS, run_tool_output
 from agent.verify import unsupported_numbers
 from api.service import names_season
 
@@ -95,6 +95,7 @@ Rules:
 - Earlier questions in this conversation are context for follow-ups ("and Zalgiris?", "what about away games?"): keep their stats and filters unless the new question changes them. Numbers from earlier tool results may be reused.
 - If a name is ambiguous, or the data can't answer the question, say so plainly instead of guessing.
 - with_player/without_player mean whole games a player played or missed. For who was ON THE FLOOR at the same time (lineups, "+/- when both are on the court", "with X on the bench") use on_floor_with/on_floor_without in query_stats: they cover only the minutes the lineup condition held (minutes, plus_minus, points_for/points_against for the team's points, possessions, off_rating/def_rating/net_rating per 100 possessions, and the subject's own box-score stats in that time). "Net rating" means net_rating (per 100 possessions), not plus-minus per 40. If the tool notes that games were left out, mention it.
+- matchup's filters (venue, last_n, ...) apply to BOTH teams. When the two teams need different filters ("A at home vs B away", "A's last 5 vs B's season"), call query_stats once per team with that team's filters (the same stats in both calls), never matchup.
 - Turnovers a team FORCES ("forces", "causes", "makes opponents commit") -> team_rankings with forced_turnovers (and team for one team). query_stats turnovers are always the subject's OWN turnovers, never forced ones.
 - "Against teams like X"/"teams similar to X"/"opponents ranked about the same as X in <stats>" -> one query_stats call with similar_to {{team: X, stats: the stats that define "like" (side 'opponent' for what a team allows)}}. Never pick the similar teams yourself from rankings. In the answer: name the teams the result lists with their numbers, give the number against them with its games next to the all-games number from the result, and repeat its notes (SMALL SAMPLE, no games against X yet).
 - "Clutch"/"crunch time" -> query_stats with clutch true: the last 5 minutes of the 4th quarter or overtime with the score within 5. Say what clutch means in a few words. Minutes in clutch time aren't available.
@@ -105,7 +106,7 @@ Rules:
   - a game ("who wins A vs B"): both teams' record this season (wins-losses), their last 5 games, and their head-to-head games this season if any;
   - a player's game ("will X score 20"): his season average, his last 5 games, and his games against that opponent;
   - a season or title ("who wins the Euroleague"): the teams with the best records this season.
-- Answer in a few short sentences: the conclusion first, then the numbers behind it, with the number of games each is based on."""
+- The page shows every stat from your tool results as cards and tables under your answer. So never write a table or a long list of numbers: answer in 2-4 short sentences, the conclusion first, then only the few numbers that matter most, with the number of games each is based on. Don't mention the cards or tables."""
 
 
 def build_graph(llm, today=None, seasons=None, checkpointer=None):
@@ -125,8 +126,11 @@ def build_graph(llm, today=None, seasons=None, checkpointer=None):
         calls = state["messages"][-1].tool_calls
         # Did the user name the season? If not, the tools add last season when this one has few games.
         named = names_season(this_turn(state["messages"])[0].text)
-        results = [ToolMessage(run_tool(call["name"], call["args"], named), tool_call_id=call["id"],
-                               name=call["name"]) for call in calls]
+        # The LLM reads only the text; the data rides along as the message's artifact for the page.
+        results = []
+        for call in calls:
+            out = run_tool_output(call["name"], call["args"], named)
+            results.append(ToolMessage(out.text, artifact=out.data, tool_call_id=call["id"], name=call["name"]))
         return {"messages": results}
 
     def finish(state: AgentState):
@@ -180,7 +184,7 @@ def build_graph(llm, today=None, seasons=None, checkpointer=None):
 
 
 def tool_steps(messages):
-    """[(tool name, args, result), ...] in the order the tools ran."""
+    """[(tool name, args, result text, data or None), ...] in the order the tools ran."""
     steps, args_by_id = [], {}
     for message in messages:
         if isinstance(message, AIMessage):
@@ -188,7 +192,7 @@ def tool_steps(messages):
                 args_by_id[call["id"]] = (call["name"], call["args"])
         elif isinstance(message, ToolMessage) and message.tool_call_id in args_by_id:
             name, args = args_by_id[message.tool_call_id]
-            steps.append((name, args, message.text))
+            steps.append((name, args, message.text, message.artifact))
     return steps
 
 
@@ -197,14 +201,14 @@ def fallback_answer(messages):
     if not steps:
         return "I couldn't back my answer with any tool result, so I can't answer this reliably."
     parts = ["I couldn't confirm every number in my summary, so here are the results it was based on:"]
-    parts += [f"[{name}]\n{result}" for name, _, result in steps]
+    parts += [f"[{name}]\n{result}" for name, _, result, _ in steps]
     return "\n\n".join(parts)
 
 
 @dataclass
 class AgentResult:
     answer: str
-    steps: list  # (tool name, args, result)
+    steps: list  # (tool name, args, result text, data or None)
     check: str  # "passed", "fixed" or "fallback"
 
 
@@ -237,6 +241,9 @@ def _load(store, conversation_id):
 
 def _save(store, conversation_id, messages):
     """Keep the conversation for a follow-up; a failure loses only the memory, not the answer."""
+    # The cards' data is only for this answer's page: keep the stored conversation small.
+    messages = [m.model_copy(update={"artifact": None}) if isinstance(m, ToolMessage) and m.artifact else m
+                for m in messages]
     try:
         store.save(conversation_id, messages)
     except Exception:

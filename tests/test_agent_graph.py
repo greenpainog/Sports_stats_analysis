@@ -69,7 +69,7 @@ def test_tool_result_goes_back_to_the_llm():
     result = run(graph_for(llm), "Shooter 3P%?")
     assert result.answer == "Sam Shooter shot 45.0% (9/20) on threes."
     assert result.check == "passed"
-    assert [name for name, _, _ in result.steps] == ["query_stats"]
+    assert [name for name, *_ in result.steps] == ["query_stats"]
     assert "9/20 = 45.0%" in result.steps[0][2]
     # The second LLM call saw the tool's result.
     second = llm.calls[1][1]
@@ -85,9 +85,14 @@ def test_several_tools_in_one_turn_and_recovering_from_an_error():
     ])
     result = run(graph_for(llm), "Kick assists")
     steps = result.steps
-    assert [name for name, _, _ in steps] == ["query_stats", "team_roster", "query_stats"]
+    assert [name for name, *_ in steps] == ["query_stats", "team_roster", "query_stats"]
     assert steps[0][2].startswith("Error:") and "Candidates" in steps[0][2]
     assert "Sid Kick: 3 games" in steps[1][2]
+    # The page's cards get the stat result as data; errors and the roster have none.
+    assert steps[0][3] is None and steps[1][3] is None
+    data = steps[2][3]
+    assert data["kind"] == "query" and data["result"]["subject"] == "Sid Kick"
+    assert "answer" not in data["result"]  # the text is already the step's result
     assert result.answer == "Sid Kick: 8 assists in 3 games."
 
 
@@ -106,6 +111,8 @@ def test_step_limit_forces_an_answer_without_tools():
 def test_prompt_names_the_current_season():
     prompt = agent_graph.system_prompt(seasons=["2025-26", "2026-27"])
     assert "the current one is 2026-27" in prompt and "Every number in your answer must come from a tool result" in prompt
+    assert "never write a table" in prompt  # the page draws the numbers as cards
+    assert "call query_stats once per team" in prompt  # matchup filters apply to both teams
 
 
 SHOOTER_3P = call("query_stats", {"player": "Sam Shooter", "stats": ["fg3_pct"]})

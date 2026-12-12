@@ -159,7 +159,7 @@ def run_question(graph, item):
         seconds = time.time() - start
         found = [fact_found(result.answer, kind, value) for kind, value in gold]
         turns.append({"question": turn["question"], "answer": result.answer, "check": result.check,
-                      "tools": [name for name, _, _ in result.steps], "seconds": round(seconds, 1),
+                      "tools": [name for name, *_ in result.steps], "seconds": round(seconds, 1),
                       "facts": [{"kind": k, "gold": v, "found": f} for (k, v), f in zip(gold, found)],
                       "passed": all(found)})
     return {"id": item["id"], "category": item.get("category"), "turns": turns,

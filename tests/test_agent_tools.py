@@ -5,7 +5,7 @@ No LLM is involved: run_tool gets the arguments an LLM would send.
 import pytest
 
 import database.db as db
-from agent.tools import TOOLS, run_tool
+from agent.tools import TOOLS, run_tool, run_tool_output
 from tests.test_stat_query import build_test_league
 
 
@@ -29,6 +29,30 @@ def test_compare_runs_every_side():
         "team": "Alpha", "stats": ["win_pct"],
         "compare": [{"label": "home", "venue": "home"}, {"label": "away", "venue": "away"}]})
     assert "home" in text and "away" in text
+
+
+def test_a_compare_side_named_after_another_team_is_refused():
+    # Every side is Alpha: a side labelled "Beta away" would be Alpha away under Beta's name.
+    text = run_tool("query_stats", {
+        "team": "Alpha", "stats": ["win_pct"],
+        "compare": [{"label": "Alpha home", "venue": "home"}, {"label": "Beta away", "venue": "away"}]})
+    assert text.startswith("Error: every compare side is Alpha") and "(Beta)" in text
+    assert "call query_stats once per team" in text
+    # Playing against another team is fine.
+    text = run_tool("query_stats", {
+        "team": "Alpha", "stats": ["win_pct"],
+        "compare": [{"label": "vs Beta", "opponent": "Beta"}, {"label": "vs Gamma", "opponent": "Gamma"}]})
+    assert not text.startswith("Error")
+
+
+def test_stat_tools_return_data_for_the_cards():
+    out = run_tool_output("query_stats", {"team": "Alpha", "stats": ["win_pct"]})
+    assert out.data["kind"] == "query" and out.data["result"]["subject"] == "Alpha"
+    team_id = out.data["result"]["subject_id"]
+    assert out.data["teams"][str(team_id)]["name"] == "Alpha"
+    out = run_tool_output("matchup", {"team_a": "Alpha", "team_b": "Beta", "season": "2024-25"})
+    assert out.data["kind"] == "matchup" and out.data["result"]["team_a"]["best_ranks"]
+    assert run_tool_output("team_roster", {"team": "Alpha", "season": "2024-25"}).data is None
 
 
 def test_team_roster_lists_who_played():
