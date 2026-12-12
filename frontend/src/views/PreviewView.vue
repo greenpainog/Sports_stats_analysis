@@ -2,8 +2,8 @@
      Header: both teams with record, last 10 and streak; the tip-off (or final score) between.
      Preview tab: season leaders and team stats (the better number marked) on the left; the table
      with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
-     Under the team stats, the injury report, per Basketnews: one click opens their report in a new
-     tab. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
+     Under the team stats, the injury report, per Basketnews: a button per team opens that team's
+     table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
      players here (lib/injuries.js).
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
@@ -16,7 +16,9 @@ import PlayerPhoto from '../components/PlayerPhoto.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import { clearInjuries, getPreview } from '../lib/api.js'
-import { CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, reportUrl } from '../lib/injuries.js'
+import {
+  CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, popupFeatures, reportUrl, teamReportUrl,
+} from '../lib/injuries.js'
 import {
   gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows, previewRoster,
   reportSource, teamStatRows,
@@ -103,7 +105,8 @@ const teamLeaders = computed(() => {
 
 // The injury report: each team's stored list (per Basketnews), and the Update flow.
 const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
-  rows: injuryRows(preview.value[side]), source: reportSource(preview.value[side]) })) : []))
+  rows: injuryRows(preview.value[side]), source: reportSource(preview.value[side]),
+  reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name) })) : []))
 const marks = computed(() => (shown.value ? injuryByPlayer(shown.value) : new Map()))
 const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
 const hasReport = computed(() => Boolean(preview.value && REPORT_URLS[preview.value.competition]))
@@ -116,6 +119,20 @@ const injuryError = ref(null)
 async function refresh() {
   const result = await getPreview(props.league, props.id)
   if (result.preview) preview.value = result.preview
+}
+/**
+ * One team's part of the Basketnews report, in a small window (the same one for both buttons).
+ * Without popups (or with a modifier key) the link opens as usual.
+ */
+function openReport(event, url) {
+  startUpdate()
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return
+  const popup = window.open(url, 'basketnews-injuries', popupFeatures(window))
+  if (popup) {
+    event.preventDefault()
+    popup.opener = null // Basketnews's page gets no handle on ours
+    popup.focus()
+  }
 }
 /** Before opening Basketnews: which league and season the report is for, and the way back. */
 function startUpdate() {
@@ -239,13 +256,33 @@ function openPlayer(id) {
 
             <section class="card injuries">
               <h2>Injury report <span class="muted small">per Basketnews</span></h2>
-              <a :href="reportLink" target="_blank" rel="noopener" class="show-report" @click="startUpdate">
-                {{ hasReport ? 'Show injury report' : 'Open Basketnews' }} <span aria-hidden="true">↗</span>
-              </a>
-              <p class="muted small">
-                <template v-if="hasReport">Opens Basketnews's {{ leagueName(preview.competition) }} injury report in a new tab.</template>
-                <template v-else>No Basketnews injury report link for the {{ leagueName(preview.competition) }} yet; this opens Basketnews.</template>
-              </p>
+              <div class="injury-grid">
+                <div v-for="t in injuries" :key="t.side" class="injury-col">
+                  <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
+                  <a v-if="t.reportUrl" :href="t.reportUrl" target="basketnews-injuries" rel="noopener" class="show-report"
+                     @click="openReport($event, t.reportUrl)">Injury report <span aria-hidden="true">↗</span></a>
+                  <template v-if="anyStored">
+                    <p v-if="!t.rows.length" class="muted small">Not on the report.</p>
+                    <ul v-else class="injury-list">
+                      <li v-for="r in t.rows" :key="r.player.id">
+                        <span class="injury-line">
+                          <span class="status" :class="r.status">{{ r.label }}</span>
+                          <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
+                        </span>
+                        <span class="muted small">{{ r.usage }}</span>
+                        <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
+                      </li>
+                    </ul>
+                    <p v-if="t.source" class="muted small updated">
+                      <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
+                      · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
+                    </p>
+                  </template>
+                </div>
+              </div>
+              <p v-if="hasReport" class="muted small">Each button opens that team's part of Basketnews's report in a small window.</p>
+              <p v-else class="muted small">Basketnews has no injury report for the {{ leagueName(preview.competition) }} that we know of.
+                <a :href="reportLink" target="_blank" rel="noopener" class="source-link">Open Basketnews ↗</a></p>
               <p v-if="injuryError" class="error small">{{ injuryError }}</p>
               <div v-if="lastImport" class="paste-result small">
                 <p>{{ lastImport.summary }}</p>
@@ -257,28 +294,8 @@ function openPlayer(id) {
                   <ul class="unmatched"><li v-for="(line, i) in lastImport.unmatched" :key="i" class="muted">{{ line }}</li></ul>
                 </details>
               </div>
-              <div v-if="anyStored" class="injury-grid">
-                <div v-for="t in injuries" :key="t.side" class="injury-col">
-                  <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
-                  <p v-if="!t.rows.length" class="muted small">Not on the report.</p>
-                  <ul v-else class="injury-list">
-                    <li v-for="r in t.rows" :key="r.player.id">
-                      <span class="injury-line">
-                        <span class="status" :class="r.status">{{ r.label }}</span>
-                        <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
-                      </span>
-                      <span class="muted small">{{ r.usage }}</span>
-                      <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
-                    </li>
-                  </ul>
-                  <p v-if="t.source" class="muted small updated">
-                    <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
-                    · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
-                  </p>
-                </div>
-              </div>
               <details class="how">
-                <summary class="muted small">Also show it here, with each player's minutes and points (optional)</summary>
+                <summary class="muted small">Also list them here, with each player's minutes and points (optional)</summary>
                 <ol class="steps small">
                   <li>Once: drag this button to your bookmarks bar:
                     <a :href="bookmark" class="bookmark" title="Drag me to your bookmarks bar" @click.prevent>Send to GreenStats</a>
@@ -480,7 +497,7 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .injuries { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .injuries > p { margin: 0; }
 .show-report {
-  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; border-radius: 999px;
+  align-self: flex-start; margin-bottom: 8px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; border-radius: 999px;
   background: var(--accent); color: var(--surface); font-weight: 600; text-decoration: none;
 }
 .show-report:hover, .show-report:focus-visible { filter: brightness(1.08); }
@@ -495,7 +512,7 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .paste-result p { margin: 0 0 4px; }
 .unmatched { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }
 .injury-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.injury-col { min-width: 0; }
+.injury-col { min-width: 0; display: flex; flex-direction: column; }
 .injury-list { list-style: none; margin: 0; padding: 0; }
 .injury-list li { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-top: 1px solid var(--border); min-width: 0; }
 .injury-line { display: flex; align-items: center; gap: 8px; min-width: 0; }

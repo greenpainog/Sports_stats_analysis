@@ -47,3 +47,33 @@ export function readImport(hash) {
 export function reportUrl(competition) {
   return REPORT_URLS[competition] ?? BASKETNEWS
 }
+
+// Each EuroLeague team's table on the report has an anchor ('#panathinaikos'). A word of our
+// team name (lower case) -> the anchor; read from the report page on 2026-12-12. Basketnews's
+// names can differ from ours (Fenerbahce Beko, Barça), so match on the word, not the whole name.
+const TEAM_ANCHORS = [
+  ['efes', 'anadolu-efes-istanbul'], ['olimpia', 'armani-olimpia-milan'], ['barcelona', 'barça'],
+  ['besiktas', 'besiktas-istanbul'], ['zvezda', 'crvena-zvezda-meridianbet'], ['dubai', 'dubai-basketball'],
+  ['bayern', 'fc-bayern-munich'], ['fenerbahce', 'fenerbahce-beko-istanbul'], ['hapoel', 'hapoel-ibi-tel-aviv'],
+  ['baskonia', 'kosner-baskonia'], ['asvel', 'ldlc-asvel-villeurbanne'], ['maccabi', 'maccabi-rapyd-tel-aviv'],
+  ['olympiacos', 'olympiacos'], ['panathinaikos', 'panathinaikos'], ['paris', 'paris-basketball'],
+  ['partizan', 'partizan-mozzart-bet'], ['real madrid', 'real-madrid'], ['valencia', 'valencia-basket'],
+  ['virtus', 'virtus-bologna'], ['zalgiris', 'zalgiris-kaunas'],
+]
+
+/** One team's part of its league's Basketnews report ('...html#panathinaikos'); null if unknown. */
+export function teamReportUrl(competition, teamName) {
+  const report = REPORT_URLS[competition]
+  if (!report) return null
+  const name = (teamName ?? '').toLowerCase()
+  const found = TEAM_ANCHORS.find(([word]) => name.includes(word))
+  return found ? `${report}#${encodeURIComponent(found[1])}` : report
+}
+
+/** The popup's size and place: one team's table, centred on the current window. */
+export const POPUP = { width: 720, height: 760 }
+export function popupFeatures(win) {
+  const left = Math.max(0, Math.round(win.screenX + (win.outerWidth - POPUP.width) / 2))
+  const top = Math.max(0, Math.round(win.screenY + (win.outerHeight - POPUP.height) / 2))
+  return `popup,width=${POPUP.width},height=${POPUP.height},left=${left},top=${top}`
+}

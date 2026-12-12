@@ -351,11 +351,12 @@ streak, home team first. The tabs are:
   <opponent>** switch. Career vs shows each player's loaded games against the other team, for any
   club and in every league. Injured players are marked.
 
-The injury report is **per Basketnews**: **Show injury report** opens Basketnews's EuroLeague
-injury report in a new tab, in one click. Basketnews blocks scripts and doesn't allow its pages
+The injury report is **per Basketnews**: each team has an **Injury report** button that opens its
+table of Basketnews's EuroLeague injury report (`...html#panathinaikos`) in a small window, in one
+click. Basketnews blocks scripts and doesn't allow its pages
 inside other sites, so the app never fetches or embeds it. Optionally, to list each team's injured
 players on the preview too (with minutes and points, and marked on the rosters), drag **Send to
-GreenStats** (under "Also show it here") to your bookmarks bar once, then click it on the report.
+GreenStats** (under "Also list them here") to your bookmarks bar once, then click it on the report.
 It sends the article's text (or only what you selected) to the app's `/injuries/import` page,
 which closes itself, and the preview updates. Each line is matched to the league's players, by
 full name or by surname under a team heading, and its words give the status: out, doubtful,
