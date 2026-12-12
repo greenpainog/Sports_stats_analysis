@@ -351,18 +351,18 @@ streak, home team first. The tabs are:
   <opponent>** switch. Career vs shows each player's loaded games against the other team, for any
   club and in every league. Injured players are marked.
 
-The injury report is **per Basketnews**. Basketnews blocks scripts, so the app never fetches it:
-your own browser opens the report, and a bookmark sends it to the app. Set up once: on a game
-preview, open Injury report → **How to update** and drag **Send to GreenStats** to your bookmarks
-bar. Then click **Update from Basketnews** (it opens the EuroLeague injury report in a new tab),
-and on that page click the **Send to GreenStats** bookmark. It sends the article's text (or only
-what you selected) to the app's `/injuries/import` page, which closes itself, and the preview
-updates. Each line is matched to the league's players, by full name or by surname under a team
-heading, and its words give the status: out, doubtful, questionable (also "game-time decision",
-"day-to-day"), probable or available; with none the player is "on report". Each player shows his
-minutes and points this season, so you can see how much the team loses, and each team's list says
-"per Basketnews" with the time and a link to the article. A report replaces the list of every team
-it mentions; **Clear** empties one team's list. Missed games (DNPs) are never read as injuries.
+The injury report is **per Basketnews**: **Show injury report** opens Basketnews's EuroLeague
+injury report in a new tab, in one click. Basketnews blocks scripts and doesn't allow its pages
+inside other sites, so the app never fetches or embeds it. Optionally, to list each team's injured
+players on the preview too (with minutes and points, and marked on the rosters), drag **Send to
+GreenStats** (under "Also show it here") to your bookmarks bar once, then click it on the report.
+It sends the article's text (or only what you selected) to the app's `/injuries/import` page,
+which closes itself, and the preview updates. Each line is matched to the league's players, by
+full name or by surname under a team heading, and its words give the status: out, doubtful,
+questionable (also "game-time decision", "day-to-day"), probable or available; with none the
+player is "on report". Each team's list says "per Basketnews" with the time and a link to the
+article. A report replaces the list of every team it mentions; **Clear** empties one team's list.
+Missed games (DNPs) are never read as injuries.
 
 Team logos and player photos are off by default: teams show their initials. They are for local
 use only and come out before any public release. To see them, add `VITE_SHOW_IMAGES=1` to
