@@ -1,6 +1,7 @@
 // The player page: turning a GET /players/{id} answer into what the page shows.
 // Plain functions (no Vue), so they are easy to test.
 import { minutesText, shooting } from './boxscore.js'
+import { venueWord } from './matchup.js'
 import { formatDate } from './results.js'
 import { LEAGUES, formatAverage, formatNumber, leagueName } from './stats.js'
 
@@ -114,7 +115,7 @@ export function gameRows(games) {
       date: formatDate(g.start_time),
       league: leagueShort(g.competition),
       leagueName: leagueName(g.competition),
-      at: g.venue === 'away' ? '@' : 'vs',
+      at: venueWord(g.venue, g.competition),
       opponent: g.opponent, // { id, name, image }
       result: scored ? `${won ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}` : '–',
       won,
@@ -188,7 +189,7 @@ export function splits(games) {
 export function nextGameLine(next) {
   if (!next) return null
   const when = next.time_confirmed ? WHEN.format(new Date(next.start_time)) : `${DAY.format(new Date(next.start_time))}, time to be confirmed`
-  return `${when} · ${leagueName(next.competition)} · ${next.venue === 'away' ? '@' : 'vs'} ${next.opponent.name}`
+  return `${when} · ${leagueName(next.competition)} · ${venueWord(next.venue, next.competition)} ${next.opponent.name}`
 }
 
 /** His record against the next opponent in words, or null if he never played them. */

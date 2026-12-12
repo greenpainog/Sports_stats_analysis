@@ -5,6 +5,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getPlayerGame } from '../lib/api.js'
+import { venueWord } from '../lib/matchup.js'
 import { formatDate } from '../lib/results.js'
 import { COURT, lineCells, lineFor, periodOptions, shotCounts, shotsIn, threePointPath } from '../lib/shotchart.js'
 import PlayerPhoto from './PlayerPhoto.vue'
@@ -86,7 +87,7 @@ const tip = (s) => `${s.made ? 'Made' : 'Missed'} ${s.value}-pointer, ${s.period
             {{ player.name }} <span class="arrow" aria-hidden="true">›</span>
           </RouterLink>
           <p v-if="game" class="game muted">
-            <TeamBadge :team="game.team" :size="18" /> {{ game.venue === 'away' ? '@' : 'vs' }}
+            <TeamBadge :team="game.team" :size="18" /> {{ venueWord(game.venue, game.competition) }}
             <TeamBadge :team="game.opponent" :size="18" /> {{ game.opponent.name }}
             <span v-if="result" :class="result.won ? 'win' : 'loss'">{{ result.text }}</span>
             · {{ formatDate(game.start_time) }}

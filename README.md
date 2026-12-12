@@ -336,10 +336,14 @@ The tabs are:
 - **Splits**: home/away, wins/losses, close games, phase and month;
 - **History**: each loaded season's record, place and how far it went; a season opens it.
 
+Games are written the European way, home team first and without "@" ("Maccabi – Zalgiris";
+a team's own games read "vs X" at home, "at X" away). `frontend/src/lib/matchup.js` keeps the
+US style ("Celtics @ Knicks") ready for when the NBA or NFL is added.
+
 A game that isn't played yet opens its **preview** (`/preview/<league>/<id>`, from
 `GET /previews/{league}/{id}`): from a game card on Scores or a league page, a team's next or
 upcoming game, or a player's next game. The header shows both teams with record, last 10 and
-streak. The tabs are:
+streak, home team first. The tabs are:
 - **Preview**: season leaders and team stats side by side (with 2P%, FT% and free throw attempts;
   the better number is marked, from the league ranks), the table with both teams marked, each
   team's last 5, the game's facts, and every loaded meeting between them;

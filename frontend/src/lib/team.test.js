@@ -63,7 +63,7 @@ describe('games and splits', () => {
   it('lists games newest first with the running record', () => {
     const rows = gameRows(GAMES)
     expect(rows.map((r) => [r.id, r.at, r.result, r.record, r.round])).toEqual([
-      [3, 'vs', 'W 90-80', '2-1', 'Playoffs'], [2, '@', 'L 75-78', '1-1', 'R2'], [1, 'vs', 'W 80-70', '1-0', 'R1']])
+      [3, 'vs', 'W 90-80', '2-1', 'Playoffs'], [2, 'at', 'L 75-78', '1-1', 'R2'], [1, 'vs', 'W 80-70', '1-0', 'R1']])
     expect(rows[0].cells.fg3).toBe('5/25')
     expect(roundText('regular_season', null)).toBe('')
   })

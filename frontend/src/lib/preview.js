@@ -1,15 +1,14 @@
 // The game preview: turning a GET /previews/{league}/{id} answer into what the page shows.
-// Plain functions (no Vue), so they are easy to test. "Sides" are listed away first, then
-// home, as on the game cards ("Olympiacos at Panathinaikos").
+// Plain functions (no Vue), so they are easy to test. The page shows the home team first, as
+// on the game cards (European style, lib/matchup.js); the functions here key by 'home'/'away'.
 import { NEUTRAL_STATS, ordinal, rankTone, rosterRows, roundText, statValue } from './team.js'
 import { formatDate } from './results.js'
+import { scoreText, venueWord } from './matchup.js'
 import { leagueShort } from './player.js'
 import { formatAverage, leagueName } from './stats.js'
 
 const WHEN = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
 const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
-
-export const SIDES = ['away', 'home']
 
 /** The header's half for one team: record, last 10 and streak. */
 export function headerSide(team) {
@@ -31,7 +30,7 @@ export function gameInfo(preview) {
   const round = roundText(preview.phase, preview.round_number)
   if (round) rows.push({ label: 'Round', value: round.startsWith('R') ? `Round ${preview.round_number}` : round })
   if (preview.arena) rows.push({ label: 'Arena', value: titleCase(preview.arena) })
-  if (preview.status === 'final') rows.push({ label: 'Final', value: `${preview.away.team.name} ${preview.away_score}, ${preview.home.team.name} ${preview.home_score}` })
+  if (preview.status === 'final') rows.push({ label: 'Final', value: scoreText(preview.competition, preview.home.team.name, preview.home_score, preview.away.team.name, preview.away_score) })
   return rows
 }
 
@@ -104,7 +103,7 @@ export function lastGameRows(team) {
   return team.last_games.map((g) => {
     const won = g.team_score > g.opponent_score
     return {
-      id: g.game_id, date: formatDate(g.start_time), won, at: g.venue === 'away' ? '@' : 'vs', opponent: g.opponent,
+      id: g.game_id, date: formatDate(g.start_time), won, at: venueWord(g.venue, g.competition), opponent: g.opponent,
       result: `${won ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}`,
     }
   })
@@ -116,7 +115,7 @@ export function headToHead(preview) {
     const winner = m.home_score > m.away_score ? m.home : m.away
     return {
       id: m.game_id, date: formatDate(m.start_time), league: leagueShort(m.competition), season: m.season,
-      text: `${m.away.name} ${m.away_score} @ ${m.home.name} ${m.home_score}`, winner: winner.id,
+      text: scoreText(m.competition, m.home.name, m.home_score, m.away.name, m.away_score), winner: winner.id,
     }
   })
   const wins = (side) => rows.filter((r) => r.winner === preview[side].team.id).length

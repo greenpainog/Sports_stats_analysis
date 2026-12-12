@@ -11,6 +11,7 @@ import TeamBadge from '../components/TeamBadge.vue'
 import { getBoxScore } from '../lib/api.js'
 import { boxColumns, boxWinner, cell, didNotPlay, periodLabel } from '../lib/boxscore.js'
 import { dayKey, dayLabel } from '../lib/dates.js'
+import { sideOrder } from '../lib/matchup.js'
 import { initials } from '../lib/scores.js'
 import { leagueName } from '../lib/stats.js'
 
@@ -43,10 +44,9 @@ watch(() => props.id, async (id) => {
 }, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
-const sides = computed(() => (box.value ? [
-  { side: 'away', ...box.value.away },
-  { side: 'home', ...box.value.home },
-] : []))
+// Home team first in European leagues (lib/matchup.js).
+const sides = computed(() => (box.value
+  ? sideOrder(box.value.competition).map((side) => ({ side, ...box.value[side] })) : []))
 const won = computed(() => (box.value ? boxWinner(box.value) : null))
 const columns = computed(() => (box.value ? boxColumns(box.value) : []))
 const day = computed(() => (box.value ? dayKey(new Date(box.value.start_time)) : null))

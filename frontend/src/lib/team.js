@@ -1,5 +1,6 @@
 // The team page: turning a GET /teams/{id} answer into what the page shows.
 // Plain functions (no Vue), so they are easy to test.
+import { venueWord } from './matchup.js'
 import { formatDate } from './results.js'
 import { formatAverage, formatNumber, leagueName, longLabel, shortLabel } from './stats.js'
 import { leagueShort, signed } from './player.js'
@@ -106,7 +107,7 @@ export function gameRows(games) {
       id: g.game_id,
       date: formatDate(g.start_time),
       round: roundText(g.phase, g.round_number),
-      at: g.venue === 'away' ? '@' : 'vs',
+      at: venueWord(g.venue, g.competition),
       opponent: g.opponent,
       result: `${won ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}`,
       won,
@@ -140,7 +141,7 @@ export function upcomingRows(upcoming) {
     sourceId: u.source_game_id,
     when: u.time_confirmed ? WHEN.format(new Date(u.start_time)) : `${DAY.format(new Date(u.start_time))}, time TBC`,
     round: roundText(u.phase, u.round_number),
-    at: u.venue === 'away' ? '@' : 'vs',
+    at: venueWord(u.venue, u.competition),
     opponent: u.opponent,
     arena: u.arena,
   }))

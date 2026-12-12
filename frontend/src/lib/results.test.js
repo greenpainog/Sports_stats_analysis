@@ -55,7 +55,7 @@ describe('games table', () => {
   })
   it('marks away games and results', () => {
     expect(table.rows[0]).toMatchObject({ at: 'vs', result: 'L 64-76', won: false, date: '17 Nov 2026' })
-    expect(table.rows[2]).toMatchObject({ at: '@', result: 'W 84-71', won: true })
+    expect(table.rows[2]).toMatchObject({ at: 'at', result: 'W 84-71', won: true })
   })
   it('ends with Average and Total rows', () => {
     expect(table.footer.map((f) => f.label)).toEqual(['Average', 'Total'])
