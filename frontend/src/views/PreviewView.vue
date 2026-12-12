@@ -3,7 +3,8 @@
      Preview tab: season leaders and team stats (the better number marked) on the left; the table
      with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
-     Away team first, as on the game cards. The tab lives in the address (?tab=home). -->
+     Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
+     the address (?tab=away). -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -13,10 +14,11 @@ import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import { getPreview } from '../lib/api.js'
 import {
-  SIDES, gameInfo, headToHead, headerSide, lastGameRows, leaderRows, previewRoster, teamStatRows,
+  gameInfo, headToHead, headerSide, lastGameRows, leaderRows, previewRoster, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
+import { matchupText, sideOrder } from '../lib/matchup.js'
 import { leagueName } from '../lib/stats.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
@@ -52,17 +54,27 @@ onBeforeUnmount(() => controller?.abort())
 
 // After the router's own title (it runs on every address change, the tab switch included).
 watch([preview, () => route.query.tab], ([p]) => {
-  document.title = p ? `${p.away.team.name} @ ${p.home.team.name} · GreenStats` : 'GreenStats'
+  document.title = p ? `${matchupText(p.competition, p.home.team.name, p.away.team.name)} · GreenStats` : 'GreenStats'
 }, { flush: 'post' })
 
-const heads = computed(() => (preview.value ? SIDES.map((side) => ({ side, ...headerSide(preview.value[side]) })) : []))
+// The two sides in the order shown ('first' on the left): home first in European leagues.
+const order = computed(() => sideOrder(preview.value?.competition))
+const heads = computed(() => {
+  const p = preview.value
+  if (!p) return []
+  return order.value.map((side, i) => {
+    const other = side === 'home' ? 'away' : 'home'
+    return { side, pos: i ? 'second' : 'first', ...headerSide(p[side]), score: p[`${side}_score`],
+      lost: p[`${side}_score`] < p[`${other}_score`] }
+  })
+})
 const info = computed(() => (preview.value ? gameInfo(preview.value) : []))
 const leaders = computed(() => (preview.value ? leaderRows(preview.value) : []))
 const stats = computed(() => (preview.value ? teamStatRows(preview.value) : []))
-const last = computed(() => (preview.value ? SIDES.map((side) => ({ side, team: preview.value[side].team,
+const last = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
   games: lastGameRows(preview.value[side]) })) : []))
 const meetings = computed(() => (preview.value ? headToHead(preview.value) : { rows: [], summary: '' }))
-const both = computed(() => (preview.value ? SIDES.map((side) => preview.value[side].team.id) : []))
+const both = computed(() => (preview.value ? order.value.map((side) => preview.value[side].team.id) : []))
 const round = computed(() => (preview.value ? roundText(preview.value.phase, preview.value.round_number) : ''))
 const kickoff = computed(() => {
   const p = preview.value
@@ -109,16 +121,14 @@ function openPlayer(id) {
 
     <template v-else>
       <header class="card matchup">
-        <div v-for="(h, i) in heads" :key="h.side" class="side" :class="h.side">
+        <div v-for="h in heads" :key="h.side" class="side" :class="h.pos">
           <TeamBadge :team="h.team" :size="64" />
           <div class="side-text">
             <RouterLink :to="teamLink(h.team)" class="team-name">{{ h.team.name }}</RouterLink>
             <span class="record">{{ h.record }}</span>
             <span class="muted small">{{ h.lastTen }}<template v-if="h.streak"> · <span :class="h.streak.startsWith('W') ? 'win' : 'loss'">{{ h.streak }}</span></template></span>
           </div>
-          <span v-if="preview.status === 'final'" class="final-score" :class="{ lost: i === 0 ? preview.away_score < preview.home_score : preview.home_score < preview.away_score }">
-            {{ h.side === 'away' ? preview.away_score : preview.home_score }}
-          </span>
+          <span v-if="preview.status === 'final'" class="final-score" :class="{ lost: h.lost }">{{ h.score }}</span>
         </div>
         <div class="middle">
           <span class="kickoff">{{ kickoff }}</span>
@@ -140,13 +150,13 @@ function openPlayer(id) {
           <div class="column">
             <section v-if="leaders.length" class="card versus">
               <div class="versus-head">
-                <span class="team-cell"><TeamBadge :team="preview.away.team" :size="22" /></span>
+                <span class="team-cell"><TeamBadge :team="preview[order[0]].team" :size="22" /></span>
                 <h2>Season leaders</h2>
-                <span class="team-cell right"><TeamBadge :team="preview.home.team" :size="22" /></span>
+                <span class="team-cell right"><TeamBadge :team="preview[order[1]].team" :size="22" /></span>
               </div>
               <div v-for="r in leaders" :key="r.stat" class="leader-row">
-                <template v-for="side in ['away', 'home']" :key="side">
-                  <div v-if="r[side]" class="leader" :class="side" role="link" tabindex="0"
+                <template v-for="(side, i) in order" :key="side">
+                  <div v-if="r[side]" class="leader" :class="i ? 'second' : 'first'" role="link" tabindex="0"
                        @click="openPlayer(r[side].player.id)" @keydown.enter="openPlayer(r[side].player.id)">
                     <PlayerPhoto :player="r[side].player" :size="36" />
                     <span class="leader-text">
@@ -154,8 +164,8 @@ function openPlayer(id) {
                       <span class="muted small name">{{ r[side].player.name }}</span>
                     </span>
                   </div>
-                  <div v-else class="leader" :class="side"><span class="muted">–</span></div>
-                  <span v-if="side === 'away'" class="stat-label">{{ r.label }}</span>
+                  <div v-else class="leader" :class="i ? 'second' : 'first'"><span class="muted">–</span></div>
+                  <span v-if="i === 0" class="stat-label">{{ r.label }}</span>
                 </template>
               </div>
               <p class="foot muted small">Per game, at least half of the team's games played.</p>
@@ -163,19 +173,19 @@ function openPlayer(id) {
 
             <section v-if="stats.length" class="card versus">
               <div class="versus-head">
-                <span class="team-cell"><TeamBadge :team="preview.away.team" :size="22" /></span>
+                <span class="team-cell"><TeamBadge :team="preview[order[0]].team" :size="22" /></span>
                 <h2>Team stats</h2>
-                <span class="team-cell right"><TeamBadge :team="preview.home.team" :size="22" /></span>
+                <span class="team-cell right"><TeamBadge :team="preview[order[1]].team" :size="22" /></span>
               </div>
               <div v-for="r in stats" :key="r.stat" class="stat-row">
-                <span class="cell away">
-                  <span class="value" :class="{ best: r.better === 'away' }">{{ r.away.value }}</span>
-                  <span class="rank small" :class="r.away.tone">{{ r.away.rank }}</span>
+                <span class="cell first">
+                  <span class="value" :class="{ best: r.better === order[0] }">{{ r[order[0]].value }}</span>
+                  <span class="rank small" :class="r[order[0]].tone">{{ r[order[0]].rank }}</span>
                 </span>
                 <span class="stat-label">{{ r.label }}</span>
-                <span class="cell home">
-                  <span class="rank small" :class="r.home.tone">{{ r.home.rank }}</span>
-                  <span class="value" :class="{ best: r.better === 'home' }">{{ r.home.value }}</span>
+                <span class="cell second">
+                  <span class="rank small" :class="r[order[1]].tone">{{ r[order[1]].rank }}</span>
+                  <span class="value" :class="{ best: r.better === order[1] }">{{ r[order[1]].value }}</span>
                 </span>
               </div>
               <p class="foot muted small">Per game, {{ preview.season }}, all phases. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
@@ -291,8 +301,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 /* Header */
 .matchup { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 18px 20px; }
 .side { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.side.away { grid-column: 1; }
-.side.home { grid-column: 3; flex-direction: row-reverse; text-align: right; }
+.side.first { grid-column: 1; }
+.side.second { grid-column: 3; flex-direction: row-reverse; text-align: right; }
 .middle { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
 .side-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .team-name { font-size: 20px; font-weight: 700; color: inherit; text-decoration: none; }
@@ -300,7 +310,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .record { font-size: 16px; font-weight: 600; }
 .kickoff { font-size: 20px; font-weight: 700; }
 .final-score { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: auto; }
-.side.home .final-score { margin-left: 0; margin-right: auto; }
+.side.second .final-score { margin-left: 0; margin-right: auto; }
 .final-score.lost { color: var(--muted); }
 .box-link { color: var(--accent); }
 
@@ -325,20 +335,20 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 }
 .stat-label { text-align: center; font-size: 13px; color: var(--muted); }
 .leader { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
-.leader.home { flex-direction: row-reverse; text-align: right; }
+.leader.second { flex-direction: row-reverse; text-align: right; }
 .leader-text { display: flex; flex-direction: column; min-width: 0; }
-.leader.home .leader-text { align-items: flex-end; }
+.leader.second .leader-text { align-items: flex-end; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leader:hover .name { color: var(--accent); }
 .value {
   font-weight: 700; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 999px; align-self: flex-start;
 }
-.leader.home .value { align-self: flex-end; }
+.leader.second .value { align-self: flex-end; }
 .value.best { background: var(--accent); color: var(--surface); }
 .cell { display: flex; align-items: center; gap: 8px; font-size: 15px; }
-.cell.home { justify-content: flex-end; }
+.cell.second { justify-content: flex-end; }
 .rank { color: var(--muted); min-width: 3ch; }
-.cell.home .rank { text-align: right; }
+.cell.second .rank { text-align: right; }
 .top { color: var(--win); font-weight: 600; }
 .bottom { color: var(--loss); }
 .foot { margin: 8px 16px 0; }
@@ -414,9 +424,9 @@ tr.never td { color: var(--muted); }
 @media (max-width: 640px) {
   .wide { display: none; }
   .matchup { grid-template-columns: 1fr; }
-  .side.home { grid-column: 1; flex-direction: row; text-align: left; order: 2; }
+  .side.second { grid-column: 1; flex-direction: row; text-align: left; order: 2; }
   .middle { grid-column: 1; grid-row: auto; order: 1; }
-  .side.home .final-score { margin-left: auto; margin-right: 0; }
+  .side.second .final-score { margin-left: auto; margin-right: 0; }
   .last-grid { grid-template-columns: 1fr; }
 }
 </style>

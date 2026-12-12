@@ -1,5 +1,6 @@
 // Turn API answers into what the results page shows: a headline sentence and tables.
 // Everything here is plain functions (no Vue), so it is easy to test.
+import { venueWord } from './matchup.js'
 import { LEAGUES, formatAverage, formatNumber, leagueName, longLabel, shortLabel, summaryAverage, summaryTotal } from './stats.js'
 
 const leagueShort = (id) => LEAGUES.find((l) => l.id === id)?.short ?? id ?? ''
@@ -18,7 +19,7 @@ export function gamesTable(result) {
     return {
       id: game.game_id,
       date: formatDate(game.start_time),
-      at: game.venue === 'away' ? '@' : 'vs',
+      at: venueWord(game.venue, game.competition),
       opponent: game.opponent,
       result: scored ? `${won ? 'W' : 'L'} ${game.team_score}-${game.opponent_score}` : '–',
       won,

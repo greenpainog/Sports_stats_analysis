@@ -38,7 +38,7 @@ describe('bio', () => {
 describe('game log', () => {
   const rows = gameRows(games)
   it('shows league, opponent, result and the line', () => {
-    expect(rows[0]).toMatchObject({ id: 3, league: 'EL', at: '@', result: 'L 70-80', won: false, date: '2 Dec 2026' })
+    expect(rows[0]).toMatchObject({ id: 3, league: 'EL', at: 'at', result: 'L 70-80', won: false, date: '2 Dec 2026' })
     expect(rows[0].cells).toMatchObject({ minutes: '30:30', points: '20', fg: '7/14', fg3: '2/6', ft: '4/4', plus_minus: '-6' })
     expect(rows[2].cells.plus_minus).toBe('+4')
   })
@@ -86,7 +86,7 @@ describe('seasons and next game', () => {
   it('describes the next game and his record against that team', () => {
     const next = { competition: 'euroleague', start_time: '2026-12-11T19:15:00Z', time_confirmed: false, venue: 'away',
       opponent: team(2, 'Beta'), versus: avg }
-    expect(nextGameLine(next)).toBe('Fri 11 Dec, time to be confirmed · Euroleague · @ Beta')
+    expect(nextGameLine(next)).toBe('Fri 11 Dec, time to be confirmed · Euroleague · at Beta')
     expect(versusLine(next)).toBe(
       'In 3 games against them: 10.0 points, 2.0 rebounds, 3.0 assists per game; his team went 2-1.')
     expect(versusLine({ ...next, versus: null })).toBe(null)

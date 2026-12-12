@@ -52,7 +52,7 @@ describe('header and game info', () => {
     expect(gameInfo({ ...PREVIEW, time_confirmed: false })[0].value).toMatch(/time to be confirmed$/)
     const final = gameInfo({ ...PREVIEW, status: 'final', home_score: 80, away_score: 75, phase: 'playoffs' })
     expect(final.find((r) => r.label === 'Round').value).toBe('Playoffs')
-    expect(final.at(-1)).toEqual({ label: 'Final', value: 'Olympiacos 75, Panathinaikos 80' })
+    expect(final.at(-1)).toEqual({ label: 'Final', value: 'Panathinaikos 80-75 Olympiacos' })
   })
   it('title-cases capitals only', () => {
     expect(titleCase('PAOK SPORTS ARENA')).toBe('Paok Sports Arena')
@@ -87,7 +87,7 @@ describe('games', () => {
   it('writes the last games', () => {
     const rows = lastGameRows({ last_games: [
       { game_id: 5, start_time: '2026-12-04T19:00:00Z', venue: 'away', opponent: named(22, 'Besiktas'), team_score: 84, opponent_score: 72 }] })
-    expect(rows[0]).toMatchObject({ id: 5, won: true, at: '@', result: 'W 84-72' })
+    expect(rows[0]).toMatchObject({ id: 5, won: true, at: 'at', result: 'W 84-72' })
   })
   it('sums up the head-to-head', () => {
     const meet = (id, home, away, hs, as) => ({ game_id: id, start_time: '2026-01-01T19:00:00Z', competition: 'greek_league',
@@ -97,7 +97,7 @@ describe('games', () => {
     expect(headToHead(PREVIEW).summary).toMatch(/^No meetings/)
     const h2h = headToHead({ ...PREVIEW, head_to_head: [meet(1, pao, oly, 80, 70), meet(2, oly, pao, 90, 85), meet(3, oly, pao, 88, 80)] })
     expect(h2h.summary).toBe('Olympiacos lead 2-1 in 3 meetings.')
-    expect(h2h.rows[0]).toMatchObject({ league: 'GBL', text: 'Olympiacos 70 @ Panathinaikos 80', winner: 2 })
+    expect(h2h.rows[0]).toMatchObject({ league: 'GBL', text: 'Panathinaikos 80-70 Olympiacos', winner: 2 })
     expect(headToHead({ ...PREVIEW, head_to_head: [meet(1, pao, oly, 80, 70), meet(2, oly, pao, 90, 85)] }).summary)
       .toBe('2 meetings, 1-1.')
   })

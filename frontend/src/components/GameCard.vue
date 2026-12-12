@@ -4,23 +4,23 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { stripDay } from '../lib/league.js'
+import { matchupText, scoreText, sideOrder } from '../lib/matchup.js'
 import { cardFooter, statusLabel, winner } from '../lib/scores.js'
 import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({ game: { type: Object, required: true }, showDay: { type: Boolean, default: false } })
 
 const won = computed(() => winner(props.game))
-const sides = computed(() => [
-  { side: 'away', team: props.game.away, score: props.game.away_score },
-  { side: 'home', team: props.game.home, score: props.game.home_score },
-])
+// Home team first in European leagues (lib/matchup.js).
+const sides = computed(() => sideOrder(props.game.competition).map((side) => (
+  { side, team: props.game[side], score: props.game[`${side}_score`] })))
 const footer = computed(() => cardFooter(props.game))
 const target = computed(() => (props.game.game_id
   ? { name: 'game', params: { id: props.game.game_id } }
   : { name: 'preview', params: { league: props.game.competition, id: props.game.source_game_id } }))
 const label = computed(() => (props.game.game_id
-  ? `Box score: ${props.game.away.name} ${props.game.away_score}, ${props.game.home.name} ${props.game.home_score}`
-  : `Preview: ${props.game.away.name} at ${props.game.home.name}`))
+  ? `Box score: ${scoreText(props.game.competition, props.game.home.name, props.game.home_score, props.game.away.name, props.game.away_score)}`
+  : `Preview: ${matchupText(props.game.competition, props.game.home.name, props.game.away.name)}`))
 </script>
 
 <template>
