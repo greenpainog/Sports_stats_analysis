@@ -400,6 +400,16 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   **edges** behind it (`analysis/edges.py`): stats where one team's attack meets a defence that
   lets exactly that through, with league ranks and games, e.g. "Aris 3-point % 35.9% (3rd best of
   14), Kolossos allows 38.7% (2nd worst)". Edges use this season's loaded games.
+- **A bookmaker's line, both sides:** `?handicap=6.5` (the home team's line) and `?total=158.5`
+  give each side's chance, e.g. "Kolossos Rhodes +6.5: 60%, Aris Thessaloniki -6.5: 40%". That's the
+  real question: which side of the bookmaker's line the stats favour.
+- **Context** (every league): each team's record and average margin at this venue this season, its
+  last 5 games with how far it beat or missed the model's expectation, short rest (a game under 72
+  hours before, e.g. a EuroCup game on Wednesday), and the last meetings. All leagues are walked
+  together in date order, so a midweek EuroCup loss counts for Saturday's Greek league game.
+  In the backtest, letting form, home/away form or rest move the numbers made older seasons'
+  margins slightly worse (the ratings already weigh recent games more), so they are context, not
+  weights (`--tune-form` re-checks this).
 - **Backtest** (`python -m eval.backtest_projections`, `--tune` to re-pick the settings on older
   seasons): every game projected from the games before it. In every league and season the 75%
   lines hit 75-78% of the time, so the probabilities are honest. The model misses a team's points

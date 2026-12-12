@@ -165,3 +165,60 @@ def test_edges_show_where_an_attack_meets_a_soft_defence(league):
     weaknesses = team_edges("euroleague", "2026-27", weak, strong)
     assert weaknesses and all(e.strength < 0 for e in weaknesses)
     assert "only" in weaknesses[0].text and "1st best" in weaknesses[0].text  # Strong allows the fewest
+
+
+# --- Form, venue form, rest and bookmaker lines --------------------------------
+
+def _iso(day, hour=19):
+    return f"2025-{1 + day // 28:02d}-{1 + day % 28:02d}T{hour:02d}:00:00Z"
+
+
+def _two_leagues():
+    """A league of the four teams, plus a second league where Weak plays one midweek game."""
+    league = [Played(i, "2025-26", _iso(day), home, away, False, h, a, 75.8, {})
+              for i, (day, home, away, h, a) in enumerate(_schedule(rounds=4))]
+    last_day = max(day for day, *_ in _schedule(rounds=4))
+    cup = [Played(999, "2025-26", _iso(1), "Other", "Another", False, 80, 80, 75.8, {}),  # a league's first game
+           Played(1000, "2025-26", _iso(last_day + 1), "Other", "Weak", False, 100, 60, 75.8, {})]  # has no projection
+    return {"greek_league": league, "eurocup": cup}, last_day + 2
+
+
+def test_form_counts_every_league_and_short_rest():
+    from analysis.projections import models_before
+
+    games, next_day = _two_leagues()
+    models = models_before(games_by_competition=games)
+    p = models["greek_league"].project("greek_league", "2025-26", "Strong", "Weak", start_time=_iso(next_day, 14))
+    weak = p.form["away"]
+    assert weak.recent[0].opponent_id == "Other" and weak.recent[0].margin == -40  # the cup game counts
+    assert weak.rest_hours == pytest.approx(19)  # 19:00 the day before -> 14:00
+    assert weak.venue == "away" and all(g.venue == "away" for g in weak.venue_games)
+    assert p.form["home"].adjustment == 0  # weights are 0 by default: context only
+
+
+def test_form_weights_move_the_margin_not_the_total():
+    from dataclasses import replace
+
+    from analysis.projections import LEAGUE_SETTINGS, models_before
+
+    games, next_day = _two_leagues()
+    plain = models_before(games_by_competition=games)["greek_league"]
+    weighted = {c: replace(LEAGUE_SETTINGS[c], form_weight=0.5, rest_penalty=3) for c in games}
+    tilted = models_before(settings_by_competition=weighted, games_by_competition=games)["greek_league"]
+    a = plain.project("greek_league", "2025-26", "Strong", "Weak", start_time=_iso(next_day, 14))
+    b = tilted.project("greek_league", "2025-26", "Strong", "Weak", start_time=_iso(next_day, 14))
+    assert b.form["away"].adjustment < 0  # Weak: a 40-point loss the day before, on short rest
+    assert b.means[("game", "margin")] > a.means[("game", "margin")]
+    assert b.means[("game", "total")] == pytest.approx(a.means[("game", "total")])
+
+
+def test_a_bookmaker_line_gets_both_sides(league):
+    body = TestClient(app).get("/previews/euroleague/P90/projection", params={"handicap": 6.5, "total": 150.5}).json()
+    handicap, total = body["line_checks"]
+    assert [s["text"] for s in handicap["sides"]] == ["Lower +6.5", "Strong -6.5"]
+    assert sum(s["probability"] for s in handicap["sides"]) == pytest.approx(1, abs=0.002)
+    assert handicap["favoured"].startswith("The stats favour ")
+    assert [s["text"] for s in total["sides"]] == ["Over 150.5", "Under 150.5"]
+    assert any(line.startswith("Lower at home this season") for line in body["context"])
+    assert any("meetings" in line for line in body["context"])
+    assert any("don't move the numbers" in m for m in body["method"])

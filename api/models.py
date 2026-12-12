@@ -1108,6 +1108,18 @@ class ProjectionSuggestion(BaseModel):
     reasons: list[str] = Field(description="The projection and the stats behind the line.")
 
 
+class LineCheckSide(BaseModel):
+    text: str = Field(examples=["Kolossos Rhodes +6.5"])
+    probability: float = Field(description="The model's chance, 0-1.")
+
+
+class LineCheckResponse(BaseModel):
+    kind: Literal["handicap", "total"]
+    line: float = Field(description="handicap: the home team's line (+6.5 = the home team gets 6.5 points).")
+    sides: list[LineCheckSide]
+    favoured: str = Field(examples=["The stats favour Kolossos Rhodes +6.5 (62%)."])
+
+
 class GameProjectionResponse(BaseModel):
     """A suggestion, not a promise: see method and track_record."""
     competition: Competition
@@ -1120,6 +1132,10 @@ class GameProjectionResponse(BaseModel):
     periods: list[ProjectedPeriod]
     suggestions: list[ProjectionSuggestion] = Field(description=(
         "For each market the boldest line the model gives 75% or more, with its reasons. Not value bets."))
+    line_checks: list[LineCheckResponse] = Field(description=(
+        "A bookmaker's lines (the handicap and total query parameters): each side's chance by the model."))
+    context: list[str] = Field(description=(
+        "Each team's record at this venue and its last games (every league), short rest, and the last meetings."))
     method: list[str]
     track_record: Optional[dict] = Field(description=(
         "The backtest of this league's newest season (eval/backtest_projections.py): average misses next to "

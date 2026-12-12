@@ -22,7 +22,10 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from analysis.projections import LEAGUE_SETTINGS, PERIOD_NAMES, Settings, load_games, suggest, walk
+from dataclasses import replace
+
+from analysis.projections import (LEAGUE_SETTINGS, PERIOD_NAMES, Settings, load_all_games, load_games,
+                                  suggest, walk_all)
 from analysis.stat_query import COMPETITIONS
 
 MIN_SEASON_GAMES = 3
@@ -50,13 +53,20 @@ def _won(line, game):
 
 
 def backtest(competition, settings=None, games=None):
-    """{season: metrics} for one league."""
-    games = games if games is not None else load_games(competition)
-    settings = settings or LEAGUE_SETTINGS[competition]
-    seasons = {}
-    for model, game, projection in walk(competition, games, settings):
+    """{season: metrics} for one league. Without `games`, every league is walked together
+    (form and rest then include the other leagues' games)."""
+    if games is not None:
+        return backtest_all({competition: games}, {competition: settings or LEAGUE_SETTINGS[competition]})[competition]
+    return backtest_all(load_all_games(), {**LEAGUE_SETTINGS, **({competition: settings} if settings else {})})[competition]
+
+
+def backtest_all(games_by_competition, settings_by_competition=None, lines=True):
+    """{competition: {season: metrics}}, all leagues walked together in date order."""
+    results = {c: {} for c in games_by_competition}
+    for competition, model, game, projection in walk_all(games_by_competition, settings_by_competition):
         if projection is None:
             continue
+        seasons = results[competition]
         home, away = projection.home, projection.away
         # Baseline: season-to-date averages (before this game), when both teams have games.
         base = None
@@ -89,7 +99,7 @@ def backtest(competition, settings=None, games=None):
             b = s["winner_bins"].setdefault(band, [0, 0])
             b[0] += 1
             b[1] += (p_home >= 0.5) == (h > a)
-        for line in suggest(projection):
+        for line in suggest(projection) if lines else []:
             won = _won(line, game)
             if won is None:
                 continue
@@ -98,6 +108,10 @@ def backtest(competition, settings=None, games=None):
             tally[0] += 1
             tally[1] += won
             tally[2] += line.probability
+    return {c: _finish(seasons) for c, seasons in results.items()}
+
+
+def _finish(seasons):
     for s in seasons.values():
         n = s["games"]
         for k in ("team_points", "total", "margin", "base_team_points", "base_total", "base_margin"):
@@ -111,6 +125,24 @@ def backtest(competition, settings=None, games=None):
         s["all_lines"] = {"bets": all_bets, "hit_pct": round(
             sum(v["bets"] * v["hit_pct"] for v in s["lines"].values()) / all_bets, 1) if all_bets else None}
     return dict(sorted(seasons.items()))
+
+
+def tune_form(games_by_competition):
+    """Form, venue-form and rest weights (shared by every league) with the smallest margin miss
+    on every league's seasons but the newest. Returns (miss, {competition: Settings}, table)."""
+    table, best = [], None
+    for form_weight, venue_weight, rest in itertools.product((0, 0.25, 0.5, 0.75), (0, 0.25, 0.5), (0, 1.5, 3)):
+        settings = {c: replace(LEAGUE_SETTINGS[c], form_weight=form_weight, venue_weight=venue_weight,
+                               rest_penalty=rest) for c in games_by_competition}
+        results = backtest_all(games_by_competition, settings, lines=False)
+        older = [s for seasons in results.values() for name, s in seasons.items() if name != max(seasons)]
+        newest = [seasons[max(seasons)] for seasons in results.values() if seasons]
+        miss = sum(s["margin"] * s["games"] for s in older) / sum(s["games"] for s in older)
+        new_miss = sum(s["margin"] * s["games"] for s in newest) / sum(s["games"] for s in newest)
+        table.append((form_weight, venue_weight, rest, round(miss, 3), round(new_miss, 3)))
+        if best is None or miss < best[0]:
+            best = (miss, settings)
+    return best[0], best[1], table
 
 
 def tune(competition, games):
@@ -146,16 +178,24 @@ def report(results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--tune", action="store_true", help="try other settings, picked on older seasons")
+    parser.add_argument("--tune", action="store_true", help="try other rating settings, picked on older seasons")
+    parser.add_argument("--tune-form", action="store_true",
+                        help="try form, venue-form and rest weights, picked on older seasons")
     args = parser.parse_args()
-    results = {}
-    for competition in COMPETITIONS:
-        games = load_games(competition)
-        settings = LEAGUE_SETTINGS[competition]
-        if args.tune:
-            miss, settings = tune(competition, games)
-            print(f"{competition}: best settings on older seasons {settings} (team miss {miss:.2f})")
-        results[competition] = {"settings": asdict(settings), "seasons": backtest(competition, settings, games)}
+    games = load_all_games()
+    settings = dict(LEAGUE_SETTINGS)
+    if args.tune:
+        for competition in COMPETITIONS:
+            miss, settings[competition] = tune(competition, games[competition])
+            print(f"{competition}: best settings on older seasons {settings[competition]} (team miss {miss:.2f})")
+    if args.tune_form:
+        miss, settings, table = tune_form(games)
+        print("form  venue  rest | margin miss, older seasons | newest season")
+        for row in sorted(table, key=lambda r: r[3]):
+            print(f"{row[0]:>4} {row[1]:>6} {row[2]:>5} | {row[3]:>8} | {row[4]:>8}")
+        print(f"best on older seasons: {next(iter(settings.values()))} (margin miss {miss:.3f})")
+    seasons = backtest_all(games, settings)
+    results = {c: {"settings": asdict(settings[c]), "seasons": seasons[c]} for c in COMPETITIONS}
     print(report(results))
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(results, indent=1), encoding="utf-8")

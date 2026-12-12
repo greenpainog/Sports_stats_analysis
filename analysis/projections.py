@@ -23,6 +23,7 @@ The app never claims these are certain: they are suggestions, with their reasons
 import math
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from analysis.advanced import possessions
 from analysis.stat_query import COMPETITIONS, QueryError
@@ -44,6 +45,10 @@ RESIDUAL_WINDOW = 400
 MIN_RESIDUALS = 60
 # Team-games used for the league averages (about a season of one league).
 LEAGUE_WINDOW = 400
+SHORT_REST_HOURS = 72
+# Pseudo-games of "as expected" mixed into form averages, so one blowout can't swing them.
+FORM_SHRINK = 2
+VENUE_SHRINK = 4
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,11 @@ class Settings:
     half_life: float = 12  # games: a game this many games back counts half
     previous_season_weight: float = 0.5
     prior_games: float = 6  # games of league-average play mixed into every rating
+    # Form: how a team did against the model's expectation (its margin miss), in every league.
+    form_weight: float = 0.0  # x the average miss of its last form_games games
+    form_games: int = 5
+    venue_weight: float = 0.0  # x the average miss of this season's games at the same venue (home/away)
+    rest_penalty: float = 0.0  # points off the margin after a game less than SHORT_REST_HOURS ago
 
 
 DEFAULT_SETTINGS = Settings()
@@ -165,6 +175,8 @@ class Projection:
     means: dict  # (period, 'home'|'away'|'total'|'margin') -> projected points
     sds: dict  # same keys -> standard deviation of past misses (None: too few yet)
     settings: Settings = DEFAULT_SETTINGS
+    base_margin: float = 0.0  # the margin from the ratings alone, before form, venue form and rest
+    form: dict = field(default_factory=dict)  # 'home'/'away' -> TeamForm
     suggestions: list = field(default_factory=list)  # Line, filled by suggest()
 
     def periods(self):
@@ -286,13 +298,71 @@ def suggest(projection, confidence=CONFIDENCE):
     return lines
 
 
+# --- Form, venue form and rest, across every league ----------------------------
+
+@dataclass
+class FormGame:
+    start_time: str
+    season: str
+    competition: str
+    venue: str  # 'home', 'away' or 'neutral'
+    opponent_id: int
+    margin: float  # the team's own margin
+    miss: float | None  # margin minus what the ratings expected (None: no projection then)
+
+
+@dataclass
+class TeamForm:
+    """What the adjustments rest on, for the reasons too."""
+
+    recent: list  # FormGame, the last form games (any league, any venue), newest first
+    recent_miss: float | None  # their average miss, shrunk toward 0
+    venue: str
+    venue_games: list  # FormGame this season at this venue (any league)
+    venue_miss: float | None
+    rest_hours: float | None  # since the team's last game in any league
+    adjustment: float  # points added to this team's margin
+
+
+def _hours(earlier, later):
+    try:
+        a = datetime.fromisoformat(earlier.replace("Z", "+00:00"))
+        b = datetime.fromisoformat(later.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return (b - a).total_seconds() / 3600
+
+
+class Form:
+    """Every team's games in every league, in date order (shared by the leagues' Models)."""
+
+    def __init__(self):
+        self.games = {}  # team_id -> [FormGame]
+
+    def add(self, team_id, game):
+        self.games.setdefault(team_id, []).append(game)
+
+    def team(self, team_id, venue, season, start_time, settings):
+        games = self.games.get(team_id, [])
+        with_miss = [g for g in games if g.miss is not None]
+        recent = with_miss[-settings.form_games:][::-1]
+        recent_miss = sum(g.miss for g in recent) / (len(recent) + FORM_SHRINK) if recent else None
+        at_venue = [g for g in with_miss if g.venue == venue and g.season == season][::-1]
+        venue_miss = sum(g.miss for g in at_venue) / (len(at_venue) + VENUE_SHRINK) if at_venue else None
+        rest = _hours(games[-1].start_time, start_time) if games and start_time else None
+        adjustment = (settings.form_weight * (recent_miss or 0) + settings.venue_weight * (venue_miss or 0)
+                      - (settings.rest_penalty if rest is not None and rest < SHORT_REST_HOURS else 0))
+        return TeamForm(recent, recent_miss, venue, at_venue, venue_miss, rest, adjustment)
+
+
 # --- The walk through a league's games ---------------------------------------
 
 class Model:
     """Ratings and past misses, updated game by game in date order."""
 
-    def __init__(self, settings=DEFAULT_SETTINGS):
+    def __init__(self, settings=DEFAULT_SETTINGS, form=None):
         self.settings = settings
+        self.form = form if form is not None else Form()  # shared across leagues by walk_all
         self.history = {}  # team_id -> [(season, possessions, points for, points against)]
         self.recent = deque(maxlen=LEAGUE_WINDOW // 2)  # Played, for the league averages
         self.residuals = {}  # (period, part) -> deque of actual - projected
@@ -340,7 +410,7 @@ class Model:
         mean = sum(misses) / len(misses)
         return math.sqrt(sum((m - mean) ** 2 for m in misses) / (len(misses) - 1))
 
-    def project(self, competition, season, home_id, away_id, neutral=False):
+    def project(self, competition, season, home_id, away_id, neutral=False, start_time=None):
         league = self.league()
         if league is None:
             return None
@@ -349,6 +419,11 @@ class Model:
         edge = 0 if neutral else league.home_edge
         home_points = (home.offence + away.defence - league.rating + edge / 2) * poss / 100
         away_points = (away.offence + home.defence - league.rating - edge / 2) * poss / 100
+        base_margin = home_points - away_points
+        form = {"home": self.form.team(home_id, "neutral" if neutral else "home", season, start_time, self.settings),
+                "away": self.form.team(away_id, "neutral" if neutral else "away", season, start_time, self.settings)}
+        shift = (form["home"].adjustment - form["away"].adjustment) / 2  # moves the margin, not the total
+        home_points, away_points = home_points + shift, away_points - shift
         means = {}
         for period in ("game", *league.shares):
             share = 1 if period == "game" else league.shares[period]
@@ -357,7 +432,8 @@ class Model:
                           (period, "margin"): h - a})
         # Team points pool both teams' misses (home and away miss about the same).
         sds = {key: self.sd((key[0], "team") if key[1] in ("home", "away") else key) for key in means}
-        return Projection(competition, season, home, away, league, neutral, poss, means, sds, self.settings)
+        return Projection(competition, season, home, away, league, neutral, poss, means, sds, self.settings,
+                          base_margin, form)
 
     def add(self, game, projection=None):
         """Record a played game; with its projection, the misses too."""
@@ -374,31 +450,75 @@ class Model:
                                       (game.away_id, game.away_points, game.home_points)):
             self.history.setdefault(team, []).append((game.season, game.possessions, scored, allowed))
         self.recent.append(game)
+        # Form: the margin against the ratings alone, so form never feeds on itself.
+        miss = None if projection is None else (game.home_points - game.away_points) - projection.base_margin
+        competition = projection.competition if projection is not None else ""
+        for team, other, venue, sign in ((game.home_id, game.away_id, "home", 1), (game.away_id, game.home_id, "away", -1)):
+            self.form.add(team, FormGame(game.start_time, game.season, competition,
+                                         "neutral" if game.neutral else venue, other,
+                                         sign * (game.home_points - game.away_points),
+                                         None if miss is None else sign * miss))
 
     def _miss(self, key, value):
         self.residuals.setdefault(key, deque(maxlen=RESIDUAL_WINDOW)).append(value)
 
 
 def walk(competition, games, settings=DEFAULT_SETTINGS, before=None):
-    """Feed games (oldest first) to a new Model, projecting each one just before adding it.
+    """One league alone: feed its games (oldest first) to a new Model, projecting each just before adding it.
 
     Yields (model, game, projection made before the game). Stops at the first game
     that starts at or after `before` (ISO time), so the model knows only earlier games.
     """
-    model = Model(settings)
-    for game in games:
-        if before is not None and game.start_time >= before:
-            break
-        projection = model.project(competition, game.season, game.home_id, game.away_id, game.neutral)
+    for _competition, model, game, projection in walk_all({competition: games}, {competition: settings}, before):
         yield model, game, projection
+
+
+def walk_all(games_by_competition, settings_by_competition=None, before=None):
+    """Every league's games together in date order, each league with its own Model but one shared Form
+    (so a EuroCup game on Wednesday counts for Saturday's Greek league game).
+
+    Yields (competition, model, game, projection made before the game).
+    """
+    settings = settings_by_competition or LEAGUE_SETTINGS
+    form = Form()
+    models = {c: Model(settings.get(c, DEFAULT_SETTINGS), form) for c in games_by_competition}
+    merged = sorted(((g.start_time, c, g.game_id, g) for c, games in games_by_competition.items() for g in games),
+                    key=lambda x: x[:3])
+    for start, competition, _id, game in merged:
+        if before is not None and start >= before:
+            break
+        model = models[competition]
+        projection = model.project(competition, game.season, game.home_id, game.away_id, game.neutral, start)
+        yield competition, model, game, projection
         model.add(game, projection)
 
 
-def model_before(competition, before=None, settings=DEFAULT_SETTINGS, games=None):
-    """The Model after every played game of the league that started before `before` (all of them by default)."""
-    model = Model(settings)
-    for game in games if games is not None else load_games(competition):
-        if before is not None and game.start_time >= before:
+def load_all_games():
+    return {competition: load_games(competition) for competition in COMPETITIONS}
+
+
+def models_before(before=None, settings_by_competition=None, games_by_competition=None):
+    """{competition: Model} after every played game that started before `before`, in every league."""
+    games = games_by_competition if games_by_competition is not None else load_all_games()
+    return _replay(games, settings_by_competition or LEAGUE_SETTINGS, before)
+
+
+def _replay(games, settings, before):
+    """The same walk as walk_all, keeping the models."""
+    form = Form()
+    models = {c: Model(settings.get(c, DEFAULT_SETTINGS), form) for c in games}
+    merged = sorted(((g.start_time, c, g.game_id, g) for c, gs in games.items() for g in gs), key=lambda x: x[:3])
+    for start, competition, _id, game in merged:
+        if before is not None and start >= before:
             break
-        model.add(game, model.project(competition, game.season, game.home_id, game.away_id, game.neutral))
-    return model
+        model = models[competition]
+        model.add(game, model.project(competition, game.season, game.home_id, game.away_id, game.neutral, start))
+    return models
+
+
+def model_before(competition, before=None, settings=DEFAULT_SETTINGS, games=None):
+    """One league's Model after its games before `before`. With `games`, that league alone;
+    otherwise every league is walked, so form and rest include the other leagues' games."""
+    if games is not None:
+        return _replay({competition: games}, {competition: settings}, before)[competition]
+    return _replay(load_all_games(), LEAGUE_SETTINGS, before)[competition]

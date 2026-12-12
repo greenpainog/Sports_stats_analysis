@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
@@ -85,6 +85,8 @@ from api.models import (
     GamePeriodLine,
     GamePreviewResponse,
     GameProjectionResponse,
+    LineCheckResponse,
+    LineCheckSide,
     GameShot,
     PlayerGameResponse,
     PreviewLeader,
@@ -456,15 +458,19 @@ def team(
     responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"},
                400: {"model": ErrorResponse, "description": "No earlier games to project from"}},
 )
-def projection(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str):
+def projection(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str,
+               handicap: Optional[float] = Query(None, ge=-60, le=60, description=(
+                   "A bookmaker's handicap for the HOME team, e.g. 6.5 when the away team is -6.5.")),
+               total: Optional[float] = Query(None, ge=50, le=300, description="A bookmaker's total points line.")):
     """One game's projection, as suggestions: each team's points, the total, the margin and lines.
 
     Made from the games before tip-off only. Every suggested line is the boldest one the model
     gives 75% or more, with the stats behind it; `method` says how, and `track_record` how the
     model did in the league's newest season (run `python -m eval.backtest_projections` to fill it).
+    With `handicap` and/or `total` (a bookmaker's lines), `line_checks` gives each side's chance.
     """
     try:
-        found = game_projection(competition, source_game_id)
+        found = game_projection(competition, source_game_id, handicap=handicap, total=total)
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:
@@ -490,8 +496,11 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
     return GameProjectionResponse(
         competition=competition, season=found.season, source_game_id=source_game_id, start_time=found.start_time,
         home=team("home", p.home), away=team("away", p.away), possessions=round(p.possessions, 1), periods=periods,
-        suggestions=[ProjectionSuggestion(**vars(s)) for s in found.suggestions], method=found.method,
-        track_record=found.track_record)
+        suggestions=[ProjectionSuggestion(**vars(s)) for s in found.suggestions],
+        line_checks=[LineCheckResponse(kind=c.kind, line=c.line, favoured=c.favoured,
+                                       sides=[LineCheckSide(text=t, probability=p) for t, p in c.sides])
+                     for c in found.line_checks],
+        context=found.context, method=found.method, track_record=found.track_record)
 
 
 @app.get(
