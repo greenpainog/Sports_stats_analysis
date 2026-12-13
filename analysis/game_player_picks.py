@@ -14,8 +14,10 @@ They leave the rows, and the model hands their minutes and output to the teammat
 (player_projections, point 5); each row keeps what he'd get if everyone played, for comparison.
 Every player's report status is shown, and a player listed out or doubtful gets no pick.
 
-Suggestions, not predictions: the model doesn't yet know the opponent's defence or his games
-against them, so his games against this opponent are listed as a reason to weigh.
+The opponent: the model scales each player's output by what the opponent allows players of his
+position (player_projections, point 6); each team shows what its opponent allows, and each pick
+says how much of it came from the opponent. His own games against this opponent didn't help in the
+backtest, so they're only listed as a reason to weigh.
 """
 import json
 from dataclasses import dataclass, field
@@ -27,6 +29,8 @@ from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKET
                                          PICK_MARKETS, PICK_MIN_MOVE, REGULAR_MINUTES, SAME_POSITION,
                                          game_player_projections, load_player_lines, market_value,
                                          season_average_pick)
+
+OPPONENT_SMALL_GAMES = 5  # fewer of the opponent's games this season: flagged as a small sample
 from analysis.projections import _cached, _database_version, cached_models_before, load_all_games
 from analysis.stat_query import COMPETITIONS, QueryError
 from database.db import get_connection
@@ -55,6 +59,7 @@ class MarketLine:
     last_games: list  # his latest games first
     versus: list  # his games against this opponent this season, latest first
     everyone_mean: float | None = None  # the projection if nobody was missing (None: no change)
+    without_opponent: float | None = None  # the projection without the opponent's defence (None: no change)
 
 
 @dataclass
@@ -80,6 +85,16 @@ class MissingPlayer:
     minutes: float | None  # his projected minutes, when the model counts him
     handed_out: float | None  # the minutes the model hands to his teammates (absence_minutes x presence x minutes)
     note: str | None  # why nothing moves for him
+
+
+@dataclass
+class Allowed:
+    """What the opponent allows one position in one market: change in % next to what players usually get."""
+
+    position: str
+    market: str
+    label: str
+    change: float  # +6.0: 6% more than usual
 
 
 @dataclass
@@ -112,6 +127,8 @@ class GamePlayerPicks:
     track_record: dict | None
     missing: dict = field(default_factory=dict)  # 'home'/'away' -> [MissingPlayer]
     out_from: str = "report"  # who said who's missing: 'report' (the injury report) or 'page' ("what if")
+    # 'home'/'away' -> {"games": the opponent's games this season, "items": [Allowed]}: the defence that side faces
+    allows: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -172,7 +189,8 @@ def _row(name, projection, history, opponent_id, injury=None, everyone=None):
             spread[1] if spread else None, None if variance is None else round(variance, 4),
             CHANCE_SHRINK.get(market, 1.0), None if average is None else round(average, 2),
             [g.values[market] for g in recent], [g.values[market] for g in versus],
-            _moved(projection.means[market], everyone.means[market] if everyone else None)))
+            _moved(projection.means[market], everyone.means[market] if everyone else None),
+            _moved(projection.means[market], projection.opponent["without"][market] if projection.opponent else None)))
     if not history:
         note = "No games this season yet: this leans on earlier seasons and the league average for his position."
     elif len(history) < SMALL_SAMPLE_GAMES:
@@ -184,7 +202,7 @@ def _row(name, projection, history, opponent_id, injury=None, everyone=None):
                      note, markets, injury, _moved(projection.minutes, everyone.minutes if everyone else None))
 
 
-def _reasons(row, market_line, history, possessions, opponent_name, missing=()):
+def _reasons(row, market_line, history, possessions, opponent_name, missing=(), opponent=None):
     label = market_line.label.lower()
     low, high = market_line.low, market_line.high
     reasons = [f"Projection {market_line.mean:.1f} {label} in {row.minutes:.0f} minutes"
@@ -209,6 +227,17 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=()):
         reasons.append(f"Missing: {names}. With {'their' if len(missing) > 1 else 'his'} minutes and output "
                        f"shared out: {row.minutes:.1f} minutes and {market_line.mean:.1f} {label}; "
                        f"{minutes:.1f} and {mean:.1f} if everyone played.")
+    without = market_line.without_opponent
+    change = market_line.mean / without - 1 if opponent and without else 0
+    if abs(change) >= 0.01:
+        who = f"{row.position.lower()}s" if row.position else "players"
+        games = opponent["games"]
+        sample = (f" (only {games} game{'s' if games != 1 else ''}: a small sample, so the model keeps it close to "
+                  "as usual)" if games < OPPONENT_SMALL_GAMES else "")
+        reasons.append(f"{opponent_name}'s defence {'adds' if change > 0 else 'takes'} {abs(change):.0%} "
+                       f"{'to' if change > 0 else 'off'} his {label} ({market_line.mean:.1f}; {without:.1f} "
+                       f"without it): {who} have got {'more' if change > 0 else 'less'} than usual against it in "
+                       f"its {games} games this season{sample}.")
     usual = _average([g.possessions for g in history])
     if possessions is not None and usual is not None and abs(possessions - usual) >= 2:
         pace = "faster" if possessions > usual else "slower"
@@ -216,7 +245,8 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=()):
                        f"this season.")
     if market_line.versus:
         reasons.append(f"Against {opponent_name} this season: {', '.join(_number(v) for v in market_line.versus)} "
-                       f"(not in the model yet: weigh it yourself).")
+                       f"(not in the model: on earlier seasons a player's own games against a team added nothing "
+                       f"to its record against everyone; weigh it yourself).")
     if row.injury:
         reasons.append(f"On the latest injury report as {row.injury} (per Basketnews): a line is void if he "
                        f"doesn't play.")
@@ -249,7 +279,7 @@ def _picks(players, projections, histories, possessions, names, opponent, missin
         counted = [p for p in missing[side] if p.handed_out]
         picks.append(Pick(row.player_id, row.name, side, m.market, direction, line, text, round(chance, 3),
                           m.mean, _reasons(row, m, histories[row.player_id], possessions,
-                                           names[opponent[side]], counted)))
+                                           names[opponent[side]], counted, projections[row.player_id].opponent)))
         if len(picks) == PICKS_SHOWN:
             break
     return picks
@@ -273,9 +303,15 @@ def _method(possessions):
         f"games this season and 15+ projected minutes, at most {PICKS_PER_PLAYER} per player; lines of 0.5 are "
         "left out (too obvious to price).",
         _absences_method(),
-        "Not in the model yet: the opponent's defence and his games against them. A projection assumes he plays; "
-        "bookmakers void a line when he doesn't. Before tip-off, players the latest injury report (per "
-        "Basketnews) lists as out or doubtful get no pick.",
+        "The opponent's defence: what players got against this opponent this season next to what they usually "
+        "get (so a team that faced good shooters isn't blamed for their usual threes), for guards, forwards and "
+        "centers. Recent games count more, its games in its other league count half, and a few games say "
+        "little: it's mixed with \"as usual\" until they add up. On earlier seasons this brought the "
+        "projections closer. A player's own games against the opponent added nothing on top, so they're "
+        "listed in the reasons but left out of the numbers.",
+        "Not in the model yet: blowout risk (starters sitting out the end of a lopsided game). A projection "
+        "assumes he plays; bookmakers void a line when he doesn't. Before tip-off, players the latest injury "
+        "report (per Basketnews) lists as out or doubtful get no pick.",
     ]
 
 
@@ -334,6 +370,16 @@ def _missing(team, statuses, injuries, team_id, absent):
     return rows
 
 
+def _allows(team):
+    """{"games", "items": [Allowed]} from a TeamProjection's opponent record, or None when there's none."""
+    if team.allows is None:
+        return None
+    by_position, games = team.allows
+    items = [Allowed(position, market, MARKET_NAMES[market], round(100 * (x - 1), 1))
+             for position, markets in by_position.items() for market, x in markets.items()]
+    return {"games": games, "items": items}
+
+
 def game_player_picks(competition, source_game_id, out=None):
     """The GamePlayerPicks, or None when the league has no game with that id.
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
@@ -376,4 +422,5 @@ def game_player_picks(competition, source_game_id, out=None):
                            None if possessions is None else round(possessions, 1), players,
                            _picks(players, projections, histories, possessions, names, opponent, missing),
                            _method(possessions),
-                           _track_record(competition), missing, out_from)
+                           _track_record(competition), missing, out_from,
+                           {side: _allows(t) for side, t in sides.items()})

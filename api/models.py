@@ -1293,6 +1293,8 @@ class PlayerMarketLine(BaseModel):
     versus: list[float] = Field(description="His games against this opponent this season, latest first.")
     everyone_mean: Optional[float] = Field(None, description=(
         "The projection if nobody was missing; null when the missing players don't move it."))
+    without_opponent: Optional[float] = Field(None, description=(
+        "The projection without the opponent's defence; null when it doesn't move it."))
 
 
 class PlayerPicksRow(BaseModel):
@@ -1321,12 +1323,27 @@ class MissingPlayerResponse(BaseModel):
     note: Optional[str] = Field(description="Why nothing moves for him, when nothing does.")
 
 
+class AllowedResponse(BaseModel):
+    position: Literal["Guard", "Forward", "Center"]
+    market: str
+    label: str
+    change: float = Field(description="% more (+) or fewer (-) than players of the position usually get.")
+
+
+class OpponentAllowsResponse(BaseModel):
+    games: int = Field(description="The opponent's games this season, every league.")
+    items: list[AllowedResponse]
+
+
 class PlayerPicksTeam(BaseModel):
     team: Named
     players: list[PlayerPicksRow] = Field(description="Who played for the team this season, is still with it and "
                                                       "isn't missing, most projected minutes first.")
     missing: list[MissingPlayerResponse] = Field(default_factory=list, description=(
         "Who misses the game: the injury report's out, or the page's choice (`out`)."))
+    opponent_allows: Optional[OpponentAllowsResponse] = Field(None, description=(
+        "The defence this team's players face: what the opponent allows each position, next to what they "
+        "usually get (null before it has played)."))
 
 
 class PlayerPickResponse(BaseModel):

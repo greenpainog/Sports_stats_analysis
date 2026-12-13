@@ -93,6 +93,8 @@ from api.models import (
     GameProjectionResponse,
     GamePlayerPicksResponse,
     MissingPlayerResponse,
+    AllowedResponse,
+    OpponentAllowsResponse,
     PlayerMarketLine,
     PlayerPickResponse,
     PlayerPicksRow,
@@ -676,7 +678,8 @@ def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], 
 
     Made from the games before tip-off only. Each market comes with its mean and spread, so the page can give
     both sides' chances for any bookmaker's line. A missing regular's minutes and output go to the teammates
-    who play; each row keeps what he'd get if everyone played. Not in the model yet: the opponent's defence.
+    who play; each row keeps what he'd get if everyone played. Each player's output is scaled by what the
+    opponent allows his position (`opponent_allows`); each market keeps its number without it.
     """
     absent = None if out is None else [int(part) for part in out.split(",") if part]
     try:
@@ -703,7 +706,10 @@ def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], 
                      for r in found.players[key]],
             missing=[MissingPlayerResponse(player=named(m.player_id, m.name), status=m.status, minutes=m.minutes,
                                            handed_out=m.handed_out, note=m.note)
-                     for m in found.missing.get(key, [])])
+                     for m in found.missing.get(key, [])],
+            opponent_allows=None if not found.allows.get(key) else OpponentAllowsResponse(
+                games=found.allows[key]["games"],
+                items=[AllowedResponse(**vars(a)) for a in found.allows[key]["items"]]))
 
     return GamePlayerPicksResponse(
         competition=competition, season=found.season, source_game_id=source_game_id, start_time=found.start_time,

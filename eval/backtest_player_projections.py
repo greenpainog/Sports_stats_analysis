@@ -15,6 +15,8 @@ who played is projected from his earlier games only, as on the day. Then:
   Tuning the absences (2026-12-13, older seasons, then held on 2026-27): handing out a missing player's
   whole minutes, or sharing his shots, rebounds and assists among his teammates, made every league
   worse; a share of his minutes, mostly to his own position, made it better (see PlayerSettings).
+  The opponent (2026-12-13, the same way): what a team allows next to what its opponents usually
+  get, by position, helped every season; a player's own games against the opponent didn't.
 
 Counted: players with MIN_GAMES games this season before the game and MIN_MINUTES minutes a game,
 the ones bookmakers price. No bookmaker line history exists, so the baseline stands in for the line.
@@ -53,6 +55,10 @@ CANDIDATES = {
     "pace_weight": (0.0, 0.5, 1.0),
     "absence_minutes": (0.0, 0.5, 1.0),
     "absence_rates": (0.0, 0.5, 1.0),
+    "opponent_weight": (0.0, 0.5, 0.75, 1.0),
+    "opponent_prior": (50, 150, 300),
+    "position_prior": (150, 500, 1500),
+    "h2h_weight": (0.0, 0.5, 1.0),
 }
 
 

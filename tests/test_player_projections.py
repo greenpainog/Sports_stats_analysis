@@ -210,6 +210,54 @@ TEAM_BOX = {"points": 80, "fg2_attempted": 50, "fg3_attempted": 20, "offensive_r
             "ft_attempted": 25}  # possessions: 50 + 20 - 10 + 10 + 0.44 x 25 = 81 each
 
 
+def test_the_opponent_moves_what_it_allows():
+    settings = PlayerSettings(**{**FLAT.__dict__, "opponent_weight": 1, "opponent_prior": 10, "position_prior": 10,
+                                 "opponent_half_life": 1e9, "opponent_other_league": 0.5})
+    model = PlayerModel(settings)
+    model.positions = {1: "Guard", 3: "Forward"}
+    usual = {stat: 0.0 for stat in COUNTED}
+    usual["fg2_made"] = 0.05  # per possession: 2 made in his 40 possessions
+    # Against team 9 the guard made 4 where he usually makes 2; the forward his usual 2.
+    model.add_opponent_game(9, "euroleague", "2026-27", [(_shooter(1, 1, 20, 4, 8), usual),
+                                                          (_shooter(1, 3, 20, 2, 4), usual)])
+    factors = lambda position, competition="euroleague": \
+        model.opponent_factors(9, competition, "2026-27", position)["factors"]
+    # Everyone: (6 + 10) / (4 + 10) = 8/7 (10 expected made of "as usual" mixed in). By position: 10 of that mixed in.
+    assert factors(None)["fg2_made"] == pytest.approx(8 / 7)
+    assert factors("Guard")["fg2_made"] == pytest.approx((4 + 10 * 8 / 7) / (2 + 10))  # 9/7
+    assert factors("Forward")["fg2_made"] == pytest.approx((2 + 10 * 8 / 7) / (2 + 10))
+    assert factors("Guard")["assists"] == pytest.approx(1)  # nothing seen: as usual
+    assert model.opponent_factors(9, "euroleague", "2026-27", "Guard")["games"] == pytest.approx(1)
+    assert model.opponent_factors(8, "euroleague", "2026-27", "Guard")["factors"]["fg2_made"] == 1  # not seen yet
+
+    # His own game against them: with h2h_prior 2, (4 + 2 x 9/7) / (2 + 2), all of it with h2h_weight 1.
+    model.settings = PlayerSettings(**{**settings.__dict__, "h2h_weight": 1, "h2h_prior": 2})
+    h2h = model.opponent_factors(9, "euroleague", "2026-27", "Guard", player_id=1)
+    assert h2h["factors"]["fg2_made"] == pytest.approx((4 + 2 * 9 / 7) / 4)
+    assert h2h["h2h_games"] == 1
+    model.settings = settings
+
+    # Its games in another league count half: a Greek league game where the guard made 0 of his usual 2.
+    model.add_opponent_game(9, "greek_league", "2026-27", [(_shooter(2, 1, 20, 0, 4), usual)])
+    overall = (6 + 10) / (4 + 1 + 10)
+    assert factors("Guard")["fg2_made"] == pytest.approx((4 + 10 * overall) / (2 + 1 + 10))
+    # ... and from the Greek league side, the Euroleague game is the other league.
+    assert factors(None, "greek_league")["fg2_made"] == pytest.approx((0 + 3 + 10) / (2 + 2 + 10))
+
+    # A projection against them: his made twos x the factor, and what they'd be without it.
+    for game_id in (5, 6):
+        model.add(_shooter(game_id, 1, 30, 3, 6, team_id=2), "euroleague", "2026-27")
+    plain = model.project(1, 2, "euroleague", "2026-27", 80)
+    against = model.project(1, 2, "euroleague", "2026-27", 80, opponent_id=9)
+    assert plain.opponent is None
+    assert against.means["twos"] == pytest.approx(plain.means["twos"] * factors("Guard")["fg2_made"])
+    assert against.opponent["without"]["twos"] == pytest.approx(plain.means["twos"])
+    assert against.own_rates == plain.own_rates
+    # Off (weight 0): nothing moves.
+    model.settings = PlayerSettings(**{**settings.__dict__, "opponent_weight": 0})
+    assert model.project(1, 2, "euroleague", "2026-27", 80, opponent_id=9).means == plain.means
+
+
 def _game(code, day, home, away, players):
     """players: [(side, name, minutes, 2PM)]."""
     stats = [{"entity_type": "team", "team": side, "stat_name": stat, "stat_value": value}
@@ -289,6 +337,12 @@ def test_game_player_picks(league):
     assert found.picks == []  # too few games, and no spread yet in a three-game league
     assert found.out_from == "report" and found.missing == {"home": [], "away": []}
     assert away["Mover"].everyone_minutes is None  # nobody missing: nothing moved
+    # Alpha's players face Beta's defence: what Beta allowed in its two earlier games, per position and market.
+    beta = found.allows["away"]
+    assert beta["games"] == 2
+    # (This league only has 2-pointers: markets nobody gets are left out.)
+    assert {(a.position, a.market) for a in beta["items"]} == {(p, "points") for p in ("Guard", "Forward", "Center")}
+    assert ace["points"].without_opponent is None or ace["points"].without_opponent != ace["points"].mean
     assert game_player_picks("euroleague", "NOPE") is None
 
 
