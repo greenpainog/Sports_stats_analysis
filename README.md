@@ -471,6 +471,12 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
 - **Model** (`analysis/player_projections.py`): his minutes from his recent games x his output per
   possession on the floor, at the pace the team model expects. Games in another league, an earlier
   season or for another team count less, and the league average for his position is mixed in.
+- **The opponent's defence:** what guards, forwards and centers got against this opponent this
+  season next to what those same players usually get (so a team that faced good shooters isn't
+  blamed for their usual threes). Recent games count more, its other league counts half, and a few
+  games are mixed with "as usual". Each team card shows the biggest moves ("forwards +21%
+  3-pointers made"). A player's own games against the opponent added nothing in the backtest, so
+  they're a reason to weigh, not part of the numbers.
 - **Who's missing:** the latest injury report's out, or anyone you mark out ("What if… is out?",
   `?out=` ids). A quarter of a missing regular's minutes go to his teammates, almost all at his
   position; the less he has played lately, the less moves. Each number keeps what it would be if
@@ -483,8 +489,8 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
   lists as out or doubtful get none.
 - **Backtest** (`python -m eval.backtest_player_projections`, `--tune` to re-pick the settings on the
   older seasons): every player-game projected from the games before it. On 2026-27 the picks came in
-  68.7% of the time (5,354 picks) where the model said 65.7%; the newest season's record comes with
-  every game (`track_record`).
+  67.4% of the time (6,457 picks) where the model said 66.1%; those it gave 70%+ came in 77%. The
+  newest season's record comes with every game (`track_record`).
 
 ## Bookmakers' odds (on your PC only)
 

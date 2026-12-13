@@ -13,7 +13,9 @@ import TeamBadge from './TeamBadge.vue'
 import { getPlayerPicks } from '../lib/api.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { percent } from '../lib/projection.js'
-import { TABLE_MARKETS, counts, lineChances, marketRows, one, picksTrackText, tableRows, toggleOut } from '../lib/playerpicks.js'
+import {
+  TABLE_MARKETS, allowsChips, counts, lineChances, marketRows, one, picksTrackText, tableRows, toggleOut,
+} from '../lib/playerpicks.js'
 import { leagueName } from '../lib/stats.js'
 
 const props = defineProps({
@@ -68,7 +70,15 @@ onBeforeUnmount(() => controller?.abort())
 const other = (side) => (side === 'home' ? 'away' : 'home')
 const teams = computed(() => (data.value ? props.order.map((side) => ({
   side, team: data.value[side].team, rows: tableRows(data.value[side]), missing: data.value[side].missing ?? [],
+  opponent: data.value[other(side)].team, allows: data.value[side].opponent_allows ?? null,
+  allowsChips: allowsChips(data.value[side].opponent_allows),
 })) : []))
+function allowsTitle(t) {
+  const games = t.allows?.games ?? 0
+  return `What players of each position got against ${t.opponent.name} in its ${games} game${games === 1 ? '' : 's'} `
+    + 'this season (its other league counting half), next to what they usually get. A few games say little: the '
+    + 'model keeps it close to "as usual" until they add up. Every projection below includes it.'
+}
 const missingIds = computed(() => teams.value.flatMap((t) => t.missing.map((m) => m.player.id)))
 function markOut(event) {
   const id = Number(event.target.value)
@@ -127,8 +137,8 @@ async function choose(playerId, market = null) {
   <div v-else-if="data" class="picks">
     <p class="lead muted small">
       Suggestions, not predictions. Each player's projected line, from his minutes and his output per possession,
-      at this game's pace, with the missing players' minutes and output shared among the rest. The opponent's
-      defence isn't in the model yet: weigh it yourself. A projection assumes he plays.
+      at this game's pace, with the missing players' minutes shared among the rest, and scaled by what the opponent
+      allows players of his position. A projection assumes he plays.
     </p>
     <p class="small source">
       <template v-if="data.out_from === 'page'">Your what-if: the players marked out below.
@@ -176,6 +186,13 @@ async function choose(playerId, market = null) {
             <option v-for="r in t.rows" :key="r.player.id" :value="r.player.id">{{ r.player.name }}</option>
           </select>
         </div>
+        <div v-if="t.allows" class="allows small" :title="allowsTitle(t)">
+          <span class="muted">Against {{ t.opponent.name }}'s defence:</span>
+          <span v-for="c in t.allowsChips" :key="c.text" class="allow" :class="c.dir">{{ c.text }}</span>
+          <span v-if="!t.allowsChips.length" class="muted">about as usual</span>
+          <span class="muted">({{ t.allows.games }} game{{ t.allows.games === 1 ? '' : 's' }} this season<template
+            v-if="t.allows.games < 5">: a small sample</template>)</span>
+        </div>
         <div class="scroll">
           <table>
             <thead><tr>
@@ -199,8 +216,8 @@ async function choose(playerId, market = null) {
           </table>
         </div>
         <p class="foot muted small">▲ ▼ the projection is well above or below his season average (every league).
-          +/− after the minutes: what the missing players change. Every projection assumes he plays. Click a player
-          for every line.</p>
+          +/− after the minutes: what the missing players change. Hover a number for its season average and what
+          the opponent's defence changes. Every projection assumes he plays. Click a player for every line.</p>
       </section>
     </div>
 
@@ -228,8 +245,8 @@ async function choose(playerId, market = null) {
           <tbody>
             <tr v-for="m in rows" :key="m.market">
               <td class="left">{{ m.label }}</td>
-              <td class="strong">{{ one(m.mean) }}<span v-if="m.everyone_mean != null" class="was"
-                  title="If everyone played">{{ one(m.everyone_mean) }}</span></td>
+              <td class="strong" :title="m.without_opponent != null ? `${one(m.without_opponent)} without ${selected.opponent.name}'s defence` : ''">{{ one(m.mean) }}<span
+                  v-if="m.everyone_mean != null" class="was" title="If everyone played">{{ one(m.everyone_mean) }}</span></td>
               <td class="muted">{{ m.low != null ? `${m.low}–${m.high}` : '–' }}</td>
               <td>{{ one(m.season_average) }}</td>
               <td class="left wide muted">{{ counts(m.last_games) }}</td>
@@ -244,7 +261,8 @@ async function choose(playerId, market = null) {
       </div>
       <p class="foot muted small">Type the bookmaker's line in a market's box: both sides' chances are the model's.
         Until you do, they're for the half point next to his season average (the grey number). A whole-number line
-        can also land exactly (a push). A small number after a projection: what it would be if everyone played.</p>
+        can also land exactly (a push). A small number after a projection: what it would be if everyone played.
+        Hover a projection for what it would be without the opponent's defence.</p>
     </section>
 
     <details class="card block how">
@@ -311,6 +329,10 @@ tr.rough td { color: var(--muted); }
   font: inherit; font-size: 13px;
 }
 .moved { font-size: 11px; color: var(--accent); margin-left: 4px; cursor: help; }
+.allows { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 16px 8px; cursor: help; }
+.allow { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); }
+.allow.up { color: var(--win); }
+.allow.down { color: var(--loss); }
 .was { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 4px; }
 td.up { color: var(--win); font-weight: 600; }
 td.down { color: var(--loss); font-weight: 600; }

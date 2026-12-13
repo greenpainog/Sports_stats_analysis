@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { averageLine, counts, direction, lineChances, marketRows, picksTrackText, tableRows, toggleOut } from './playerpicks.js'
+import {
+  allowsChips, averageLine, counts, direction, lineChances, marketRows, picksTrackText, tableRows, toggleOut,
+} from './playerpicks.js'
 
 describe('lineChances', () => {
   it('matches the count curve worked by hand', () => {
@@ -79,6 +81,40 @@ describe('rows', () => {
     expect(row.moved).toBe('+3.1')
     expect(row.movedTitle).toBe('24.3 minutes if everyone played')
     expect(row.cells.pra.title).toBe('pra: projection 14.3 (80%: 1–9) · season 11.0 · 13.1 if everyone played')
+  })
+
+  it('shows what the opponent\'s defence moved', () => {
+    const faced = {
+      players: [{
+        ...team.players[0],
+        markets: team.players[0].markets.map((m) => (m.market === 'pra' ? { ...m, without_opponent: 13.6 } : m)),
+      }],
+    }
+    expect(tableRows(faced)[0].cells.pra.title)
+      .toBe('pra: projection 14.3 (80%: 1–9) · season 11.0 · 13.6 without the opponent\'s defence')
+  })
+
+  it('picks out what an opponent allows', () => {
+    const allows = {
+      games: 16,
+      items: [
+        { position: 'Guard', market: 'threes', label: '3-pointers made', change: 17.0 },
+        { position: 'Center', market: 'rebounds', label: 'Rebounds', change: -5.6 },
+        { position: 'Forward', market: 'threes', label: '3-pointers made', change: 20.5 },
+        { position: 'Guard', market: 'points', label: 'Points', change: 2.9 }, // under ALLOWS_FROM
+        { position: 'Forward', market: 'assists', label: 'Assists', change: 12.6 },
+        { position: 'Guard', market: 'assists', label: 'Assists', change: 12.4 },
+      ],
+    }
+    expect(allowsChips(allows)).toEqual([
+      { text: 'forwards +21% 3-pointers made', dir: 'up' },
+      { text: 'guards +17% 3-pointers made', dir: 'up' },
+      { text: 'forwards +13% assists', dir: 'up' },
+      { text: 'guards +12% assists', dir: 'up' },
+    ])
+    expect(allowsChips({ games: 2, items: [{ position: 'Center', label: 'Rebounds', change: -5.6 }] }))
+      .toEqual([{ text: 'centers −6% rebounds', dir: 'down' }])
+    expect(allowsChips(null)).toEqual([])
   })
 
   it('marks a player out or back in', () => {

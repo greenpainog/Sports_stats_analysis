@@ -1,6 +1,6 @@
 """Player projections, as suggestions: each player's minutes and stats in a game, and the chance of any line.
 
-The model (the "minutes x output" plan, with absences; a later step adds the opponent):
+The model (the "minutes x output" plan, with absences and the opponent):
 
 1. Minutes: a weighted average of his minutes in his earlier games. A game counts half as much
    every `minutes_half_life` of his games back. Games in another league, an earlier season or for
@@ -34,6 +34,14 @@ The model (the "minutes x output" plan, with absences; a later step adds the opp
    output per possession of that stat goes up by the same share, and made shots follow attempts, so
    shooting percentages don't change. Before tip-off the missing are the injury report's "out" (or the
    page's "what if he's out"); in the backtest, the regulars who didn't play, as if the report was right.
+6. The opponent (PlayerModel.opponent_factors): for every team, what opposing players got against it next to
+   what they usually get (each one's own output per possession before the game x his possessions that game),
+   for every counted stat: so a team that faced good shooters isn't blamed for their usual threes. Its
+   games fade with `opponent_half_life`, its other league this season counts `opponent_other_league`, and
+   `opponent_prior` expected counts of "as usual" are mixed in (a few games say little). Then by position:
+   what guards, forwards or centers got against it, with `position_prior` of the team's record against
+   everyone mixed in. His output per possession x that factor, `opponent_weight` of it. His own games
+   against the opponent (`h2h_weight`) didn't help in the backtest: the page lists them as a reason.
 
 Projections are for a player who plays: bookmakers void a player's line when he doesn't.
 The backtest (eval/backtest_player_projections.py) says how they did.
@@ -82,6 +90,7 @@ MARKET_NAMES = {
 }
 TEAM_MINUTES = 200  # five players x 40 minutes
 POSITIONS = ("Guard", "Forward", "Center")
+ALLOWS_MARKETS = ("points", "rebounds", "assists", "threes")  # the page's "what the opponent allows"
 MISS_WINDOW = 6000  # player-games of misses kept per league and market
 MIN_MISSES = 300  # needed before a line gets a chance
 MISS_MIN_MINUTES = 10  # only projections of this many minutes or more feed the spread
@@ -90,16 +99,17 @@ RANGE = (0.1, 0.9)  # the range shown: 10th to 90th percentile
 # A market's chance becomes 0.5 + shrink x (chance - 0.5). Picked by `python -m eval.backtest_player_projections
 # --tune` on the seasons before 2026-27 (the lowest log loss of the over at the player's season average).
 CHANCE_SHRINK = {
-    "points": 0.75, "rebounds": 0.95, "assists": 0.9, "threes": 1.0, "threes_attempted": 1.0, "twos": 0.95,
-    "twos_attempted": 0.9, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.9, "blocks": 0.95,
-    "turnovers": 1.0, "pra": 0.8, "points_rebounds": 0.8, "points_assists": 0.75, "rebounds_assists": 0.95,
+    "points": 0.8, "rebounds": 0.95, "assists": 0.9, "threes": 1.0, "threes_attempted": 1.0, "twos": 1.0,
+    "twos_attempted": 0.95, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.9, "blocks": 0.95,
+    "turnovers": 1.0, "pra": 0.85, "points_rebounds": 0.85, "points_assists": 0.8, "rebounds_assists": 1.0,
 }
 
 # Picks (the page's "where the stats lean", analysis/game_player_picks.py), judged at the half point next to his
 # season average (every league), near where a bookmaker usually sets his line. A pick needs the projection to move
 # PICK_MIN_MOVE spreads from that average its way (else it's only the curve's shape: "under 1.5 threes" for a 1.04
-# shooter) and PICK_FROM or more. On the backtest (--tune seasons 2024-26, test 2026-27) those came in 66.5% and
-# 68.7%, where the model said 64.8% and 65.7% (with absences; before them 66.8% and 67.8%).
+# shooter) and PICK_FROM or more. On the backtest (--tune seasons 2024-26, test 2026-27) those came in 65.8% and
+# 67.4%, where the model said 65.3% and 66.1% (with absences and the opponent: more picks, each said more
+# honestly; before the opponent 66.5% and 68.7%, said 64.8% and 65.7%).
 PICK_MARKETS = ("points", "rebounds", "assists", "threes", "pra", "points_rebounds", "points_assists",
                 "rebounds_assists")
 PICK_FROM = 0.60
@@ -140,6 +150,20 @@ class PlayerSettings:
     pace_weight: float = 1.0  # 0: his games' usual pace; 1: the team model's pace for this game
     absence_minutes: float = 0.25  # share of a missing regular's minutes handed to the teammates who play
     absence_rates: float = 0.0  # share of the output his replacements don't cover handed to them (worse at 0.25+)
+    # The opponent (point 6 of the module's notes). Priors are in expected counts (made threes, rebounds...).
+    # Picked on the older seasons (2024-26), held on 2026-27 (2026-12-13): the average miss over the season-average
+    # baseline went 0.9802 -> 0.9782 on the older seasons and 0.9727 -> 0.9699 on 2026-27. By position helped a
+    # little, mixed in heavily (position_prior 300-500; 20-150, or none, did worse); weight 0.5-0.75 and priors of
+    # 20-50 or 300+ did worse; half-life 8 worse, 30 the same; the other league at 0 worse, 1 the same.
+    opponent_weight: float = 1.0  # 0: off; 1: the whole of what the opponent allows, after its priors
+    opponent_prior: float = 150.0  # expected counts of "as usual" mixed into what a team allows
+    position_prior: float = 500.0  # ... of the team's record against everyone mixed into its record by position
+    opponent_half_life: float = 15  # the team's games: a game this many back counts half
+    opponent_other_league: float = 0.5  # what it allowed in its other league this season counts this much
+    # His own games against this opponent this season, after h2h_prior. Worse at h2h_prior 10-30, no change at
+    # 100-300: off.
+    h2h_weight: float = 0.0
+    h2h_prior: float = 100.0  # expected counts of the opponent factor mixed into his games against them
 
 
 DEFAULT_SETTINGS = PlayerSettings()
@@ -230,6 +254,10 @@ class PlayerProjection:
     # Moved by teammates' absences: {"minutes": minutes added, "factors": {stat: output per possession x},
     # "absent": [player ids]}; None when nobody counted was missing.
     absence: dict | None = None
+    own_rates: dict | None = None  # his output per possession before the opponent and absences (COUNTED)
+    # The opponent: {"team_id", "factors": {stat: x}, "games": its games seen, "h2h_games": his games against
+    # it this season, "without": {market: the projection without the opponent}}; None when off or unknown.
+    opponent: dict | None = None
 
     def chance(self, market, line, side="over", shrink=None):
         """The model's chance that `side` of `line` wins, or None when the spread isn't known yet.
@@ -295,7 +323,9 @@ class _Base:
     minutes: float
     minutes_var: float
     pace: float
-    rates: dict  # COUNTED -> per possession on the floor
+    rates: dict  # COUNTED -> per possession on the floor, the opponent's factors applied
+    own_rates: dict = None  # ... before the opponent
+    opponent: dict = None  # {"team_id", "factors", "games", "h2h_games"} or None
 
 
 class _Misses:
@@ -345,6 +375,12 @@ class PlayerModel:
         self.misses = {}  # (competition, market) -> _Misses of (squared miss, minutes part, base variance)
         self.team_games = {}  # (team_id, competition, season) -> [decayed games, {player_id: decayed games played}]
         self.last_team = {}  # player_id -> the team of his latest game
+        self.opponent_decay = 0.5 ** (1 / settings.opponent_half_life)
+        # What opposing players did against a team, next to what they usually do (their own output per possession
+        # x their possessions): (team_id, season) -> {competition: [decayed games, {position or None: [*actual,
+        # *expected]}, games]}
+        self.allowed = {}
+        self.h2h = {}  # (player_id, opponent_id, season) -> [games, *actual, *expected]
 
     # --- spreads, from the model's own misses ---
 
@@ -380,10 +416,10 @@ class PlayerModel:
             return None
         return {stat: totals[i + 1] / totals[0] for i, stat in enumerate(COUNTED)}
 
-    def project(self, player_id, team_id, competition, season, expected_possessions=None):
+    def project(self, player_id, team_id, competition, season, expected_possessions=None, opponent_id=None):
         """His PlayerProjection for a game of `competition` in `season` for `team_id`, or None without
         anything to go on (no earlier game anywhere and no league average yet). Nobody missing: see project_team."""
-        base = self._base(player_id, team_id, competition, season, expected_possessions)
+        base = self._base(player_id, team_id, competition, season, expected_possessions, opponent_id)
         return None if base is None else self._finish(base)
 
     def presence(self, team_id, competition, season, player_id):
@@ -405,13 +441,15 @@ class PlayerModel:
                 if player_id not in playing and played / entry[0] >= MIN_PRESENCE
                 and self.last_team.get(player_id) == team_id]
 
-    def project_team(self, team_id, competition, season, player_ids, absent_ids=(), expected_possessions=None):
-        """({player_id: PlayerProjection}, [Absence]): `player_ids` playing for the team while `absent_ids` miss
-        the game (point 5 of the module's notes). Players with nothing to go on are left out."""
+    def project_team(self, team_id, competition, season, player_ids, absent_ids=(), expected_possessions=None,
+                     opponent_id=None):
+        """({player_id: PlayerProjection}, [Absence]): `player_ids` playing for the team against `opponent_id`
+        while `absent_ids` miss the game (points 5 and 6 of the module's notes). Players with nothing to go on
+        are left out."""
         s = self.settings
         bases = {}
         for player_id in player_ids:
-            base = self._base(player_id, team_id, competition, season, expected_possessions)
+            base = self._base(player_id, team_id, competition, season, expected_possessions, opponent_id)
             if base is not None:
                 bases[player_id] = base
         absences = []
@@ -453,7 +491,7 @@ class PlayerModel:
             projections[player_id] = self._finish(b, minutes[player_id], rates, moved)
         return projections, [a for a, _ in absences]
 
-    def _base(self, player_id, team_id, competition, season, expected_possessions=None):
+    def _base(self, player_id, team_id, competition, season, expected_possessions=None, opponent_id=None):
         """His _Base, or None without anything to go on."""
         s = self.settings
         history = self.players.get(player_id)
@@ -500,7 +538,43 @@ class PlayerModel:
             prior_rate = prior[stat] if prior else 0.0
             prior_poss = s.prior_possessions if prior else 0.0
             rates[stat] = (counts[i] + prior_poss * prior_rate) / (poss + prior_poss) if poss + prior_poss > 0 else 0.0
-        return _Base(player_id, team_id, competition, season, position, minutes, minutes_var, pace, rates)
+        opponent = self.opponent_factors(opponent_id, competition, season, position, player_id)
+        adjusted = rates if opponent is None else {stat: rates[stat] * opponent["factors"][stat] for stat in COUNTED}
+        return _Base(player_id, team_id, competition, season, position, minutes, minutes_var, pace, adjusted, rates,
+                     opponent)
+
+    def opponent_factors(self, opponent_id, competition, season, position, player_id=None):
+        """{"team_id", "factors": {stat: x}, "games", "h2h_games"}: how much more (x > 1) or less of each counted stat
+        (games: the opponent's games this season, every league)
+        players of his position get against this opponent this season than they usually do (point 6 of the
+        module's notes), then his own games against it; None when off or the opponent is unknown."""
+        s = self.settings
+        if opponent_id is None or s.opponent_weight <= 0:
+            return None
+        n = len(COUNTED)
+        everyone, by_position, games = [0.0] * (2 * n), [0.0] * (2 * n), 0
+        for code, (_decayed, buckets, played) in self.allowed.get((opponent_id, season), {}).items():
+            w = 1.0 if code == competition else s.opponent_other_league
+            games += played
+            pairs = [(everyone, buckets.get(None))]
+            if position is not None:
+                pairs.append((by_position, buckets.get(position)))
+            for target, totals in pairs:
+                for i, value in enumerate(totals or ()):
+                    target[i] += w * value
+        h2h = self.h2h.get((player_id, opponent_id, season)) if s.h2h_weight > 0 else None
+        factors = {}
+        for i, stat in enumerate(COUNTED):
+            overall = (everyone[i] + s.opponent_prior) / (everyone[n + i] + s.opponent_prior)
+            ratio = overall if position is None else \
+                (by_position[i] + s.position_prior * overall) / (by_position[n + i] + s.position_prior)
+            factor = 1 + s.opponent_weight * (ratio - 1)
+            if h2h is not None:
+                own = (h2h[1 + i] + s.h2h_prior * factor) / (h2h[1 + n + i] + s.h2h_prior)
+                factor += s.h2h_weight * (own - factor)
+            factors[stat] = min(2.0, max(0.5, factor))
+        return {"team_id": opponent_id, "factors": factors, "games": games,
+                "h2h_games": int(self.h2h.get((player_id, opponent_id, season), [0])[0])}
 
     def _finish(self, start, minutes=None, rates=None, absence=None):
         """The PlayerProjection from a _Base, with the minutes and output per possession absences moved, if any."""
@@ -530,12 +604,18 @@ class PlayerModel:
             d = dispersions[market]
             variances[market] = None if d is None or base is None else d * base + minutes_scale * minutes_part
 
+        opponent = None
+        if start.opponent is not None:
+            factors = start.opponent["factors"]
+            plain = {stat: counted[stat] / factors[stat] for stat in COUNTED}
+            opponent = {**start.opponent, "without": {market: market_value(market, plain) for market in MARKETS}}
         played = self.season_games.get((start.player_id, start.season), {})
         return PlayerProjection(
             start.player_id, start.team_id, competition, start.season, start.position, minutes,
             None if minutes_scale is None else math.sqrt(minutes_scale * minutes_var), start.pace, on_floor,
             sum(played.values()), played.get(competition, 0), means, variances, s,
-            {"minutes_var": minutes_var, **{m: parts[m] for m in MARKETS}}, absence)
+            {"minutes_var": minutes_var, **{m: parts[m] for m in MARKETS}}, absence,
+            start.own_rates or start.rates, opponent)
 
     # --- learning from a played game ---
 
@@ -586,6 +666,45 @@ class PlayerModel:
         played = self.season_games.setdefault((line.player_id, season), {})
         played[competition] = played.get(competition, 0) + 1
         self.last_team[line.player_id] = line.team_id
+
+    def allowed_markets(self, opponent_id, competition, season, markets):
+        """({position: {market: x}}, games): how much more (x > 1) or less players of each position get of these
+        markets against the opponent than they usually do (at the league's average output for the position);
+        None when the opponent is off."""
+        allowed, games = {}, 0
+        for position in POSITIONS:
+            found = self.opponent_factors(opponent_id, competition, season, position)
+            usual = self._league_rate(competition, position)
+            if found is None or usual is None:
+                return None
+            games = found["games"]
+            against = {stat: usual[stat] * found["factors"][stat] for stat in COUNTED}
+            allowed[position] = {market: market_value(market, against) / market_value(market, usual)
+                                 for market in markets if market_value(market, usual) > 0}
+        return allowed, games
+
+    def add_opponent_game(self, team_id, competition, season, lines):
+        """Record what the opposing players did against `team_id` and what they usually do: `lines` is
+        [(PlayerLine, his own output per possession before this game, before the opponent)]."""
+        n = len(COUNTED)
+        entry = self.allowed.setdefault((team_id, season), {}).setdefault(competition, [0.0, {}, 0])
+        decay = self.opponent_decay
+        entry[0] = entry[0] * decay + 1
+        entry[2] += 1
+        for totals in entry[1].values():
+            for i in range(2 * n):
+                totals[i] *= decay
+        for line, rates in lines:
+            for key in {self.positions.get(line.player_id), None}:
+                totals = entry[1].setdefault(key, [0.0] * (2 * n))
+                for i, stat in enumerate(COUNTED):
+                    totals[i] += line.counts.get(stat, 0)
+                    totals[n + i] += rates[stat] * line.possessions
+            h2h = self.h2h.setdefault((line.player_id, team_id, season), [0] + [0.0] * (2 * n))
+            h2h[0] += 1
+            for i, stat in enumerate(COUNTED):
+                h2h[1 + i] += line.counts.get(stat, 0)
+                h2h[1 + n + i] += rates[stat] * line.possessions
 
     def add_team_game(self, team_id, competition, season, player_ids):
         """Record who played for the team in a game (for presence: who counts as missing later)."""
@@ -658,11 +777,13 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
         for line in lines.get(game.game_id, []):
             teams.setdefault(line.team_id, []).append(line)
         everyone = [line.player_id for team_lines in teams.values() for line in team_lines]
+        other = {game.home_id: game.away_id, game.away_id: game.home_id}
         projected = []
         for team_id, team_lines in teams.items():
             playing = [line.player_id for line in team_lines]
             absent = model.missing_regulars(team_id, competition, game.season, everyone)
-            projections, _ = model.project_team(team_id, competition, game.season, playing, absent, pace)
+            projections, _ = model.project_team(team_id, competition, game.season, playing, absent, pace,
+                                                other.get(team_id))
             projected += [(line, projections.get(line.player_id)) for line in team_lines]
         for line, projection in projected:
             yield competition, game, line, projection
@@ -670,6 +791,10 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
             model.add(line, competition, game.season, projection)
         for team_id, team_lines in teams.items():
             model.add_team_game(team_id, competition, game.season, [line.player_id for line in team_lines])
+            if team_id in other:
+                model.add_opponent_game(other[team_id], competition, game.season,
+                                        [(line, projection.own_rates) for line, projection in projected
+                                         if line.team_id == team_id and projection is not None])
 
 
 def _plain_walk(games_by_competition, before):
@@ -723,6 +848,7 @@ class TeamProjection:
     players: list  # [(name, PlayerProjection)] for those who play, absences applied, most minutes first
     everyone: dict  # player_id -> PlayerProjection as if nobody was missing (the page's comparison)
     missing: list  # [(player_id, name, Absence or None)]: on the roster and missing; None: the model moves nothing
+    allows: tuple | None = None  # the opponent's ({position: {market: x}}, games): PlayerModel.allowed_markets
 
 
 def game_player_projections(competition, season, home_id, away_id, start_time, expected_possessions,
@@ -740,14 +866,16 @@ def game_player_projections(competition, season, home_id, away_id, start_time, e
             names = dict(roster(conn, team_id, season, start_time))
             playing = [player_id for player_id in names if player_id not in absent]
             gone = [player_id for player_id in names if player_id in absent]
+            opponent_id = away_id if side == "home" else home_id
             projections, absences = model.project_team(team_id, competition, season, playing, gone,
-                                                       expected_possessions)
+                                                       expected_possessions, opponent_id)
             everyone = projections if not absences else \
-                model.project_team(team_id, competition, season, playing, (), expected_possessions)[0]
+                model.project_team(team_id, competition, season, playing, (), expected_possessions, opponent_id)[0]
             counted = {a.player_id: a for a in absences}
             players = sorted(((names[p], projection) for p, projection in projections.items()),
                              key=lambda item: -item[1].minutes)
-            sides[side] = TeamProjection(players, everyone, [(p, names[p], counted.get(p)) for p in gone])
+            sides[side] = TeamProjection(players, everyone, [(p, names[p], counted.get(p)) for p in gone],
+                                         model.allowed_markets(opponent_id, competition, season, ALLOWS_MARKETS))
     finally:
         conn.close()
     return sides
