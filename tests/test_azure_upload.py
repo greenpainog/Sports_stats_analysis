@@ -14,18 +14,33 @@ APP_ID = "/subscriptions/s/resourceGroups/g/providers/Microsoft.App/containerApp
 SETTINGS = Settings("https://account.blob.core.windows.net/data/sports_analytics.db", APP_ID)
 
 
-class FakeBlobClient:
-    """Stands in for BlobClient: keeps what upload_blob() was given."""
+BACKTEST_URL = "https://account.blob.core.windows.net/data/projections/backtest.json"
+PLAYER_BACKTEST_URL = "https://account.blob.core.windows.net/data/projections/player_backtest.json"
+
+
+class FakeContainer:
+    """Stands in for the blob container: container(url) is that blob's client, and `uploads`
+    keeps what each blob was given, by URL, in order. fail=True refuses every upload; a set of
+    URLs refuses only those."""
 
     def __init__(self, fail=False):
-        self.uploads = []
+        self.uploads = {}
         self.fail = fail
 
+    def __call__(self, url):
+        return FakeBlobClient(self, url)
+
+
+class FakeBlobClient:
+    def __init__(self, container, url):
+        self.container, self.url = container, url
+
     def upload_blob(self, data, overwrite=False, **kwargs):
-        if self.fail:
+        fail = self.container.fail
+        if fail is True or (fail and self.url in fail):
             raise RuntimeError("upload refused")
         assert overwrite
-        self.uploads.append(data.read())
+        self.container.uploads[self.url] = data.read()
 
 
 class FakeManagement:
@@ -57,10 +72,18 @@ def league(tmp_path):
 
 
 def run(tmp_path, **kwargs):
+    """publish() with fakes, its state in tmp_path and its backtests in tmp_path/projections."""
     kwargs.setdefault("settings", SETTINGS)
-    kwargs.setdefault("blob_client", FakeBlobClient())
+    kwargs.setdefault("client_for", FakeContainer())
     kwargs.setdefault("management", FakeManagement())
-    return publish(state_file=tmp_path / "state.json", snapshot_file=tmp_path / "snapshot.db", **kwargs)
+    (tmp_path / "projections").mkdir(exist_ok=True)
+    return publish(state_file=tmp_path / "state.json", snapshot_file=tmp_path / "snapshot.db",
+                   projections_dir=tmp_path / "projections", **kwargs)
+
+
+def write_backtest(tmp_path, name, results):
+    (tmp_path / "projections").mkdir(exist_ok=True)
+    (tmp_path / "projections" / name).write_text(json.dumps(results), encoding="utf-8")
 
 
 def test_not_set_up_means_no_upload(tmp_path, monkeypatch):
@@ -74,9 +97,10 @@ def test_not_set_up_means_no_upload(tmp_path, monkeypatch):
 
 
 def test_uploads_a_copy_of_the_database_then_restarts(league):
-    blob, management = FakeBlobClient(), FakeManagement()
-    assert run(league, blob_client=blob, management=management) == "uploaded"
-    (uploaded,) = blob.uploads
+    container, management = FakeContainer(), FakeManagement()
+    assert run(league, client_for=container, management=management) == "uploaded"
+    assert list(container.uploads) == [SETTINGS.blob_url]  # no backtest files, nothing else
+    uploaded = container.uploads[SETTINGS.blob_url]
     copy = league / "uploaded.db"
     copy.write_bytes(uploaded)
     with sqlite3.connect(copy) as conn:
@@ -88,10 +112,10 @@ def test_uploads_a_copy_of_the_database_then_restarts(league):
 
 def test_unchanged_data_is_not_uploaded_again(league):
     assert run(league) == "uploaded"
-    blob = FakeBlobClient()
-    assert run(league, blob_client=blob) == "skipped"
-    assert blob.uploads == []
-    assert run(league, blob_client=blob, force=True) == "uploaded"
+    container = FakeContainer()
+    assert run(league, client_for=container) == "skipped"
+    assert container.uploads == {}
+    assert run(league, client_for=container, force=True) == "uploaded"
 
 
 def test_new_data_is_uploaded(league):
@@ -103,7 +127,7 @@ def test_new_data_is_uploaded(league):
 
 def test_a_failed_upload_is_retried_next_time(league):
     with pytest.raises(RuntimeError):
-        run(league, blob_client=FakeBlobClient(fail=True))
+        run(league, client_for=FakeContainer(fail=True))
     assert not (league / "state.json").exists()
     assert not (league / "snapshot.db").exists()
     assert run(league) == "uploaded"
@@ -118,3 +142,48 @@ def test_a_sleeping_app_is_not_restarted():
 def test_a_failed_restart_still_counts_as_uploaded(league):
     assert run(league, management=FakeManagement(fail=True)) == "uploaded"
     assert (league / "state.json").exists()
+
+
+def test_backtests_go_up_next_to_the_database(league):
+    write_backtest(league, "backtest.json", {"E": {"games": 10}})
+    write_backtest(league, "player_backtest.json", {"leagues": {}})
+    container = FakeContainer()
+    assert run(league, client_for=container) == "uploaded"
+    assert list(container.uploads) == [SETTINGS.blob_url, BACKTEST_URL, PLAYER_BACKTEST_URL]
+    assert json.loads(container.uploads[BACKTEST_URL]) == {"E": {"games": 10}}
+    assert set(json.loads((league / "state.json").read_text())["backtests"]) == {
+        "backtest.json", "player_backtest.json"}
+
+
+def test_a_rerun_backtest_goes_up_alone(league):
+    write_backtest(league, "backtest.json", {"E": {"games": 10}})
+    write_backtest(league, "player_backtest.json", {"leagues": {}})
+    assert run(league) == "uploaded"
+    write_backtest(league, "player_backtest.json", {"leagues": {"E": {}}})  # no new games, a new backtest
+    container, management = FakeContainer(), FakeManagement()
+    assert run(league, client_for=container, management=management) == "uploaded"
+    assert list(container.uploads) == [PLAYER_BACKTEST_URL]
+    assert ("POST", f"{APP_ID}/revisions/stats-api--abc/restart") in management.calls
+    assert run(league) == "skipped"
+
+
+def test_a_failed_backtest_upload_is_retried_alone(league):
+    write_backtest(league, "backtest.json", {"E": {"games": 10}})
+    with pytest.raises(RuntimeError):
+        run(league, client_for=FakeContainer(fail={BACKTEST_URL}))
+    state = json.loads((league / "state.json").read_text())
+    assert state["fingerprint"] and state["backtests"] == {}  # the database went up, the backtest didn't
+    container = FakeContainer()
+    assert run(league, client_for=container) == "uploaded"
+    assert list(container.uploads) == [BACKTEST_URL]
+
+
+def test_an_older_state_file_keeps_its_database(league):
+    """A state file from before the backtests were uploaded: only the backtest goes up."""
+    assert run(league) == "uploaded"
+    state_file = league / "state.json"
+    state_file.write_text(json.dumps({"fingerprint": json.loads(state_file.read_text())["fingerprint"]}))
+    write_backtest(league, "backtest.json", {"E": {"games": 10}})
+    container = FakeContainer()
+    assert run(league, client_for=container) == "uploaded"
+    assert list(container.uploads) == [BACKTEST_URL]

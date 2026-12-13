@@ -9,18 +9,29 @@ Set SPORTS_DB_BLOB_URL to the blob's URL, e.g.
     https://<account>.blob.core.windows.net/<container>/sports_analytics.db
 Without it nothing is downloaded and the app uses data/sports_analytics.db as before.
 
+The backtests' results come down too, from projections/ next to the database's blob: the game
+page's track records read them (data/projections/). They are optional: if one is missing or
+broken the app still starts, and that track record is left out.
+
 The app signs in with DefaultAzureCredential: on Azure that is the Container App's managed
 identity (an identity Azure gives the app, so no storage key is stored anywhere); on a PC it is
 the account of `az login`.
 """
+import json
 import logging
 import os
 import sqlite3
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import database.db as db
 
 BLOB_URL_SETTING = "SPORTS_DB_BLOB_URL"
+
+# Written by eval/backtest_projections.py and eval/backtest_player_projections.py.
+BACKTEST_FILES = ("backtest.json", "player_backtest.json")
+BACKTEST_FOLDER = "projections"
+PROJECTIONS_DIR = db.PROJECT_ROOT / "data" / "projections"
 
 log = logging.getLogger(__name__)
 
@@ -71,3 +82,40 @@ def download_database(blob_url=None, target=None, client=None):
         partial.unlink(missing_ok=True)
     log.info("Database ready: %s games, %.0f MB", games, target.stat().st_size / 1e6)
     return target
+
+
+def backtest_url(database_url, name):
+    """A backtest file's blob, next to the database's: .../data/sports.db -> .../data/projections/<name>."""
+    parts = urlsplit(database_url)
+    folder = parts.path.rsplit("/", 1)[0]
+    return urlunsplit(parts._replace(path=f"{folder}/{BACKTEST_FOLDER}/{name}"))
+
+
+def download_backtests(blob_url=None, target_dir=None, client_for=None):
+    """Download the backtests' results if SPORTS_DB_BLOB_URL is set; return the names downloaded.
+
+    Unlike the database these never stop the app: a file that is missing or isn't JSON is logged
+    and skipped (an older copy, if any, stays), and that page leaves its track record out.
+    """
+    blob_url = blob_url or os.environ.get(BLOB_URL_SETTING)
+    if not blob_url:
+        return []
+    target_dir = Path(target_dir or PROJECTIONS_DIR)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    client_for = client_for or blob_client
+    ready = []
+    for name in BACKTEST_FILES:
+        url, target = backtest_url(blob_url, name), target_dir / name
+        partial = target.with_name(name + ".partial")
+        try:
+            with open(partial, "wb") as file:
+                client_for(url).download_blob().readinto(file)
+            json.loads(partial.read_text(encoding="utf-8"))
+            os.replace(partial, target)
+            ready.append(name)
+        except Exception as error:  # noqa: BLE001 - optional files: nothing here may stop the start
+            log.warning("No %s from %s (%s): its track record is left out", name, url, type(error).__name__)
+        finally:
+            partial.unlink(missing_ok=True)
+    log.info("Backtests ready: %s", ", ".join(ready) or "none")
+    return ready
