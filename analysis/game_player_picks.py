@@ -18,6 +18,9 @@ The opponent: the model scales each player's output by what the opponent allows 
 position (player_projections, point 6); each team shows what its opponent allows, and each pick
 says how much of it came from the opponent. His own games against this opponent didn't help in the
 backtest, so they're only listed as a reason to weigh.
+
+Blowout risk: when the team model expects a lopsided game, a share of each starter's minutes comes off
+(player_projections, point 7); each team says so, and each pick it moves says by how much.
 """
 import json
 from dataclasses import dataclass, field
@@ -75,6 +78,7 @@ class PlayerRow:
     markets: list  # MarketLine
     injury: str | None = None  # his status on the latest injury report (games not yet played)
     everyone_minutes: float | None = None  # projected minutes if nobody was missing (None: no change)
+    blowout_minutes: float | None = None  # the minutes blowout risk takes off (None: none)
 
 
 @dataclass
@@ -129,6 +133,9 @@ class GamePlayerPicks:
     out_from: str = "report"  # who said who's missing: 'report' (the injury report) or 'page' ("what if")
     # 'home'/'away' -> {"games": the opponent's games this season, "items": [Allowed]}: the defence that side faces
     allows: dict = field(default_factory=dict)
+    # 'home'/'away' -> {"margin": the team's expected margin, "share": of each player's minutes above
+    # blowout_pivot that comes off} or None: blowout risk
+    blowout: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -197,12 +204,15 @@ def _row(name, projection, history, opponent_id, injury=None, everyone=None):
         note = f"Only {len(history)} game{'s' if len(history) > 1 else ''} this season: a rough guess."
     else:
         note = None
+    off = -projection.blowout["minutes"] if projection.blowout else 0.0
     return PlayerRow(projection.player_id, name, projection.position, round(projection.minutes, 1), len(history),
                      projection.league_games, round(_average([g.minutes for g in history]), 1) if history else None,
-                     note, markets, injury, _moved(projection.minutes, everyone.minutes if everyone else None))
+                     note, markets, injury, _moved(projection.minutes, everyone.minutes if everyone else None),
+                     round(off, 1) if off >= MOVED else None)
 
 
-def _reasons(row, market_line, history, possessions, opponent_name, missing=(), opponent=None):
+def _reasons(row, market_line, history, possessions, opponent_name, missing=(), opponent=None, blowout=None):
+    """The pick's reasons. blowout: {"team": its name, "margin"} when blowout risk moves his minutes."""
     label = market_line.label.lower()
     low, high = market_line.low, market_line.high
     reasons = [f"Projection {market_line.mean:.1f} {label} in {row.minutes:.0f} minutes"
@@ -227,6 +237,13 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=(), 
         reasons.append(f"Missing: {names}. With {'their' if len(missing) > 1 else 'his'} minutes and output "
                        f"shared out: {row.minutes:.1f} minutes and {market_line.mean:.1f} {label}; "
                        f"{minutes:.1f} and {mean:.1f} if everyone played.")
+    before_mean = market_line.mean * (row.minutes + (row.blowout_minutes or 0)) / row.minutes if row.minutes else 0
+    if blowout and row.blowout_minutes and round(before_mean, 1) != round(market_line.mean, 1):
+        margin = blowout["margin"]
+        reasons.append(f"Blowout risk: the team model has {blowout['team']} {'winning' if margin > 0 else 'losing'} "
+                       f"by {abs(margin):.1f}, and starters tend to sit the end of lopsided games. So "
+                       f"{row.blowout_minutes:.1f} of his minutes come off: {market_line.mean:.1f} {label}, "
+                       f"{before_mean:.1f} without it.")
     without = market_line.without_opponent
     change = market_line.mean / without - 1 if opponent and without else 0
     if abs(change) >= 0.01:
@@ -253,8 +270,10 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=(), 
     return reasons
 
 
-def _picks(players, projections, histories, possessions, names, opponent, missing):
-    """The strongest leans: PICK_FROM or more, at most PICKS_PER_PLAYER per player, PICKS_SHOWN in all."""
+def _picks(players, projections, histories, possessions, names, opponent, missing, blowout=None):
+    """The strongest leans: PICK_FROM or more, at most PICKS_PER_PLAYER per player, PICKS_SHOWN in all.
+    blowout: 'home'/'away' -> {"team", "margin"} or None."""
+    blowout = blowout or {}
     candidates = []
     for side, rows in players.items():
         for row in rows:
@@ -279,7 +298,8 @@ def _picks(players, projections, histories, possessions, names, opponent, missin
         counted = [p for p in missing[side] if p.handed_out]
         picks.append(Pick(row.player_id, row.name, side, m.market, direction, line, text, round(chance, 3),
                           m.mean, _reasons(row, m, histories[row.player_id], possessions,
-                                           names[opponent[side]], counted, projections[row.player_id].opponent)))
+                                           names[opponent[side]], counted, projections[row.player_id].opponent,
+                                           blowout.get(side))))
         if len(picks) == PICKS_SHOWN:
             break
     return picks
@@ -309,10 +329,23 @@ def _method(possessions):
         "little: it's mixed with \"as usual\" until they add up. On earlier seasons this brought the "
         "projections closer. A player's own games against the opponent added nothing on top, so they're "
         "listed in the reasons but left out of the numbers.",
-        "Not in the model yet: blowout risk (starters sitting out the end of a lopsided game). A projection "
-        "assumes he plays; bookmakers void a line when he doesn't. Before tip-off, players the latest injury "
-        "report (per Basketnews) lists as out or doubtful get no pick.",
+        _blowout_method(),
+        "A projection assumes he plays; bookmakers void a line when he doesn't. Before tip-off, players the latest "
+        "injury report (per Basketnews) lists as out or doubtful get no pick.",
     ]
+
+
+def _blowout_method(settings=DEFAULT_SETTINGS):
+    if settings.blowout_weight <= 0:
+        return "Not in the model: blowout risk (starters sitting out the end of a lopsided game)."
+    return (f"Blowout risk: when the team model expects either side to win by more than {settings.blowout_from:g}, "
+            f"starters tend to sit the end of the game. So a share of each player's minutes above "
+            f"{settings.blowout_pivot:g} comes off: {settings.blowout_weight:.0%} for each point of the margin "
+            f"above {settings.blowout_from:g}, at most {settings.blowout_cap:.0%}; his output per minute stays. "
+            "The margin is the team model's from the two teams' ratings, before who's missing. On the backtest, "
+            "starters (25+ minutes) in games expected to go 12+ either way had been projected 2.4 minutes too "
+            "many; now 0.3 (2024-26), 0.5 on 2026-27's 32. The bench stays as it is: giving it more minutes made "
+            "its projections worse (garbage time often goes to players without a projection).")
 
 
 def _absences_method(settings=DEFAULT_SETTINGS):
@@ -411,8 +444,10 @@ def game_player_picks(competition, source_game_id, out=None):
     home_id, away_id, season, start = game["home_id"], game["away_id"], game["season"], game["start_time"]
     team = cached_models_before(start)[competition].project(competition, season, home_id, away_id, start_time=start)
     possessions = team.possessions if team is not None else None
+    margin = team.means[("game", "margin")] if team is not None else None
     statuses = {player_id: injury.status for player_id, injury in injuries.items()}
-    sides = game_player_projections(competition, season, home_id, away_id, start, possessions, absent=absent)
+    sides = game_player_projections(competition, season, home_id, away_id, start, possessions, absent=absent,
+                                    expected_margin=margin)
     if not sides["home"].players and not sides["away"].players:
         raise QueryError("No earlier games for either roster to project from.")
     ids = {"home": home_id, "away": away_id}
@@ -422,10 +457,14 @@ def game_player_picks(competition, source_game_id, out=None):
                            t.everyone.get(p.player_id)) for name, p in t.players] for side, t in sides.items()}
     missing = {side: _missing(t, statuses, injuries, ids[side], absent) for side, t in sides.items()}
     projections = {p.player_id: p for t in sides.values() for _, p in t.players}
+    blowout = {side: None if t.blowout is None else {"team": names.get(ids[side]), **t.blowout}
+               for side, t in sides.items()}
     return GamePlayerPicks(competition, season, source_game_id, start, home_id, away_id,
                            {ids["home"]: names.get(home_id, "Home"), ids["away"]: names.get(away_id, "Away")},
                            None if possessions is None else round(possessions, 1), players,
-                           _picks(players, projections, histories, possessions, names, opponent, missing),
+                           _picks(players, projections, histories, possessions, names, opponent, missing, blowout),
                            _method(possessions),
                            _track_record(competition), missing, out_from,
-                           {side: _allows(t) for side, t in sides.items()})
+                           {side: _allows(t) for side, t in sides.items()},
+                           {side: None if b is None else {"margin": round(b["margin"], 1), "share": round(b["share"], 3)}
+                            for side, b in blowout.items()})

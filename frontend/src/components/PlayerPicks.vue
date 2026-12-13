@@ -4,7 +4,8 @@
      market with a box for the bookmaker's own line, giving both sides' chances (worked out here from the
      projection and its spread: lib/playerpicks.js). Player projections live on this tab only.
      Who's missing: the injury report's out, or "what if he's out" (?out=ids, '' for nobody): their minutes and
-     output go to the teammates who play, and each number keeps what it would be if everyone played. -->
+     output go to the teammates who play, and each number keeps what it would be if everyone played.
+     Blowout risk: when the team model expects a lopsided game, a share of each starter's minutes comes off. -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -14,7 +15,8 @@ import { getPlayerPicks } from '../lib/api.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { percent } from '../lib/projection.js'
 import {
-  TABLE_MARKETS, allowsChips, counts, lineChances, marketRows, one, picksTrackText, tableRows, toggleOut,
+  TABLE_MARKETS, allowsChips, blowoutText, counts, lineChances, marketRows, one, picksTrackText, tableRows,
+  toggleOut,
 } from '../lib/playerpicks.js'
 import { leagueName } from '../lib/stats.js'
 
@@ -72,7 +74,11 @@ const teams = computed(() => (data.value ? props.order.map((side) => ({
   side, team: data.value[side].team, rows: tableRows(data.value[side]), missing: data.value[side].missing ?? [],
   opponent: data.value[other(side)].team, allows: data.value[side].opponent_allows ?? null,
   allowsChips: allowsChips(data.value[side].opponent_allows),
+  blowout: blowoutText(data.value[side].blowout, data.value[side].team.name),
 })) : []))
+const BLOWOUT_TITLE = 'The margin is the team model\'s, from the two teams\' ratings (before who\'s missing). The more '
+  + 'lopsided, the bigger the share; reserves stay as they are. On the backtest, starters in games expected to go '
+  + '12+ either way had been projected over 2 minutes too many. Every projection below includes it.'
 function allowsTitle(t) {
   const games = t.allows?.games ?? 0
   return `What players of each position got against ${t.opponent.name} in its ${games} game${games === 1 ? '' : 's'} `
@@ -137,8 +143,9 @@ async function choose(playerId, market = null) {
   <div v-else-if="data" class="picks">
     <p class="lead muted small">
       Suggestions, not predictions. Each player's projected line, from his minutes and his output per possession,
-      at this game's pace, with the missing players' minutes shared among the rest, and scaled by what the opponent
-      allows players of his position. A projection assumes he plays.
+      at this game's pace, with the missing players' minutes shared among the rest, scaled by what the opponent
+      allows players of his position, and with starters' minutes trimmed when the game looks lopsided. A projection
+      assumes he plays.
     </p>
     <p class="small source">
       <template v-if="data.out_from === 'page'">Your what-if: the players marked out below.
@@ -193,6 +200,8 @@ async function choose(playerId, market = null) {
           <span class="muted">({{ t.allows.games }} game{{ t.allows.games === 1 ? '' : 's' }} this season<template
             v-if="t.allows.games < 5">: a small sample</template>)</span>
         </div>
+        <p v-if="t.blowout" class="blowout small" :title="BLOWOUT_TITLE">
+          <span class="muted">Blowout risk:</span> {{ t.blowout }}</p>
         <div class="scroll">
           <table>
             <thead><tr>
@@ -207,7 +216,7 @@ async function choose(playerId, market = null) {
                     <span v-if="r.injury" class="status" :class="r.injury" title="On the latest injury report (per Basketnews)">{{ INJURY_STATUS[r.injury] ?? r.injury }}</span>
                     <span v-if="r.note" class="rough-mark" :title="r.note">few games</span></span>
                 </td>
-                <td>{{ r.minutes }}<span v-if="r.moved" class="moved" :title="r.movedTitle">{{ r.moved }}</span></td>
+                <td :title="r.minutesTitle">{{ r.minutes }}<span v-if="r.moved" class="moved" :title="r.movedTitle">{{ r.moved }}</span></td>
                 <td v-for="c in TABLE_MARKETS" :key="c.key" :title="r.cells[c.key].title" :class="r.cells[c.key].dir">
                   {{ r.cells[c.key].text }}<span v-if="r.cells[c.key].dir" class="arrow">{{ r.cells[c.key].dir === 'up' ? '▲' : '▼' }}</span>
                 </td>
@@ -217,7 +226,7 @@ async function choose(playerId, market = null) {
         </div>
         <p class="foot muted small">▲ ▼ the projection is well above or below his season average (every league).
           +/− after the minutes: what the missing players change. Hover a number for its season average and what
-          the opponent's defence changes. Every projection assumes he plays. Click a player for every line.</p>
+          the opponent's defence and blowout risk change. Every projection assumes he plays. Click a player for every line.</p>
       </section>
     </div>
 
@@ -227,7 +236,8 @@ async function choose(playerId, market = null) {
         <RouterLink :to="{ name: 'player', params: { id: selected.row.player.id } }" class="plink">{{ selected.row.player.name }}</RouterLink>
         <span class="muted small">{{ selected.team.name }}<template v-if="selected.row.position"> · {{ selected.row.position }}</template>
           · {{ one(selected.row.minutes) }} projected minutes<template v-if="selected.row.everyone_minutes != null">
-            ({{ one(selected.row.everyone_minutes) }} if everyone played)</template>
+            ({{ one(selected.row.everyone_minutes) }} if everyone played)</template><template
+            v-if="selected.row.blowout_minutes != null"> ({{ one(selected.row.blowout_minutes) }} off for blowout risk)</template>
           · {{ one(selected.row.season_minutes) }} a game this season
           · {{ selected.row.games }} game{{ selected.row.games === 1 ? '' : 's' }} this season</span>
       </h2>
@@ -329,6 +339,7 @@ tr.rough td { color: var(--muted); }
   font: inherit; font-size: 13px;
 }
 .moved { font-size: 11px; color: var(--accent); margin-left: 4px; cursor: help; }
+.blowout { margin: 0 16px 8px; cursor: help; }
 .allows { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 16px 8px; cursor: help; }
 .allow { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); }
 .allow.up { color: var(--win); }

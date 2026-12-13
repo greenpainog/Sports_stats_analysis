@@ -189,6 +189,31 @@ def test_a_missing_regular_leaves_his_minutes_and_shots(monkeypatch):
     assert none == [] and plain[2].absence is None and plain[2].minutes == pytest.approx(10)
 
 
+def test_a_lopsided_game_trims_the_starters_minutes():
+    settings = PlayerSettings(**{**FLAT.__dict__, "blowout_weight": 0.02, "blowout_from": 5, "blowout_pivot": 18,
+                                 "blowout_cap": 0.5, "blowout_underdog": 0.5})
+    model = _team_without_its_guard(settings)
+    # 2% for each point of the margin above 5, at most half; the underdog's is half the favourite's.
+    assert model.blowout_share(None) == 0 and model.blowout_share(4) == 0
+    assert model.blowout_share(15) == pytest.approx(0.2) and model.blowout_share(-15) == pytest.approx(0.1)
+    assert model.blowout_share(60) == pytest.approx(0.5)
+    plain, _ = model.project_team(1, "euroleague", "2026-27", [1, 2, 3], [], 80)
+    lopsided, _ = model.project_team(1, "euroleague", "2026-27", [1, 2, 3], [], 80, expected_margin=15)
+    # The starters' 30 minutes: 20% of the 12 above 18 come off, so 27.6. The bench player's 10 stay.
+    starter = lopsided[1]
+    assert starter.minutes == pytest.approx(27.6)
+    assert (starter.blowout["margin"], starter.blowout["share"], starter.blowout["minutes"]) == \
+        (15, pytest.approx(0.2), pytest.approx(-2.4))
+    assert lopsided[2].minutes == pytest.approx(10) and lopsided[2].blowout is None
+    # His output per minute stays: fewer minutes, fewer points.
+    assert starter.means["points"] == pytest.approx(plain[1].means["points"] * 27.6 / 30)
+    assert plain[1].blowout is None and plain[1].minutes == pytest.approx(30)
+    # Off (weight 0): nothing moves, whatever the margin.
+    off = _team_without_its_guard(PlayerSettings(**{**FLAT.__dict__, "blowout_weight": 0}))
+    assert off.project_team(1, "euroleague", "2026-27", [1, 2, 3], [], 80, expected_margin=30)[0][1].minutes == \
+        pytest.approx(30)
+
+
 def test_presence_says_how_much_of_an_absence_is_already_in_the_numbers():
     model = _team_without_its_guard()
     # Game 3 without him, and a bench player's 4 minutes.
@@ -390,6 +415,25 @@ def test_a_missing_scorer_moves_the_team_projection(league, monkeypatch):
     assert after["away"] == pytest.approx(before["away"] - 0.5 * ace["points"], abs=0.1)
     assert after["margin"] == pytest.approx(before["margin"] + 0.75 * ace["points"], abs=0.15)
     assert any("Missing players" in m for m in out["method"])
+    clear_cache()
+
+
+def test_blowout_risk_reaches_the_page(league, monkeypatch):
+    # Half of every player's minutes above 18 off, whatever the margin (the test league's games are close).
+    monkeypatch.setattr(player_projections.PlayerModel, "blowout_share", lambda self, margin: 0.0 if margin is None else 0.5)
+    clear_cache()
+    found = TestClient(app).get("/previews/euroleague/E3/players?out=").json()
+    alpha = found["away"]
+    assert alpha["blowout"]["share"] == 0.5 and alpha["blowout"]["margin"] == -found["home"]["blowout"]["margin"]
+    rows = alpha["players"] + found["home"]["players"]
+    assert any(row["blowout_minutes"] for row in rows)  # Ace's 25 or so
+    for row in rows:
+        if row["minutes"] + (row["blowout_minutes"] or 0) > 18:
+            # What came off is half of what was above 18.
+            assert row["blowout_minutes"] == pytest.approx((row["minutes"] + row["blowout_minutes"] - 18) / 2, abs=0.1)
+        else:
+            assert row["blowout_minutes"] is None
+    assert any("Blowout risk" in m for m in found["method"])
     clear_cache()
 
 

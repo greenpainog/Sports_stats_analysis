@@ -87,7 +87,7 @@ export function one(value) {
   return value == null ? '–' : Number(value).toFixed(1)
 }
 
-/** A team's table rows: { player, minutes, note, injury, cells: { key: { text, dir, title } } }. */
+/** A team's table rows: { player, minutes, minutesTitle, note, injury, moved, movedTitle, cells: { key: { text, dir, title } } }. */
 export function tableRows(team) {
   return (team?.players ?? []).map((p) => {
     const byKey = Object.fromEntries(p.markets.map((m) => [m.market, m]))
@@ -104,12 +104,25 @@ export function tableRows(team) {
       }
     }
     const moved = p.everyone_minutes != null ? p.minutes - p.everyone_minutes : null
+    const blowout = p.blowout_minutes != null ? `; ${one(p.blowout_minutes)} off for blowout risk` : ''
     return {
       player: p.player, minutes: one(p.minutes), note: p.note, injury: p.injury ?? null, cells,
+      minutesTitle: `${one(p.minutes)} projected minutes${blowout}`,
       moved: moved != null && Math.abs(moved) >= 0.05 ? `${moved > 0 ? '+' : '−'}${one(Math.abs(moved))}` : null,
       movedTitle: moved != null ? `${one(p.everyone_minutes)} minutes if everyone played` : '',
     }
   })
+}
+
+/**
+ * A team's blowout risk ({ margin, share } or null) as a line: "The team model has Aris winning by 19.5: starters
+ * sit the end of lopsided games, so 29% of each player's minutes above 18 come off."; null when nothing moves.
+ */
+export function blowoutText(blowout, teamName) {
+  if (!blowout) return null
+  const how = blowout.margin > 0 ? 'winning' : 'losing'
+  return `The team model has ${teamName} ${how} by ${one(Math.abs(blowout.margin))}: starters sit the end of `
+    + `lopsided games, so ${Math.round(blowout.share * 100)}% of each player's minutes above 18 come off.`
 }
 
 // What an opponent allows: changes this big (in %) or bigger are shown, the biggest first.

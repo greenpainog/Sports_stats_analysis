@@ -95,6 +95,7 @@ from api.models import (
     MissingPlayerResponse,
     AllowedResponse,
     OpponentAllowsResponse,
+    BlowoutRisk,
     PlayerMarketLine,
     PlayerPickResponse,
     PlayerPicksRow,
@@ -718,14 +719,16 @@ def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], 
             players=[PlayerPicksRow(player=named(r.player_id, r.name), position=r.position, minutes=r.minutes,
                                     games=r.games, league_games=r.league_games, season_minutes=r.season_minutes,
                                     note=r.note, markets=[PlayerMarketLine(**vars(m)) for m in r.markets],
-                                    injury=r.injury, everyone_minutes=r.everyone_minutes)
+                                    injury=r.injury, everyone_minutes=r.everyone_minutes,
+                                    blowout_minutes=r.blowout_minutes)
                      for r in found.players[key]],
             missing=[MissingPlayerResponse(player=named(m.player_id, m.name), status=m.status, minutes=m.minutes,
                                            handed_out=m.handed_out, note=m.note)
                      for m in found.missing.get(key, [])],
             opponent_allows=None if not found.allows.get(key) else OpponentAllowsResponse(
                 games=found.allows[key]["games"],
-                items=[AllowedResponse(**vars(a)) for a in found.allows[key]["items"]]))
+                items=[AllowedResponse(**vars(a)) for a in found.allows[key]["items"]]),
+            blowout=None if not found.blowout.get(key) else BlowoutRisk(**found.blowout[key]))
 
     return GamePlayerPicksResponse(
         competition=competition, season=found.season, source_game_id=source_game_id, start_time=found.start_time,
