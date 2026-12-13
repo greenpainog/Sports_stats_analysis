@@ -140,8 +140,10 @@ export function leans(marketList) {
 export function trackText(record) {
   if (!record?.games) return ''
   const parts = []
-  if (record.all_lines?.bets) parts.push(`lines it gave 75%+ hit ${record.all_lines.hit_pct}% (${record.all_lines.bets} lines)`)
   if (record.winner_pct != null) parts.push(`the team it favoured won ${record.winner_pct}%`)
+  if (record.margin != null && record.base_margin != null) {
+    parts.push(`the margin missed by ${record.margin.toFixed(1)} points on average (season averages alone: ${record.base_margin.toFixed(1)})`)
+  }
   const head = `Tested on the ${record.season} games so far (${record.games})`
   return parts.length ? `${head}: ${parts.join('; ')}.` : `${head}.`
 }

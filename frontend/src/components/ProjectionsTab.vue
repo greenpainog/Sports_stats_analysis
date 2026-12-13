@@ -228,16 +228,6 @@ const track = computed(() => trackText(p.value?.track_record))
           </div>
         </section>
 
-        <section v-if="p.suggestions.length" class="card block">
-          <h2>Lines the stats back at 75%+ <span class="muted small">the boldest per market</span></h2>
-          <details v-for="s in p.suggestions" :key="s.text" class="market">
-            <summary><span class="strong">{{ s.text }}</span> <span class="muted small">{{ percent(s.probability) }}</span></summary>
-            <ul class="plain small">
-              <li v-for="r in s.reasons" :key="r">{{ r }}</li>
-            </ul>
-          </details>
-        </section>
-
         <details class="card block how">
           <summary class="small">How the projection is made</summary>
           <p v-if="track" class="small">{{ track }}</p>

@@ -79,8 +79,8 @@ describe('markets', () => {
 
 describe('trackText', () => {
   it('says how the backtest went', () => {
-    expect(trackText({ season: '2026-27', games: 42, winner_pct: 81, all_lines: { bets: 346, hit_pct: 78.3 } }))
-      .toBe('Tested on the 2026-27 games so far (42): lines it gave 75%+ hit 78.3% (346 lines); the team it favoured won 81%.')
+    expect(trackText({ season: '2026-27', games: 42, winner_pct: 81, margin: 10.01, base_margin: 10.28, all_lines: { bets: 346 } }))
+      .toBe('Tested on the 2026-27 games so far (42): the team it favoured won 81%; the margin missed by 10.0 points on average (season averages alone: 10.3).')
     expect(trackText(null)).toBe('')
   })
 })
