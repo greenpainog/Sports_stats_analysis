@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COMPARE_GROUPS, compareGroups } from './compare.js'
+import { COMPARE_GROUPS, compareGroups, venueCaption, venueStats } from './compare.js'
 
 const line = (stat, value, rank, opponent = null, opponentRank = null) =>
   ({ stat, value, rank, opponent, opponent_rank: opponentRank })
@@ -49,5 +49,39 @@ describe('the Compare tab', () => {
     const stats = COMPARE_GROUPS.flatMap((g) => g.rows.map(([stat]) => stat))
     expect(new Set(stats).size).toBe(stats.length)
     expect(stats).toHaveLength(37)
+  })
+})
+
+describe('home and away numbers', () => {
+  const team = {
+    record: { wins: 8, losses: 1 },
+    stats: [line('points', 84.7, 2)],
+    venue_stats: { home: { games: 2, stats: [line('points', 95.0, 1)] }, away: { games: 7, stats: [line('points', 81.7, 3)] } },
+  }
+  const other = {
+    record: { wins: 9, losses: 0 },
+    stats: [line('points', 84.1, 4)],
+    venue_stats: { home: { games: 1, stats: [line('points', 88.8, 3)] }, away: { games: 0, stats: [] } },
+  }
+  const both = { team_count: 14, home: team, away: other }
+
+  it('picks each team its own games', () => {
+    expect(venueStats(team)).toBe(team.stats)
+    expect(venueStats(team, 'away')[0].value).toBe(81.7)
+    expect(venueStats({ stats: [] }, 'home')).toEqual([]) // an older answer without venue_stats
+    const [points] = compareGroups(both, 'own', { home: 'home', away: 'all' })[0].rows
+    expect([points.home.value, points.home.rank, points.away.value, points.better]).toEqual(['95.0', '1st', '84.1', 'home'])
+  })
+
+  it('shows a dash for a team with no games there', () => {
+    const [points] = compareGroups(both, 'own', { home: 'all', away: 'away' })[0].rows
+    expect(points.away).toEqual({ value: '–', rank: '', tone: '' })
+  })
+
+  it('says how many games count', () => {
+    expect(venueCaption(team)).toBe('All 9 games')
+    expect(venueCaption(team, 'home')).toBe('Home · 2 games')
+    expect(venueCaption(other, 'home')).toBe('Home · 1 game')
+    expect(venueCaption(other, 'away')).toBe('Away · 0 games')
   })
 })

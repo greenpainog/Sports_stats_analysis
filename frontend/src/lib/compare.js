@@ -42,15 +42,36 @@ const ALLOWED_LABELS = {
   fouls_received: 'Fouls drawn by opponents',
 }
 
+/** The venue switch's choices for each team: its games everywhere, at home only, away only. */
+export const VENUES = [['all', 'All'], ['home', 'Home'], ['away', 'Away']]
+
+/** A team's stat lines over its games at `venue` ('all', 'home' or 'away'). */
+export function venueStats(team, venue = 'all') {
+  if (venue === 'all') return team.stats
+  return team.venue_stats?.[venue]?.stats ?? []
+}
+
+/** The switch's caption for a team: 'All 9 games', 'Home · 2 games', 'Away · 7 games'. */
+export function venueCaption(team, venue = 'all') {
+  const count = venue === 'all'
+    ? (team.record ? team.record.wins + team.record.losses : null)
+    : team.venue_stats?.[venue]?.games ?? 0
+  const games = count == null ? '' : `${count} game${count === 1 ? '' : 's'}`
+  if (venue === 'all') return games ? `All ${games}` : 'All games'
+  return `${venue === 'home' ? 'Home' : 'Away'} · ${games}`
+}
+
 /**
  * The groups with their rows for one view: 'own' (what each team does) or 'allowed' (what its
  * opponents do against it; box-score stats only). Each row is { stat, label, home, away, better },
  * home/away = { value, rank, tone }. A stat neither team has is left out, and so is an empty group.
+ * venues: { home, away }, which of each team's games count ('all', 'home' or 'away'); a home or
+ * away number is ranked among every team's games at that venue.
  */
-export function compareGroups(preview, view = 'own') {
+export function compareGroups(preview, view = 'own', venues = {}) {
   const allowed = view === 'allowed'
-  const pick = (team, stat) => {
-    const s = team.stats.find((x) => x.stat === stat)
+  const pick = (side, stat) => {
+    const s = venueStats(preview[side], venues[side]).find((x) => x.stat === stat)
     if (!s) return null
     const value = allowed ? s.opponent : s.value
     if (value === null || value === undefined) return null
@@ -63,8 +84,8 @@ export function compareGroups(preview, view = 'own') {
   return COMPARE_GROUPS.map((g) => ({
     title: g.title,
     rows: g.rows.flatMap(([stat, label]) => {
-      const home = pick(preview.home, stat)
-      const away = pick(preview.away, stat)
+      const home = pick('home', stat)
+      const away = pick('away', stat)
       if (!home && !away) return []
       return [{
         stat, label: (allowed && ALLOWED_LABELS[stat]) || label,

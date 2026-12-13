@@ -6,12 +6,15 @@
      table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
      players here (lib/injuries.js).
      A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
+     History tab: every game each team played this season, in every league it plays in (a
+     filter per league, the record in each), and the head-to-head below.
      Compare tab: every team stat for both teams side by side, by group, with a Per game /
-     Allowed switch (what each team does, or what its opponents do against it; lib/compare.js).
+     Allowed switch (what each team does, or what its opponents do against it; lib/compare.js),
+     and an All / Home / Away switch per team (which of its games count).
      Projections tab: the model's projected score next to a bookmaker's lines, with this week's
      picture for each team (components/ProjectionsTab.vue). Loaded only when opened.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
-     the address (?tab=away, ?tab=compare, ?tab=projections). -->
+     the address (?tab=away, ?tab=history, ?tab=compare, ?tab=projections). -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -28,19 +31,20 @@ import {
 } from '../lib/injuries.js'
 import {
   gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows, previewRoster,
-  reportSource, teamStatRows,
+  reportSource, seasonHistory, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
 import { formatAverage, leagueName } from '../lib/stats.js'
-import { compareGroups } from '../lib/compare.js'
+import { VENUES, compareGroups, venueCaption } from '../lib/compare.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed(() => (['away', 'home', 'compare', 'projections'].includes(route.query.tab) ? route.query.tab : 'preview'))
+const tab = computed(() => (['away', 'home', 'history', 'compare', 'projections'].includes(route.query.tab)
+  ? route.query.tab : 'preview'))
 const mode = ref('season')  // the team tabs' switch: 'season' or 'versus'
 
 const loading = ref(true)
@@ -87,9 +91,24 @@ const info = computed(() => (preview.value ? gameInfo(preview.value) : []))
 const leaders = computed(() => (preview.value ? leaderRows(preview.value) : []))
 const stats = computed(() => (preview.value ? teamStatRows(preview.value) : []))
 const compareView = ref('own') // the Compare tab's switch: 'own' or 'allowed'
-const compared = computed(() => (preview.value ? compareGroups(preview.value, compareView.value) : []))
+const venues = ref({ home: 'all', away: 'all' }) // each team's All / Home / Away switch
+const compared = computed(() => (preview.value ? compareGroups(preview.value, compareView.value, venues.value) : []))
+const venueSwitches = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
+  caption: venueCaption(preview.value[side], venues.value[side]) })) : []))
+// "As in this game": the home team's home games against the away team's away games.
+const asThisGame = computed(() => venues.value.home === 'home' && venues.value.away === 'away')
+function setVenue(side, value) {
+  venues.value = { ...venues.value, [side]: value }
+}
 const last = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
   games: lastGameRows(preview.value[side]) })) : []))
+// The History tab: each team's season in every league, with a league filter per team.
+const historyLeague = ref({ home: 'all', away: 'all' })
+const histories = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
+  league: historyLeague.value[side], ...seasonHistory(preview.value[side], historyLeague.value[side]) })) : []))
+function setHistoryLeague(side, value) {
+  historyLeague.value = { ...historyLeague.value, [side]: value }
+}
 const meetings = computed(() => (preview.value ? headToHead(preview.value) : { rows: [], summary: '' }))
 const both = computed(() => (preview.value ? order.value.map((side) => preview.value[side].team.id) : []))
 const round = computed(() => (preview.value ? roundText(preview.value.phase, preview.value.round_number) : ''))
@@ -216,6 +235,7 @@ function openPlayer(id) {
         <button type="button" :class="{ active: tab === 'preview' }" @click="setTab('preview')">Preview</button>
         <button v-for="h in heads" :key="h.side" type="button" class="team-tab" :class="{ active: tab === h.side }"
                 @click="setTab(h.side)">{{ h.team.name }}</button>
+        <button type="button" :class="{ active: tab === 'history' }" @click="setTab('history')">History</button>
         <button type="button" :class="{ active: tab === 'compare' }" @click="setTab('compare')">Compare</button>
         <button type="button" :class="{ active: tab === 'projections' }" @click="setTab('projections')">Projections</button>
       </nav>
@@ -320,6 +340,7 @@ function openPlayer(id) {
                     <li v-for="g in t.games" :key="g.id" role="link" tabindex="0" @click="openGame(g.id)" @keydown.enter="openGame(g.id)">
                       <span class="muted small date">{{ g.date }}</span>
                       <span class="game-line">
+                        <span class="league small">{{ g.league }}</span>
                         <span :class="g.won ? 'win' : 'loss'">{{ g.result }}</span>
                         <span class="opp">{{ g.at }} <TeamBadge :team="g.opponent" :size="16" /> {{ g.opponent.name }}</span>
                       </span>
@@ -351,6 +372,44 @@ function openPlayer(id) {
         </div>
       </template>
 
+      <!-- History -->
+      <template v-else-if="tab === 'history'">
+        <p class="muted small history-note">Every game each team played in {{ preview.season }}, in every competition,
+          newest first. Click a game for its box score.</p>
+        <div class="history-grid">
+          <section v-for="h in histories" :key="h.side" class="card history">
+            <h2><TeamBadge :team="h.team" :size="24" /> <span>{{ h.team.name }}</span></h2>
+            <div class="switch" role="group" :aria-label="`${h.team.name}: which competition`">
+              <button type="button" :class="{ active: h.league === 'all' }" @click="setHistoryLeague(h.side, 'all')">
+                All · {{ h.records.reduce((n, r) => n + r.wins, 0) }}-{{ h.records.reduce((n, r) => n + r.losses, 0) }}</button>
+              <button v-for="r in h.records" :key="r.competition" type="button" :class="{ active: h.league === r.competition }"
+                      @click="setHistoryLeague(h.side, r.competition)">{{ r.label }} · {{ r.wins }}-{{ r.losses }}</button>
+            </div>
+            <p v-if="!h.rows.length" class="muted small">No games yet.</p>
+            <ol>
+              <li v-for="g in h.rows" :key="g.id" role="link" tabindex="0" @click="openGame(g.id)" @keydown.enter="openGame(g.id)">
+                <span class="muted small date">{{ g.date }}</span>
+                <span class="league small">{{ g.league }}</span>
+                <span :class="['result', g.won ? 'win' : 'loss']">{{ g.result }}</span>
+                <span class="opp">{{ g.at }} <TeamBadge :team="g.opponent" :size="16" /> {{ g.opponent.name }}</span>
+                <span class="muted small round">{{ g.round }}</span>
+              </li>
+            </ol>
+          </section>
+        </div>
+        <section class="card h2h">
+          <h2>Head-to-head</h2>
+          <p class="summary">{{ meetings.summary }}</p>
+          <ol v-if="meetings.rows.length">
+            <li v-for="m in meetings.rows" :key="m.id" role="link" tabindex="0" @click="openGame(m.id)" @keydown.enter="openGame(m.id)">
+              <span class="muted small date">{{ m.date }}</span>
+              <span class="league small">{{ m.league }}</span>
+              <span class="h2h-text">{{ m.text }}</span>
+            </li>
+          </ol>
+        </section>
+      </template>
+
       <!-- Compare -->
       <template v-else-if="tab === 'compare'">
         <div class="compare-top">
@@ -360,7 +419,22 @@ function openPlayer(id) {
           </div>
           <p class="muted small">{{ compareView === 'own'
             ? `What each team does per game, ${preview.season}, all phases. Rank among ${preview.team_count} teams, 1st = best (pace: fastest).`
-            : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}</p>
+            : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}
+            Home or away numbers are ranked among every team's home (or away) games.</p>
+        </div>
+        <div class="venue-row">
+          <div v-for="v in venueSwitches" :key="v.side" class="venue-team">
+            <span class="venue-name"><TeamBadge :team="v.team" :size="20" /> <b>{{ v.team.name }}</b></span>
+            <div class="switch" role="group" :aria-label="`${v.team.name}: which games`">
+              <button v-for="[value, label] in VENUES" :key="value" type="button"
+                      :class="{ active: venues[v.side] === value }" @click="setVenue(v.side, value)">{{ label }}</button>
+            </div>
+            <span class="muted small">{{ v.caption }}</span>
+          </div>
+          <button type="button" class="as-game" :class="{ active: asThisGame }"
+                  @click="venues = asThisGame ? { home: 'all', away: 'all' } : { home: 'home', away: 'away' }">
+            {{ asThisGame ? 'Back to all games' : 'As in this game: home vs away' }}
+          </button>
         </div>
         <p v-if="!compared.length" class="muted">No team stats for this season yet.</p>
         <div class="compare-grid">
@@ -507,6 +581,23 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .date { flex: none; min-width: 84px; }
 .league { flex: none; font-weight: 600; padding: 0 6px; border-radius: 6px; background: var(--accent-soft); }
 .h2h-text { font-size: 14px; }
+
+/* History tab */
+.history-note { margin: 0 0 12px; }
+.history-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
+@media (max-width: 900px) { .history-grid { grid-template-columns: 1fr; } }
+.history { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.history h2 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.history .switch button { font-size: 13px; padding: 4px 10px; }
+.history li {
+  display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-top: 1px solid var(--border);
+  cursor: pointer; min-width: 0; font-size: 14px;
+}
+.history li:hover { background: var(--accent-soft); }
+.history .date { min-width: 76px; }
+.history .result { flex: none; font-weight: 600; min-width: 64px; }
+.history .opp { flex: 1; }
+.history .round { flex: none; }
 .info dl { margin: 8px 0 0; display: flex; flex-direction: column; }
 .info dl div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--border); }
 .info dt { color: var(--muted); font-size: 14px; }
@@ -552,6 +643,14 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 /* Compare tab */
 .compare-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
 .compare-top p { margin: 0; flex: 1 1 320px; }
+.venue-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-bottom: 14px; }
+.venue-team { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.venue-name { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.as-game {
+  margin-left: auto; padding: 6px 12px; border: 1px dashed var(--border); border-radius: 999px;
+  background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+}
+.as-game:hover, .as-game.active { border-color: var(--accent); color: var(--accent); }
 .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 900px) { .compare-grid { grid-template-columns: 1fr; } }
 
