@@ -5,7 +5,8 @@
      Under the team stats, the injury report, per Basketnews: a button per team opens that team's
      table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
      players here (lib/injuries.js).
-     A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch.
+     A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch, and "Who steps up"
+     without a player (components/StepUpCard.vue; ?without=<player id> picks him, as the injury report's links do).
      History tab: every game each team played this season, in every league it plays in (a
      filter per league, the record in each), and the head-to-head below.
      Compare tab: every team stat for both teams side by side, by group, with a Per game /
@@ -23,6 +24,7 @@ import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import ProjectionsTab from '../components/ProjectionsTab.vue'
 import StandingsTable from '../components/StandingsTable.vue'
+import StepUpCard from '../components/StepUpCard.vue'
 import TriToggle from '../components/TriToggle.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
@@ -32,8 +34,8 @@ import {
   CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, popupFeatures, reportUrl, teamReportUrl,
 } from '../lib/injuries.js'
 import {
-  gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows, previewRoster,
-  reportSource, seasonHistory, teamStatRows,
+  INJURY_STATUS, gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
+  previewRoster, reportSource, seasonHistory, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
@@ -194,7 +196,12 @@ async function clearTeam(team) {
 }
 
 function setTab(value) {
-  router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value } })
+  router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value, without: undefined } })
+}
+// "Who steps up" on a team's tab, starting with this player (the injury report's links).
+const stepUpPlayer = computed(() => Number(route.query.without) || null)
+function stepUp(side, playerId) {
+  router.replace({ query: { ...route.query, tab: side, without: playerId } })
 }
 function back() {
   if (window.history.state?.back) router.back()
@@ -291,6 +298,7 @@ function openPlayer(id) {
                         <span class="injury-line">
                           <span class="status" :class="r.status">{{ r.label }}</span>
                           <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
+                          <button type="button" class="link-button small step-link" @click="stepUp(t.side, r.player.id)">Who steps up</button>
                         </span>
                         <span class="muted small">{{ r.usage }}</span>
                         <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
@@ -503,6 +511,8 @@ function openPlayer(id) {
             Greyed out: never played them in the loaded seasons.
           </p>
         </section>
+
+        <StepUpCard :key="shown.team.id" :team="shown" :initial="stepUpPlayer" :status-labels="INJURY_STATUS" />
       </template>
     </template>
   </div>
@@ -638,6 +648,7 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .updated { margin: 6px 0 0; }
 .link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
 .link-button:hover { text-decoration: underline; }
+.step-link { margin-left: auto; flex: none; }
 .status {
   flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; border: 1px solid currentColor;
   text-transform: uppercase; letter-spacing: 0.03em; line-height: 18px;
