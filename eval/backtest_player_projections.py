@@ -1,0 +1,235 @@
+"""Backtest the player projections: how far off were they, and did their chances come true?
+
+    python -m eval.backtest_player_projections            # the report + data/projections/player_backtest.json
+    python -m eval.backtest_player_projections --tune     # also pick the settings (on older seasons only)
+
+Every played game is replayed in date order (analysis/player_projections.walk_players): each player
+who played is projected from his earlier games only, as on the day. Then:
+- the average miss (MAE) of each market, next to a plain baseline: his average so far this season
+  (every league), the number a bookmaker's line usually sits near;
+- calibration: a line at that baseline (rounded to x.5), the model's chance of the over, and how
+  often the over came in, by band of chance. An honest model's 70% comes in about 70% of the time;
+- picks: the side the model favours, by how strongly, and how often it won.
+
+Counted: players with MIN_GAMES games this season before the game and MIN_MINUTES minutes a game,
+the ones bookmakers price. No bookmaker line history exists, so the baseline stands in for the line.
+The newest season is the honest test: --tune compares settings on the older seasons only, then fits
+each market's pull toward 50-50 (CHANCE_SHRINK) on the same seasons.
+"""
+import argparse
+import json
+import math
+from dataclasses import asdict, replace
+from pathlib import Path
+
+from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKETS, load_player_lines, market_value,
+                                         walk_players)
+from analysis.projections import load_all_games
+
+MIN_GAMES = 3
+MIN_MINUTES = 15
+TEST_SEASON = "2026-27"
+KEY_MARKETS = ("minutes", "points", "rebounds", "assists", "threes", "pra")
+BANDS = [i / 10 for i in range(11)]
+PICK_BANDS = ((0.55, 0.60), (0.60, 0.65), (0.65, 0.70), (0.70, 1.01))
+SHRINKS = tuple(round(0.5 + 0.05 * i, 2) for i in range(11))  # 0.5 ... 1.0
+OUTPUT = Path(__file__).resolve().parent.parent / "data" / "projections" / "player_backtest.json"
+# Each knob's candidates for --tune (one knob at a time, twice round).
+CANDIDATES = {
+    "minutes_half_life": (4, 6, 8, 12, 20),
+    "rate_half_life": (10, 20, 30, 50, 80),
+    "other_league_minutes": (0.1, 0.3, 0.6, 1.0),
+    "other_league_rates": (0.4, 0.7, 1.0),
+    "previous_season": (0.25, 0.5, 0.75),
+    "other_team_minutes": (0.1, 0.3, 0.6),
+    "other_team_rates": (0.4, 0.7, 1.0),
+    "minutes_prior_games": (0.5, 1, 2, 4),
+    "prior_possessions": (20, 60, 120, 200),
+    "pace_weight": (0.0, 0.5, 1.0),
+}
+
+
+class _Tally:
+    def __init__(self, shrink):
+        self.shrink = shrink
+        self.pairs = {m: [] for m in MARKETS}  # (the curve's own chance, over?) for fitting the shrink
+        self.count = 0
+        self.model = {m: 0.0 for m in KEY_MARKETS + MARKETS}
+        self.base = {m: 0.0 for m in KEY_MARKETS + MARKETS}
+        self.bands = {m: [[0, 0.0, 0] for _ in BANDS[:-1]] for m in MARKETS}  # [lines, chance sum, overs]
+        self.picks = {m: [[0, 0.0, 0] for _ in PICK_BANDS] for m in MARKETS}  # [picks, chance sum, wins]
+
+    def add(self, projection, line, baseline):
+        self.count += 1
+        self.model["minutes"] += abs(line.minutes - projection.minutes)
+        self.base["minutes"] += abs(line.minutes - baseline["minutes"])
+        for market in MARKETS:
+            actual = market_value(market, line.counts)
+            self.model[market] += abs(actual - projection.means[market])
+            self.base[market] += abs(actual - baseline[market])
+            line_at = math.floor(baseline[market]) + 0.5
+            raw = projection.chance(market, line_at, shrink={})
+            if raw is None:
+                continue
+            over = actual > line_at
+            self.pairs[market].append((raw, over))
+            chance = 0.5 + self.shrink.get(market, 1.0) * (raw - 0.5)
+            band = self.bands[market][min(int(chance * 10), 9)]
+            band[0], band[1], band[2] = band[0] + 1, band[1] + chance, band[2] + over
+            sure, won = (chance, over) if chance >= 0.5 else (1 - chance, not over)
+            for i, (low, high) in enumerate(PICK_BANDS):
+                if low <= sure < high:
+                    pick = self.picks[market][i]
+                    pick[0], pick[1], pick[2] = pick[0] + 1, pick[1] + sure, pick[2] + won
+
+    def summary(self):
+        if not self.count:
+            return None
+        n = self.count
+        markets = {}
+        for market in KEY_MARKETS + MARKETS:
+            if market in markets:
+                continue
+            entry = {"mae": round(self.model[market] / n, 2), "base_mae": round(self.base[market] / n, 2)}
+            if market in self.bands:
+                bands = self.bands[market]
+                lines = sum(b[0] for b in bands)
+                if lines:
+                    entry["calibration_error"] = round(100 * sum(abs(b[1] - b[2]) for b in bands) / lines, 1)
+                    entry["bands"] = [{"from": BANDS[i], "lines": b[0], "expected_pct": round(100 * b[1] / b[0], 1),
+                                       "over_pct": round(100 * b[2] / b[0], 1)} for i, b in enumerate(bands) if b[0]]
+                    entry["picks"] = [{"from": low, "picks": p[0], "expected_pct": round(100 * p[1] / p[0], 1),
+                                       "hit_pct": round(100 * p[2] / p[0], 1)}
+                                      for (low, _), p in zip(PICK_BANDS, self.picks[market]) if p[0]]
+            markets[market] = entry
+        return {"player_games": n, "markets": markets}
+
+
+def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
+    """{competition: {season: summary}} for these settings. data: (games, lines, positions, expected),
+    shared across calls (expected fills on the first). shrink: each market's pull toward 50-50
+    (CHANCE_SHRINK by default). pairs: a dict to fill with {(competition, season): {market: [(chance, over)]}}."""
+    games, lines, positions, expected = data if data is not None else load_data()
+    shrink = CHANCE_SHRINK if shrink is None else shrink
+    tallies = {}
+    so_far = {}  # (player_id, season) -> [games, minutes, *market totals]
+    for competition, game, line, projection in walk_players(games, lines, positions, settings, expected=expected):
+        key = (line.player_id, game.season)
+        totals = so_far.get(key)
+        if projection is not None and totals and totals[0] >= MIN_GAMES and totals[1] / totals[0] >= MIN_MINUTES \
+                and projection.variances.get("points") is not None:
+            n = totals[0]
+            baseline = {"minutes": totals[1] / n, **{m: totals[2 + i] / n for i, m in enumerate(MARKETS)}}
+            tallies.setdefault((competition, game.season), _Tally(shrink)).add(projection, line, baseline)
+        if totals is None:
+            totals = so_far[key] = [0, 0.0] + [0.0] * len(MARKETS)
+        totals[0] += 1
+        totals[1] += line.minutes
+        for i, market in enumerate(MARKETS):
+            totals[2 + i] += market_value(market, line.counts)
+    if pairs is not None:
+        pairs.update({key: tally.pairs for key, tally in tallies.items()})
+    result = {}
+    for (competition, season), tally in sorted(tallies.items()):
+        summary = tally.summary()
+        if summary:
+            result.setdefault(competition, {})[season] = summary
+    return result
+
+
+def load_data():
+    games = load_all_games()
+    lines, positions = load_player_lines(games)
+    return games, lines, positions, {}
+
+
+def score(result, seasons):
+    """Lower is better: the model's MAE over the baseline's, averaged over KEY_MARKETS, weighted by
+    player-games, in these seasons only."""
+    total = weight = 0.0
+    for by_season in result.values():
+        for season, summary in by_season.items():
+            if season not in seasons:
+                continue
+            n = summary["player_games"]
+            ratios = [summary["markets"][m]["mae"] / summary["markets"][m]["base_mae"] for m in KEY_MARKETS
+                      if summary["markets"][m]["base_mae"]]
+            total += n * sum(ratios) / len(ratios)
+            weight += n
+    return total / weight if weight else float("inf")
+
+
+def tune(data, rounds=2):
+    """One knob at a time, on the seasons before TEST_SEASON; returns (settings, score)."""
+    seasons = {s for by_season in backtest(DEFAULT_SETTINGS, data).values() for s in by_season if s != TEST_SEASON}
+    best = DEFAULT_SETTINGS
+    best_score = score(backtest(best, data), seasons)
+    print(f"start: {best_score:.4f}")
+    for _ in range(rounds):
+        changed = False
+        for knob, values in CANDIDATES.items():
+            for value in values:
+                if getattr(best, knob) == value:
+                    continue
+                trial = replace(best, **{knob: value})
+                trial_score = score(backtest(trial, data), seasons)
+                if trial_score < best_score - 1e-4:
+                    best, best_score, changed = trial, trial_score, True
+                    print(f"  {knob} = {value}: {trial_score:.4f}")
+        if not changed:
+            break
+    return best, best_score
+
+
+def fit_shrink(pairs, seasons):
+    """{market: the pull toward 50-50 with the lowest log loss} over these seasons' (chance, over) pairs."""
+    fitted = {}
+    for market in MARKETS:
+        items = [pair for (_, season), by_market in pairs.items() if season in seasons for pair in by_market[market]]
+        if not items:
+            continue
+
+        def loss(k):
+            return -sum(math.log(max(1e-9, (0.5 + k * (p - 0.5)) if over else (0.5 - k * (p - 0.5))))
+                        for p, over in items)
+
+        fitted[market] = min(SHRINKS, key=lambda k: (loss(k), -k))  # a tie keeps the curve's own chance
+    return fitted
+
+
+def report(result):
+    for competition, by_season in result.items():
+        for season, summary in by_season.items():
+            print(f"\n{competition} {season}: {summary['player_games']} player-games")
+            print(f"  {'market':24s} {'MAE':>6s} {'base':>6s} {'better':>7s} {'calib':>6s}   picks 55-60 / 60-65 / 65-70 / 70+ (hit% vs expected%)")
+            for market, m in summary["markets"].items():
+                better = 100 * (1 - m["mae"] / m["base_mae"]) if m["base_mae"] else 0
+                picks = "  ".join(f"{p['picks']}: {p['hit_pct']:.0f}/{p['expected_pct']:.0f}" for p in m.get("picks", []))
+                calib = f"{m['calibration_error']:5.1f}" if "calibration_error" in m else "     "
+                print(f"  {market:24s} {m['mae']:6.2f} {m['base_mae']:6.2f} {better:6.1f}% {calib}   {picks}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--tune", action="store_true", help="pick the settings on the older seasons first")
+    args = parser.parse_args()
+    data = load_data()
+    settings = DEFAULT_SETTINGS
+    shrink = CHANCE_SHRINK
+    if args.tune:
+        settings, _ = tune(data)
+        print(f"\npicked: {settings}")
+        pairs = {}
+        backtest(settings, data, shrink={}, pairs=pairs)
+        shrink = fit_shrink(pairs, {season for _, season in pairs if season != TEST_SEASON})
+        print(f"CHANCE_SHRINK = {shrink}")
+    result = backtest(settings, data, shrink)
+    report(result)
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT.write_text(json.dumps({"settings": asdict(settings), "chance_shrink": shrink, "leagues": result}, indent=1),
+                      encoding="utf-8")
+    print(f"\nSaved {OUTPUT}")
+
+
+if __name__ == "__main__":
+    main()

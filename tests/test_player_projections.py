@@ -1,0 +1,193 @@
+"""The player projections (analysis/player_projections.py): the counting curve, the weights, pace, the data."""
+import math
+
+import pytest
+
+import database.db as db
+from analysis.player_projections import (CHANCE_SHRINK, COUNTED, PlayerLine, PlayerModel, PlayerProjection,
+                                         PlayerSettings, _Misses, chance_over, load_player_lines, market_value, quantile,
+                                         roster, walk_players)
+from analysis.projections import load_all_games
+from database.repositories import save_game_bundle
+from database.schema import create_tables
+
+# No decay, no prior, no other-league/team discount: plain averages, easy to check by hand.
+FLAT = PlayerSettings(minutes_half_life=1e9, rate_half_life=1e9, other_league_minutes=1, other_league_rates=1,
+                      previous_season=1, other_team_minutes=1, other_team_rates=1, minutes_prior_games=0,
+                      prior_possessions=0, pace_weight=1)
+
+
+def _line(game_id, minutes, team_id=1, player_id=7, fg2_made=0, possessions=None, game_possessions=80):
+    counts = {stat: 0 for stat in COUNTED}
+    counts["fg2_made"] = fg2_made
+    on_floor = possessions if possessions is not None else minutes / 40 * game_possessions
+    return PlayerLine(game_id, team_id, player_id, minutes, counts, on_floor, game_possessions)
+
+
+def test_counting_curve():
+    # Poisson when not wider: mean 2, P(X >= 2) = 1 - 3 e^-2.
+    assert chance_over(2, 2, 1.5) == pytest.approx(1 - 3 * math.exp(-2))
+    # Negative binomial, mean 2 and variance 4: r = 2, P(0) = P(1) = 0.25.
+    assert chance_over(2, 4, 1.5) == pytest.approx(0.5)
+    assert chance_over(2, 4, -0.5) == 1.0
+    assert quantile(2, 4, 0.5) == 1  # P(X <= 1) = 0.5
+    assert quantile(2, 4, 0.51) == 2
+    assert chance_over(0, 0, 0.5) == 0.0
+
+
+def test_chances_are_pulled_toward_even_where_the_backtest_said_so():
+    projection = PlayerProjection(7, 1, "euroleague", "2026-27", None, 20, 5, 80, 40, 3, 3,
+                                  means={"points": 2, "threes": 2}, variances={"points": 4, "threes": 4})
+    # The curve alone: P(X > 0.5) = 1 - P(0) = 0.75.
+    assert projection.chance("points", 0.5, shrink={}) == pytest.approx(0.75)
+    pulled = 0.5 + CHANCE_SHRINK["points"] * 0.25
+    assert projection.chance("points", 0.5) == pytest.approx(pulled)
+    assert projection.chance("points", 0.5, side="under") == pytest.approx(1 - pulled)
+    assert projection.chance("threes", 0.5) == pytest.approx(0.5 + CHANCE_SHRINK["threes"] * 0.25)
+    assert projection.range("points") == (0, 5)  # P(X <= 4) = 0.89, P(X <= 5) = 0.94
+
+
+def test_markets_are_sums():
+    counts = {"fg2_made": 4, "fg3_made": 2, "ft_made": 3, "total_rebounds": 5, "assists": 6}
+    assert market_value("points", counts) == 17
+    assert market_value("pra", counts) == 28
+    assert market_value("rebounds_assists", counts) == 11
+    assert market_value("steals", counts) == 0
+
+
+def test_misses_keep_running_totals():
+    misses = _Misses(2)
+    for item in ((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)):
+        misses.append(item)
+    assert (len(misses), misses.totals) == (2, [8.0, 10.0])
+
+
+def test_minutes_by_league_season_and_age():
+    settings = PlayerSettings(**{**FLAT.__dict__, "other_league_minutes": 0.5})
+    model = PlayerModel(settings)
+    for game_id, competition, minutes in ((1, "greek_league", 20), (2, "euroleague", 30), (3, "greek_league", 20),
+                                          (4, "euroleague", 30)):
+        model.add(_line(game_id, minutes), competition, "2026-27")
+    # Greek league game: its two 20s count fully, the Euroleague 30s half: (40 + 30) / 3.
+    assert model.project(7, 1, "greek_league", "2026-27", 80).minutes == pytest.approx(70 / 3)
+    assert model.project(7, 1, "euroleague", "2026-27", 80).minutes == pytest.approx(80 / 3)
+    projection = model.project(7, 1, "euroleague", "2026-27", 80)
+    assert (projection.games, projection.league_games) == (4, 2)
+
+    # A game counts half per half-life of his games back, across leagues too.
+    model = PlayerModel(PlayerSettings(**{**FLAT.__dict__, "minutes_half_life": 1}))
+    model.add(_line(1, 10), "euroleague", "2026-27")
+    model.add(_line(2, 20), "greek_league", "2026-27")
+    assert model.project(7, 1, "euroleague", "2026-27", 80).minutes == pytest.approx((20 + 0.5 * 10) / 1.5)
+
+    # Last season's games count `previous_season` as much.
+    model = PlayerModel(PlayerSettings(**{**FLAT.__dict__, "previous_season": 0.25}))
+    model.add(_line(1, 10), "euroleague", "2025-26")
+    model.add(_line(2, 30), "euroleague", "2026-27")
+    assert model.project(7, 1, "euroleague", "2026-27", 80).minutes == pytest.approx((30 + 0.25 * 10) / 1.25)
+
+
+def test_output_per_possession_and_pace():
+    model = PlayerModel(FLAT)
+    model.add(_line(1, 20, fg2_made=8, game_possessions=80), "euroleague", "2026-27")  # 40 possessions on the floor
+    # 0.2 2-pointers per possession; 20 minutes at a pace of 80 -> 40 possessions -> 8 made, 16 points.
+    assert model.project(7, 1, "euroleague", "2026-27", None).means["points"] == pytest.approx(16)
+    # The team model expects 100 possessions: 50 on the floor -> 20 points.
+    assert model.project(7, 1, "euroleague", "2026-27", 100).means["points"] == pytest.approx(20)
+    half = PlayerModel(PlayerSettings(**{**FLAT.__dict__, "pace_weight": 0.5}))
+    half.add(_line(1, 20, fg2_made=8, game_possessions=80), "euroleague", "2026-27")
+    projection = half.project(7, 1, "euroleague", "2026-27", 100)
+    assert (projection.pace, projection.means["points"]) == (pytest.approx(90), pytest.approx(18))
+    assert projection.variances["points"] is None  # no past misses yet: no chances
+    assert projection.chance("points", 17.5) is None
+
+
+def test_newcomer_gets_the_league_average_for_his_position():
+    model = PlayerModel(PlayerSettings(**{**FLAT.__dict__, "prior_possessions": 40, "minutes_prior_games": 1}))
+    model.positions = {7: "Center", 8: "Center"}
+    model.add(_line(1, 20, player_id=7, fg2_made=8), "euroleague", "2026-27")
+    newcomer = model.project(8, 1, "euroleague", "2026-27", 80)
+    assert newcomer.minutes == pytest.approx(20)  # the league's average minutes
+    assert newcomer.means["twos"] == pytest.approx(8)  # the centres' 0.2 per possession, over 40 possessions
+    assert PlayerModel(FLAT).project(9, 1, "euroleague", "2026-27", 80) is None  # nothing known at all
+
+
+# --- the data, on a hand-made league ---------------------------------------------
+
+TEAM_BOX = {"points": 80, "fg2_attempted": 50, "fg3_attempted": 20, "offensive_rebounds": 10, "turnovers": 10,
+            "ft_attempted": 25}  # possessions: 50 + 20 - 10 + 10 + 0.44 x 25 = 81 each
+
+
+def _game(code, day, home, away, players):
+    """players: [(side, name, minutes, 2PM)]."""
+    stats = [{"entity_type": "team", "team": side, "stat_name": stat, "stat_value": value}
+             for side in ("home", "away") for stat, value in TEAM_BOX.items()]
+    for side, name, minutes, made in players:
+        player = {"name": name, "source_player_id": name.upper()}
+        stats += [{"entity_type": "player", "team": side, "player": player, "stat_name": stat, "stat_value": value}
+                  for stat, value in (("minutes", minutes), ("fg2_made", made), ("fg2_attempted", 2 * made))]
+    return {
+        "source": "euroleague", "source_game_id": code,
+        "competition": {"name": "EuroLeague", "source_competition_id": "E"}, "season": {"name": "2026-27"},
+        "home_team": {"name": home, "source_team_id": home.upper()},
+        "away_team": {"name": away, "source_team_id": away.upper()},
+        "start_time": f"{day}T19:00:00Z", "home_score": 80, "away_score": 80, "phase": "regular_season",
+        "status": "finished",
+        "appearances": [{"team": side, "player": {"name": name, "source_player_id": name.upper()}}
+                        for side, name, _, _ in players],
+        "stats": stats,
+    }
+
+
+@pytest.fixture
+def league(tmp_path):
+    original = db.DATABASE_FILE
+    db.DATABASE_FILE = str(tmp_path / "players.db")
+    create_tables()
+    # Ace plays for Alpha throughout; Mover plays for Alpha, then moves to Beta.
+    save_game_bundle(_game("E1", "2026-10-01", "Alpha", "Beta", [("home", "Ace", 30, 6), ("home", "Mover", 10, 1),
+                                                                  ("away", "Bo", 40, 5)]))
+    save_game_bundle(_game("E2", "2026-10-08", "Beta", "Alpha", [("away", "Ace", 20, 4), ("home", "Bo", 40, 5)]))
+    save_game_bundle(_game("E3", "2026-10-15", "Beta", "Alpha", [("home", "Mover", 25, 2), ("away", "Ace", 25, 5)]))
+    conn = db.get_connection()
+    ids = dict(conn.execute("SELECT name, id FROM teams").fetchall())
+    ids.update(conn.execute("SELECT name, id FROM players").fetchall())
+    conn.close()
+    yield ids
+    db.DATABASE_FILE = original
+
+
+def test_lines_and_possessions_on_the_floor(league):
+    games = load_all_games()
+    lines, _ = load_player_lines(games)
+    first = {line.player_id: line for line in lines[min(lines)]}
+    ace = first[league["Ace"]]
+    # Alpha's box has only 40 minutes in this test league (under 3/4 of 200), so the full 200 is used:
+    # 30 minutes of 200, x5 players, x 81 possessions.
+    assert (ace.minutes, ace.counts["fg2_made"], ace.game_possessions) == (30, 6, pytest.approx(81))
+    assert ace.possessions == pytest.approx(30 / 200 * 5 * 81)
+
+
+def test_the_walk_projects_from_earlier_games_only(league):
+    games = load_all_games()
+    lines, positions = load_player_lines(games)
+    seen = [(game.start_time[:10], line.player_id, projection) for _, game, line, projection
+            in walk_players(games, lines, positions)]
+    first_day = [p for day, _, p in seen if day == "2026-10-01"]
+    assert first_day == [None, None, None]  # nothing known before the first game
+    ace_third = next(p for day, player, p in seen if day == "2026-10-15" and player == league["Ace"])
+    assert ace_third.games == 2 and ace_third.league_games == 2
+    assert 20 < ace_third.minutes < 30
+
+
+def test_roster_leaves_out_players_who_moved(league):
+    conn = db.get_connection()
+    try:
+        alpha = roster(conn, league["Alpha"], "2026-27", "2026-12-01")
+        beta = roster(conn, league["Beta"], "2026-27", "2026-12-01")
+        before_move = roster(conn, league["Alpha"], "2026-27", "2026-10-10")
+    finally:
+        conn.close()
+    assert [name for _, name in alpha] == ["Ace"]
+    assert sorted(name for _, name in beta) == ["Bo", "Mover"]
+    assert [name for _, name in before_move] == ["Ace", "Mover"]  # most minutes first
