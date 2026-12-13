@@ -2,6 +2,7 @@
 
     python -m eval.backtest_projections            # every league, the report + data/projections/backtest.json
     python -m eval.backtest_projections --tune     # also try other settings (picked on older seasons only)
+    python -m eval.backtest_projections --tune-absences   # the missing-player weights, picked the same way
 
 Every played game is projected from the games before it only, as if it were the
 day of the game (analysis/projections.walk). Then the result is compared:
@@ -15,6 +16,12 @@ day of the game (analysis/projections.walk). Then the result is compared:
 Games count once both teams have MIN_SEASON_GAMES earlier games that season
 (earlier games still feed the ratings). The newest season is the honest test:
 with --tune, settings are compared on the older seasons only.
+
+Missing players: each team's regulars who didn't play count as missing, as if the
+injury report had said so (the player model's walk finds them, with their presence
+and projected points: analysis/player_projections.walk_players). The projections
+are scored with them counted (analysis/projections.with_absences); --no-absences
+scores the ratings alone.
 """
 import argparse
 import itertools
@@ -24,8 +31,9 @@ from pathlib import Path
 
 from dataclasses import replace
 
+from analysis.player_projections import load_player_lines, walk_players
 from analysis.projections import (LEAGUE_SETTINGS, PERIOD_NAMES, Settings, load_all_games, load_games,
-                                  suggest, walk_all)
+                                  suggest, walk_all, with_absences)
 from analysis.stat_query import COMPETITIONS
 
 MIN_SEASON_GAMES = 3
@@ -60,12 +68,26 @@ def backtest(competition, settings=None, games=None):
     return backtest_all(load_all_games(), {**LEAGUE_SETTINGS, **({competition: settings} if settings else {})})[competition]
 
 
-def backtest_all(games_by_competition, settings_by_competition=None, lines=True):
-    """{competition: {season: metrics}}, all leagues walked together in date order."""
+def load_absences(games_by_competition):
+    """{(game_id, team_id): [Absence]}: each team's regulars who missed each played game, as the player model
+    counts them (presence, projected minutes and points before the game)."""
+    lines, positions = load_player_lines(games_by_competition)
+    found = {}
+    for _ in walk_players(games_by_competition, lines, positions, absences=found):
+        pass
+    return found
+
+
+def backtest_all(games_by_competition, settings_by_competition=None, lines=True, absences=None):
+    """{competition: {season: metrics}}, all leagues walked together in date order. absences: load_absences()'s
+    {(game_id, team_id): [Absence]}, counted in every projection; None: the ratings alone."""
     results = {c: {} for c in games_by_competition}
     for competition, model, game, projection in walk_all(games_by_competition, settings_by_competition):
         if projection is None:
             continue
+        if absences is not None:
+            projection = with_absences(projection, absences.get((game.game_id, game.home_id), ()),
+                                       absences.get((game.game_id, game.away_id), ()))
         seasons = results[competition]
         home, away = projection.home, projection.away
         # Baseline: season-to-date averages (before this game), when both teams have games.
@@ -81,7 +103,8 @@ def backtest_all(games_by_competition, settings_by_competition=None, lines=True)
 
         s = seasons.setdefault(game.season, {"games": 0, "team_points": 0.0, "total": 0.0, "margin": 0.0,
                                              "base_team_points": 0.0, "base_total": 0.0, "base_margin": 0.0,
-                                             "winner_right": 0, "lines": {}, "winner_bins": {}})
+                                             "winner_right": 0, "lines": {}, "winner_bins": {},
+                                             "absences": [0, 0.0, 0.0, 0.0, 0.0]})
         s["games"] += 1
         ph, pa = projection.means[("game", "home")], projection.means[("game", "away")]
         h, a = game.home_points, game.away_points
@@ -92,6 +115,16 @@ def backtest_all(games_by_competition, settings_by_competition=None, lines=True)
         s["base_total"] += abs(h + a - sum(base))
         s["base_margin"] += abs(h - a - (base[0] - base[1]))
         s["winner_right"] += (ph > pa) == (h > a)
+        moved = [t for t in projection.absences.values() if t.value > 0]
+        if moved:  # games where a missing scorer moved the numbers: their misses, and without the absences
+            shift_h = sum(t.own if side == "home" else t.opponent for side, t in projection.absences.items())
+            shift_a = sum(t.own if side == "away" else t.opponent for side, t in projection.absences.items())
+            tally = s["absences"]
+            tally[0] += 1
+            tally[1] += abs(h - a - (ph - pa))
+            tally[2] += abs(h - a - (ph - shift_h - pa + shift_a))
+            tally[3] += abs(h + a - ph - pa)
+            tally[4] += abs(h + a - (ph - shift_h + pa - shift_a))
         p_home = projection.probability("game", "winner", "home")
         if p_home is not None:
             p_fav = max(p_home, 1 - p_home)
@@ -117,6 +150,10 @@ def _finish(seasons):
         for k in ("team_points", "total", "margin", "base_team_points", "base_total", "base_margin"):
             s[k] = round(s[k] / n, 2)
         s["winner_pct"] = round(100 * s.pop("winner_right") / n, 1)
+        games, margin, margin_before, total, total_before = s.pop("absences")
+        s["absence_games"] = {"games": games} if not games else {
+            "games": games, "margin": round(margin / games, 2), "margin_without": round(margin_before / games, 2),
+            "total": round(total / games, 2), "total_without": round(total_before / games, 2)}
         s["lines"] = {k: {"bets": b, "hit_pct": round(100 * w / b, 1), "expected_pct": round(100 * p / b, 1)}
                       for k, (b, w, p) in sorted(s["lines"].items())}
         s["winner_bins"] = {k: {"games": g, "right_pct": round(100 * r / g, 1)}
@@ -145,6 +182,36 @@ def tune_form(games_by_competition):
     return best[0], best[1], table
 
 
+def _older_miss(results, keys=("margin", "total")):
+    """The misses in `keys` added up, averaged over every league's games but the newest season's; and the same
+    for the newest season."""
+    older = [s for seasons in results.values() for name, s in seasons.items() if name != max(seasons)]
+    newest = [seasons[max(seasons)] for seasons in results.values() if seasons]
+
+    def average(rows):
+        return sum(sum(s[k] for k in keys) * s["games"] for s in rows) / sum(s["games"] for s in rows)
+
+    return average(older), average(newest)
+
+
+def tune_absences(games_by_competition, absences):
+    """The missing-player weights (shared by every league) with the smallest margin + total miss on every
+    league's seasons but the newest. Returns (miss, {competition: Settings}, table)."""
+    table, best = [], None
+    for start, own, opponent in itertools.product((8, 10, 12, 14), (0, 0.25, 0.5, 0.65, 0.8, 1.0), (0, 0.25, 0.5)):
+        settings = {c: replace(LEAGUE_SETTINGS[c], absence_from=start, absence_own=own, absence_opponent=opponent)
+                    for c in games_by_competition}
+        results = backtest_all(games_by_competition, settings, lines=False, absences=absences)
+        miss, new_miss = _older_miss(results)
+        margin, new_margin = _older_miss(results, ("margin",))
+        total, new_total = _older_miss(results, ("total",))
+        table.append((start, own, opponent, round(miss, 3), round(new_miss, 3), round(margin, 3), round(new_margin, 3),
+                      round(total, 3), round(new_total, 3)))
+        if best is None or miss < best[0] - 1e-9:
+            best = (miss, settings)
+    return best[0], best[1], table
+
+
 def tune(competition, games):
     """The settings with the smallest team-points miss on every season but the newest."""
     best = None
@@ -169,6 +236,10 @@ def report(results):
                          f"(baseline {s['base_team_points']}), total {s['total']} ({s['base_total']}), "
                          f"margin {s['margin']} ({s['base_margin']}) | winner {s['winner_pct']}% "
                          f"| 75% lines hit {s['all_lines']['hit_pct']}% of {s['all_lines']['bets']}")
+            a = s.get("absence_games", {})
+            if a.get("games"):
+                lines.append(f"      a missing scorer moved {a['games']} games: margin miss {a['margin']} "
+                             f"(without the absences {a['margin_without']}), total {a['total']} ({a['total_without']})")
             for key, v in s["lines"].items():
                 period, kind = key.split(":")
                 name = f"{PERIOD_NAMES[period] or 'game'} {kind.replace('_', ' ')}"
@@ -181,8 +252,12 @@ def main():
     parser.add_argument("--tune", action="store_true", help="try other rating settings, picked on older seasons")
     parser.add_argument("--tune-form", action="store_true",
                         help="try form, venue-form and rest weights, picked on older seasons")
+    parser.add_argument("--tune-absences", action="store_true",
+                        help="try the missing-player weights, picked on older seasons")
+    parser.add_argument("--no-absences", action="store_true", help="score the ratings alone, nobody missing")
     args = parser.parse_args()
     games = load_all_games()
+    absences = None if args.no_absences else load_absences(games)
     settings = dict(LEAGUE_SETTINGS)
     if args.tune:
         for competition in COMPETITIONS:
@@ -194,7 +269,18 @@ def main():
         for row in sorted(table, key=lambda r: r[3]):
             print(f"{row[0]:>4} {row[1]:>6} {row[2]:>5} | {row[3]:>8} | {row[4]:>8}")
         print(f"best on older seasons: {next(iter(settings.values()))} (margin miss {miss:.3f})")
-    seasons = backtest_all(games, settings)
+    if args.tune_absences:
+        if absences is None:
+            parser.error("--tune-absences needs the absences (leave out --no-absences)")
+        miss, settings, table = tune_absences(games, absences)
+        print("from   own  opp | margin + total, older | newest | margin older | newest | total older | newest")
+        for row in sorted(table, key=lambda r: r[3]):
+            print(f"{row[0]:>4} {row[1]:>5} {row[2]:>4} | {row[3]:>8} | {row[4]:>8} | {row[5]:>8} | {row[6]:>8} "
+                  f"| {row[7]:>8} | {row[8]:>8}")
+        best = next(iter(settings.values()))
+        print(f"best on older seasons: from {best.absence_from}, own {best.absence_own}, "
+              f"opponent {best.absence_opponent} (margin + total miss {miss:.3f})")
+    seasons = backtest_all(games, settings, absences=absences)
     results = {c: {"settings": asdict(settings[c]), "seasons": seasons[c]} for c in COMPETITIONS}
     print(report(results))
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)

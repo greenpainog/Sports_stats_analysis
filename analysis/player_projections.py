@@ -309,6 +309,7 @@ class Absence:
     presence: float  # share of the team's recent games here he played (decayed like minutes)
     minutes: float  # his projected minutes
     missing: float  # presence x minutes: what his teammates' recent games don't already show
+    points: float = 0.0  # his projected points if he played (the team model's absences use it)
 
 
 @dataclass
@@ -457,7 +458,9 @@ class PlayerModel:
             presence = self.presence(team_id, competition, season, player_id)
             gone = self._base(player_id, team_id, competition, season, expected_possessions) if presence > 0 else None
             if gone is not None and gone.minutes >= REGULAR_MINUTES:
-                absences.append((Absence(player_id, presence, gone.minutes, presence * gone.minutes), gone))
+                on_floor = gone.minutes / 40 * gone.pace
+                points = market_value("points", {stat: gone.rates[stat] * on_floor for stat in COUNTED})
+                absences.append((Absence(player_id, presence, gone.minutes, presence * gone.minutes, points), gone))
         if not absences or not bases:
             return {player_id: self._finish(b) for player_id, b in bases.items()}, [a for a, _ in absences]
 
@@ -756,13 +759,15 @@ def load_player_lines(games_by_competition):
 
 
 def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTINGS, before=None,
-                 team_settings=None, expected=None, model=None):
+                 team_settings=None, expected=None, model=None, absences=None):
     """Every league's games in date order: each player who played is projected just before his game is added.
 
     Yields (competition, game, line, projection). Each team's regulars who didn't play count as missing
     (as if the injury report was right). `expected`: {game_id: the team model's expected possessions};
     when given, the team walk is skipped (the backtest reuses it across settings), and when empty it is
-    filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk.
+    filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk. `absences`: a
+    dict to fill with {(game_id, team_id): [Absence]}, the missing as the model counted them (the team
+    model's backtest uses it).
     """
     model = model if model is not None else PlayerModel(settings)
     model.positions = positions
@@ -782,8 +787,10 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
         for team_id, team_lines in teams.items():
             playing = [line.player_id for line in team_lines]
             absent = model.missing_regulars(team_id, competition, game.season, everyone)
-            projections, _ = model.project_team(team_id, competition, game.season, playing, absent, pace,
-                                                other.get(team_id))
+            projections, found = model.project_team(team_id, competition, game.season, playing, absent, pace,
+                                                    other.get(team_id))
+            if absences is not None:
+                absences[(game.game_id, team_id)] = found
             projected += [(line, projections.get(line.player_id)) for line in team_lines]
         for line, projection in projected:
             yield competition, game, line, projection
