@@ -2,36 +2,52 @@
 // Plain functions (no Vue), so they are easy to test. Like the rest of lib/preview.js, rows are
 // keyed by 'home'/'away'; the page puts the home team first.
 import { better } from './preview.js'
-import { ordinal, rankTone, statValue } from './team.js'
+import { NEUTRAL_STATS, ordinal, rankTone, statValue } from './team.js'
 
-/** The groups and their rows, in this order: [stat, label]. */
+/** The Compare tab's groups (box-score stats) and their rows, in this order: [stat, label]. */
 export const COMPARE_GROUPS = [
-  { title: 'Scoring', rows: [
+  { title: 'Scoring and shooting', rows: [
     ['points', 'Points'], ['fastbreak_points', 'Fast-break points'], ['paint_points', 'Points in the paint'],
     ['second_chance_points', 'Second-chance points'], ['points_off_turnovers', 'Points off turnovers'],
-  ] },
-  { title: 'Shooting', rows: [
     ['fg2_made', '2P made'], ['fg2_attempted', '2P attempts'], ['fg2_pct', '2P%'],
     ['fg3_made', '3P made'], ['fg3_attempted', '3P attempts'], ['fg3_pct', '3P%'],
-    ['ft_made', 'FT made'], ['ft_attempted', 'FT attempts'], ['ft_pct', 'FT%'],
-    ['fg_pct', 'FG%'], ['efg_pct', 'eFG%'], ['ts_pct', 'TS%'], ['ft_rate', 'FT rate'],
+    ['ft_made', 'FT made'], ['ft_attempted', 'FT attempts'], ['ft_pct', 'FT%'], ['fg_pct', 'FG%'],
   ] },
   { title: 'Rebounding', rows: [
-    ['total_rebounds', 'Rebounds'], ['offensive_rebounds', 'Offensive rebounds'],
-    ['defensive_rebounds', 'Defensive rebounds'], ['oreb_pct', 'Offensive rebound %'], ['dreb_pct', 'Defensive rebound %'],
+    ['total_rebounds', 'Rebounds'], ['offensive_rebounds', 'Offensive rebounds'], ['defensive_rebounds', 'Defensive rebounds'],
   ] },
-  { title: 'Ball control', rows: [
-    ['assists', 'Assists'], ['turnovers', 'Turnovers'], ['ast_to', 'Assists per turnover'], ['tov_pct', 'Turnover %'],
-  ] },
-  { title: 'Defense', rows: [
+  { title: 'Ball control', rows: [['assists', 'Assists'], ['turnovers', 'Turnovers']] },
+  { title: 'Defense and fouls', rows: [
     ['steals', 'Steals'], ['blocks', 'Blocks'], ['blocks_against', 'Shots blocked'],
-  ] },
-  { title: 'Fouls', rows: [
     ['fouls_committed', 'Fouls'], ['fouls_received', 'Fouls drawn'],
   ] },
-  { title: 'Overall', rows: [
-    ['pace', 'Pace'], ['off_rating', 'Offensive rating'], ['def_rating', 'Defensive rating'],
-    ['net_rating', 'Net rating'], ['pir', 'PIR'],
+  { title: 'Overall', rows: [['pir', 'PIR']] },
+]
+
+/**
+ * The Advanced tab's groups: every advanced stat (analysis/advanced.py). A third item
+ * 'opponent' takes what the team's opponents did (its defence's number).
+ */
+export const ADVANCED_GROUPS = [
+  { title: 'Ratings and pace', rows: [
+    ['off_rating', 'Offensive rating'], ['def_rating', 'Defensive rating'], ['net_rating', 'Net rating'],
+    ['pace', 'Pace (per 40 min)'], ['possessions', 'Possessions per game'],
+  ] },
+  { title: 'Four factors: offense', rows: [
+    ['efg_pct', 'eFG%'], ['tov_pct', 'Turnover %'], ['oreb_pct', 'Offensive rebound %'], ['ft_rate', 'FT rate'],
+  ] },
+  { title: 'Four factors: defense', rows: [
+    ['efg_pct', 'Opponents\' eFG%', 'opponent'], ['forced_tov_pct', 'Forced turnover %'],
+    ['dreb_pct', 'Defensive rebound %'], ['ft_rate', 'Opponents\' FT rate', 'opponent'],
+  ] },
+  { title: 'Shooting and style', rows: [
+    ['ts_pct', 'True shooting %'], ['fg3a_rate', '3-point attempt rate'], ['pts_from_paint_pct', 'Share of points in the paint'],
+    ['ast_pct', 'Assisted field goals %'], ['ast_to', 'Assists per turnover'],
+  ] },
+  { title: 'Defense', rows: [
+    ['ts_pct', 'Opponents\' true shooting %', 'opponent'], ['fg3a_rate', 'Opponents\' 3-point attempt rate', 'opponent'],
+    ['ast_pct', 'Opponents\' assisted %', 'opponent'], ['stl_pct', 'Steal %'], ['blk_pct', 'Block %'],
+    ['forced_turnovers', 'Turnovers forced per game'],
   ] },
 ]
 
@@ -68,30 +84,35 @@ export function venueCaption(team, venue = 'all') {
  * venues: { home, away }, which of each team's games count ('all', 'home' or 'away'); a home or
  * away number is ranked among every team's games at that venue.
  */
-export function compareGroups(preview, view = 'own', venues = {}) {
+export function compareGroups(preview, view = 'own', venues = {}, groups = COMPARE_GROUPS) {
   const allowed = view === 'allowed'
-  const pick = (side, stat) => {
+  const pick = (side, stat, opponent) => {
     const s = venueStats(preview[side], venues[side]).find((x) => x.stat === stat)
     if (!s) return null
-    const value = allowed ? s.opponent : s.value
+    const value = opponent ? s.opponent : s.value
     if (value === null || value === undefined) return null
-    return { value, rank: allowed ? s.opponent_rank : s.rank }
+    return { value, rank: opponent ? s.opponent_rank : s.rank }
   }
-  const cell = (s, stat) => (s
+  const cell = (s, stat, opponent) => (s
     ? { value: statValue(stat, s.value), rank: ordinal(s.rank),
-        tone: allowed ? rankTone(s.rank, preview.team_count) : rankTone(s.rank, preview.team_count, stat) }
+        tone: opponent ? rankTone(s.rank, preview.team_count, NEUTRAL_STATS.has(stat) ? stat : null)
+          : rankTone(s.rank, preview.team_count, stat) }
     : { value: '–', rank: '', tone: '' })
-  return COMPARE_GROUPS.map((g) => ({
+  return groups.map((g) => ({
     title: g.title,
-    rows: g.rows.flatMap(([stat, label]) => {
-      const home = pick('home', stat)
-      const away = pick('away', stat)
+    rows: g.rows.flatMap(([stat, label, side]) => {
+      const opponent = allowed || side === 'opponent'
+      const home = pick('home', stat, opponent)
+      const away = pick('away', stat, opponent)
       if (!home && !away) return []
       return [{
-        stat, label: (allowed && ALLOWED_LABELS[stat]) || label,
-        home: cell(home, stat), away: cell(away, stat),
-        better: allowed && stat === 'pace' ? null : better(stat, away?.rank, home?.rank),
+        stat: side === 'opponent' ? `${stat}:opponent` : stat, label: (allowed && ALLOWED_LABELS[stat]) || label,
+        home: cell(home, stat, opponent), away: cell(away, stat, opponent),
+        better: better(stat, away?.rank, home?.rank),
       }]
     }),
   })).filter((g) => g.rows.length)
 }
+
+/** The Advanced tab's groups and rows, as compareGroups gives them. */
+export const advancedGroups = (preview, venues = {}) => compareGroups(preview, 'own', venues, ADVANCED_GROUPS)

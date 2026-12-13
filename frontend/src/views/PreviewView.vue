@@ -10,11 +10,12 @@
      filter per league, the record in each), and the head-to-head below.
      Compare tab: every team stat for both teams side by side, by group, with a Per game /
      Allowed switch (what each team does, or what its opponents do against it; lib/compare.js),
-     and an All / Home / Away switch per team (which of its games count).
+     and an All / Home / Away slider per team (which of its games count; components/TriToggle.vue).
+     Advanced tab: every advanced stat (ratings, four factors, style), with the same sliders.
      Projections tab: the model's projected score next to a bookmaker's lines, with this week's
      picture for each team (components/ProjectionsTab.vue). Loaded only when opened.
      Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
-     the address (?tab=away, ?tab=history, ?tab=compare, ?tab=projections). -->
+     the address (?tab=away, ?tab=history, ?tab=compare, ?tab=advanced, ?tab=projections). -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -22,6 +23,7 @@ import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import ProjectionsTab from '../components/ProjectionsTab.vue'
 import StandingsTable from '../components/StandingsTable.vue'
+import TriToggle from '../components/TriToggle.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { clearInjuries, getPreview } from '../lib/api.js'
@@ -37,13 +39,13 @@ import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
 import { formatAverage, leagueName } from '../lib/stats.js'
-import { VENUES, compareGroups, venueCaption } from '../lib/compare.js'
+import { VENUES, advancedGroups, compareGroups, venueCaption } from '../lib/compare.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed(() => (['away', 'home', 'history', 'compare', 'projections'].includes(route.query.tab)
+const tab = computed(() => (['away', 'home', 'history', 'compare', 'advanced', 'projections'].includes(route.query.tab)
   ? route.query.tab : 'preview'))
 const mode = ref('season')  // the team tabs' switch: 'season' or 'versus'
 
@@ -93,6 +95,8 @@ const stats = computed(() => (preview.value ? teamStatRows(preview.value) : []))
 const compareView = ref('own') // the Compare tab's switch: 'own' or 'allowed'
 const venues = ref({ home: 'all', away: 'all' }) // each team's All / Home / Away switch
 const compared = computed(() => (preview.value ? compareGroups(preview.value, compareView.value, venues.value) : []))
+const advanced = computed(() => (preview.value ? advancedGroups(preview.value, venues.value) : []))
+const shownGroups = computed(() => (tab.value === 'advanced' ? advanced.value : compared.value))
 const venueSwitches = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
   caption: venueCaption(preview.value[side], venues.value[side]) })) : []))
 // "As in this game": the home team's home games against the away team's away games.
@@ -237,6 +241,7 @@ function openPlayer(id) {
                 @click="setTab(h.side)">{{ h.team.name }}</button>
         <button type="button" :class="{ active: tab === 'history' }" @click="setTab('history')">History</button>
         <button type="button" :class="{ active: tab === 'compare' }" @click="setTab('compare')">Compare</button>
+        <button type="button" :class="{ active: tab === 'advanced' }" @click="setTab('advanced')">Advanced</button>
         <button type="button" :class="{ active: tab === 'projections' }" @click="setTab('projections')">Projections</button>
       </nav>
 
@@ -410,35 +415,38 @@ function openPlayer(id) {
         </section>
       </template>
 
-      <!-- Compare -->
-      <template v-else-if="tab === 'compare'">
+      <!-- Compare and Advanced: the same All / Home / Away sliders, box-score or advanced stats -->
+      <template v-else-if="tab === 'compare' || tab === 'advanced'">
         <div class="compare-top">
-          <div class="switch" role="group" aria-label="Stats">
+          <p v-if="tab === 'advanced'" class="muted small">Every advanced stat, {{ preview.season }}, all phases, from
+            the box scores: ratings are points per 100 possessions, the four factors are what wins games (shooting,
+            turnovers, rebounding, free throws). Rank among {{ preview.team_count }} teams, 1st = best (pace,
+            possessions and shot mix just describe a style). Home or away numbers are ranked among every team's home
+            (or away) games.</p>
+          <div v-else class="switch" role="group" aria-label="Stats">
             <button type="button" :class="{ active: compareView === 'own' }" @click="compareView = 'own'">Per game</button>
             <button type="button" :class="{ active: compareView === 'allowed' }" @click="compareView = 'allowed'">Allowed</button>
           </div>
-          <p class="muted small">{{ compareView === 'own'
-            ? `What each team does per game, ${preview.season}, all phases. Rank among ${preview.team_count} teams, 1st = best (pace: fastest).`
+          <p v-if="tab === 'compare'" class="muted small">{{ compareView === 'own'
+            ? `What each team does per game, ${preview.season}, all phases. Rank among ${preview.team_count} teams, 1st = best.`
             : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}
             Home or away numbers are ranked among every team's home (or away) games.</p>
         </div>
         <div class="venue-row">
           <div v-for="v in venueSwitches" :key="v.side" class="venue-team">
             <span class="venue-name"><TeamBadge :team="v.team" :size="20" /> <b>{{ v.team.name }}</b></span>
-            <div class="switch" role="group" :aria-label="`${v.team.name}: which games`">
-              <button v-for="[value, label] in VENUES" :key="value" type="button"
-                      :class="{ active: venues[v.side] === value }" @click="setVenue(v.side, value)">{{ label }}</button>
-            </div>
-            <span class="muted small">{{ v.caption }}</span>
+            <TriToggle :model-value="venues[v.side]" :options="VENUES" :label="`${v.team.name}: which games`"
+                       @update:model-value="setVenue(v.side, $event)" />
+            <span class="muted small caption">{{ v.caption }}</span>
           </div>
           <button type="button" class="as-game" :class="{ active: asThisGame }"
                   @click="venues = asThisGame ? { home: 'all', away: 'all' } : { home: 'home', away: 'away' }">
             {{ asThisGame ? 'Back to all games' : 'As in this game: home vs away' }}
           </button>
         </div>
-        <p v-if="!compared.length" class="muted">No team stats for this season yet.</p>
+        <p v-if="!shownGroups.length" class="muted">No team stats for this season yet.</p>
         <div class="compare-grid">
-          <VersusCard v-for="g in compared" :key="g.title" :title="g.title"
+          <VersusCard v-for="g in shownGroups" :key="g.title" :title="g.title"
                       :teams="[preview[order[0]].team, preview[order[1]].team]" :keys="order" :groups="[{ rows: g.rows }]" />
         </div>
       </template>
@@ -644,7 +652,8 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .compare-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
 .compare-top p { margin: 0; flex: 1 1 320px; }
 .venue-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-bottom: 14px; }
-.venue-team { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.venue-team { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.venue-team .caption { min-width: 92px; }
 .venue-name { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
 .as-game {
   margin-left: auto; padding: 6px 12px; border: 1px dashed var(--border); border-radius: 999px;

@@ -12,7 +12,8 @@ const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric',
 export const PHASE_NAMES = {
   regular_season: 'Regular season', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four',
 }
-const PERCENT = new Set(['fg_pct', 'fg2_pct', 'fg3_pct', 'ft_pct', 'efg_pct', 'ts_pct', 'tov_pct', 'oreb_pct', 'dreb_pct'])
+const PERCENT = new Set(['fg_pct', 'fg2_pct', 'fg3_pct', 'ft_pct', 'efg_pct', 'ts_pct', 'tov_pct', 'oreb_pct', 'dreb_pct',
+  'fg3a_rate', 'ast_pct', 'stl_pct', 'blk_pct', 'forced_tov_pct', 'pts_from_paint_pct'])
 const SIGNED = new Set(['net_rating'])
 
 /** 1 -> "1st", 2 -> "2nd", 13 -> "13th", 22 -> "22nd". */
@@ -32,7 +33,7 @@ export function statValue(stat, value) {
 }
 
 // Neither good nor bad: rank 1 is just the highest (pace: the fastest).
-export const NEUTRAL_STATS = new Set(['pace'])
+export const NEUTRAL_STATS = new Set(['pace', 'possessions', 'fg3a_rate', 'pts_from_paint_pct'])
 
 /** "top" for ranks in the best quarter of the league, "bottom" for the worst quarter, else "". */
 export function rankTone(rank, teams, stat = null) {

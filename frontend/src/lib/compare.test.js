@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { COMPARE_GROUPS, compareGroups, venueCaption, venueStats } from './compare.js'
+import {
+  ADVANCED_GROUPS, COMPARE_GROUPS, advancedGroups, compareGroups, venueCaption, venueStats,
+} from './compare.js'
 
 const line = (stat, value, rank, opponent = null, opponentRank = null) =>
   ({ stat, value, rank, opponent, opponent_rank: opponentRank })
@@ -19,7 +21,7 @@ const preview = {
 describe('the Compare tab', () => {
   it("lists each team's own numbers by group, marking the better one", () => {
     const groups = compareGroups(preview)
-    expect(groups.map((g) => g.title)).toEqual(['Scoring', 'Shooting', 'Ball control', 'Defense', 'Overall'])
+    expect(groups.map((g) => g.title)).toEqual(['Scoring and shooting', 'Defense and fouls'])
     const [points, paint] = groups[0].rows
     expect(points).toEqual({
       stat: 'points', label: 'Points', better: 'home',
@@ -29,9 +31,18 @@ describe('the Compare tab', () => {
     expect(paint.better).toBeNull()
     const rows = Object.fromEntries(groups.flatMap((g) => g.rows).map((r) => [r.stat, r]))
     expect(rows.fg3_pct.home.value).toBe('38.2%')
-    expect(rows.ast_to.home.value).toBe('1.46')
     expect(rows.blocks_against.better).toBe('home') // fewer shots blocked is better
+    expect(rows.pace).toBeUndefined() // advanced stats have their own tab
+  })
+
+  it("lists the advanced stats on their own tab, with the defence's numbers", () => {
+    const groups = advancedGroups({ ...preview, home: { stats: [...preview.home.stats, line('efg_pct', 54.2, 2, 49.9, 3)] } })
+    const rows = Object.fromEntries(groups.flatMap((g) => g.rows).map((r) => [r.stat, r]))
+    expect(rows.ast_to.home.value).toBe('1.46')
     expect(rows.pace.better).toBeNull() // neither good nor bad
+    expect(rows.efg_pct.home).toEqual({ value: '54.2%', rank: '2nd', tone: 'top' })
+    expect(rows['efg_pct:opponent']).toMatchObject({ label: "Opponents' eFG%", home: { value: '49.9%', rank: '3rd' } })
+    expect(rows['efg_pct:opponent'].away).toEqual({ value: '–', rank: '', tone: '' })
   })
 
   it('shows what opponents did in the Allowed view, box-score stats only', () => {
@@ -48,7 +59,10 @@ describe('the Compare tab', () => {
   it('covers every stat the team page sends', () => {
     const stats = COMPARE_GROUPS.flatMap((g) => g.rows.map(([stat]) => stat))
     expect(new Set(stats).size).toBe(stats.length)
-    expect(stats).toHaveLength(37)
+    expect(stats).toHaveLength(26)
+    const advanced = ADVANCED_GROUPS.flatMap((g) => g.rows.map(([stat, , side]) => `${stat}:${side ?? 'own'}`))
+    expect(new Set(advanced).size).toBe(advanced.length)
+    expect(advanced.filter((r) => r.endsWith(':own'))).toHaveLength(19) // every advanced stat
   })
 })
 

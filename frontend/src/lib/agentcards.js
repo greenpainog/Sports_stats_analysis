@@ -6,7 +6,7 @@
 //   /ask shows (lib/results.js).
 // - One team's or player's stats on their own: a one-row table.
 // Plain functions (no Vue), so they are easy to test.
-import { COMPARE_GROUPS } from './compare.js'
+import { ADVANCED_GROUPS, COMPARE_GROUPS } from './compare.js'
 import { comparisonTable, rankingTable } from './results.js'
 import { formatAverage, longLabel, toFixed } from './stats.js'
 import { ordinal, rankTone } from './team.js'
@@ -21,20 +21,21 @@ const ALLOWED_HIGHER_IS_BETTER = new Set(['turnovers', 'fouls_committed', 'block
 // Neither good nor bad.
 const NEUTRAL = new Set(['pace', 'possessions', 'fg3a_rate', 'minutes', 'games'])
 
-// Stats the Compare tab doesn't list, and the group they go in.
+// The game preview's groups: Compare's box-score stats, then the Advanced tab's (the team's own
+// numbers; an agent card's Allowed side is said in its title).
+const GROUPS = [...COMPARE_GROUPS, ...ADVANCED_GROUPS.map((g) => ({ ...g, rows: g.rows.filter((r) => r[2] !== 'opponent') }))]
+
+// Stats neither tab lists, and the group they go in.
 const MORE = {
-  win_pct: ['Overall', 'Win %'], possessions: ['Overall', 'Possessions'], plus_minus: ['Overall', '+/-'],
-  fg3a_rate: ['Shooting', '3PA rate'], ast_pct: ['Ball control', 'Assist %'],
-  forced_turnovers: ['Defense', 'Turnovers forced'], forced_tov_pct: ['Defense', 'Forced turnover %'],
-  stl_pct: ['Defense', 'Steal %'], blk_pct: ['Defense', 'Block %'],
-  paint_fg_made: ['Scoring', 'Paint shots made'], paint_fg_attempted: ['Scoring', 'Paint shots'],
-  paint_fg_pct: ['Scoring', 'Paint FG%'], pts_from_paint_pct: ['Scoring', 'Share of points in the paint'],
+  win_pct: ['Overall', 'Win %'], plus_minus: ['Overall', '+/-'],
+  paint_fg_made: ['Scoring and shooting', 'Paint shots made'], paint_fg_attempted: ['Scoring and shooting', 'Paint shots'],
+  paint_fg_pct: ['Scoring and shooting', 'Paint FG%'],
   points_q1: ['By quarter', '1st quarter'], points_q2: ['By quarter', '2nd quarter'],
   points_q3: ['By quarter', '3rd quarter'], points_q4: ['By quarter', '4th quarter'],
   points_first_half: ['By quarter', '1st half'], points_second_half: ['By quarter', '2nd half'],
 }
-const GROUP_ORDER = [...COMPARE_GROUPS.map((g) => g.title), 'By quarter', 'Other']
-const KNOWN = new Map(COMPARE_GROUPS.flatMap((g) => g.rows.map(([stat, label]) => [stat, [g.title, label]])))
+const GROUP_ORDER = [...GROUPS.map((g) => g.title), 'By quarter', 'Other']
+const KNOWN = new Map(GROUPS.flatMap((g) => g.rows.map(([stat, label]) => [stat, [g.title, label]])))
 
 function placeOf(stat) {
   if (KNOWN.has(stat)) return KNOWN.get(stat)
@@ -68,7 +69,7 @@ function grouped(rows) {
     byGroup.get(group).push({ ...row, label })
   }
   const order = (stat) => {
-    const i = COMPARE_GROUPS.flatMap((g) => g.rows.map(([s]) => s)).indexOf(stat)
+    const i = GROUPS.flatMap((g) => g.rows.map(([s]) => s)).indexOf(stat)
     return i < 0 ? 999 : i
   }
   const groups = GROUP_ORDER.filter((g) => byGroup.has(g))
