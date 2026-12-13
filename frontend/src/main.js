@@ -19,7 +19,9 @@ const router = createRouter({
     { path: '/examples', name: 'examples', component: () => import('./views/ExamplesView.vue') },
     { path: '/:rest(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue') },
   ],
-  scrollBehavior: () => ({ top: 0 }),
+  // A new page starts at the top; an address ending in #<element id> (e.g. #step-up-away) goes to that element.
+  // (The import pages' JSON after # is no id, so they start at the top too.)
+  scrollBehavior: (to) => (/^#[\w-]+$/.test(to.hash) ? { el: to.hash, top: 16 } : { top: 0 }),
 })
 
 router.afterEach((to) => {

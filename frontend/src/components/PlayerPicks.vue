@@ -1,0 +1,259 @@
+<!-- The Projections tab's Player picks (/preview/<league>/<id>?tab=projections&view=players).
+     Suggestions, not predictions: where the stats lean against each player's season average (near where a
+     bookmaker usually sets his line), with the reasons; both teams' projected lines; and one player's every
+     market with a box for the bookmaker's own line, giving both sides' chances (worked out here from the
+     projection and its spread: lib/playerpicks.js). Player projections live on this tab only. -->
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import PlayerPhoto from './PlayerPhoto.vue'
+import TeamBadge from './TeamBadge.vue'
+import { getPlayerPicks } from '../lib/api.js'
+import { INJURY_STATUS } from '../lib/preview.js'
+import { percent } from '../lib/projection.js'
+import { TABLE_MARKETS, counts, lineChances, marketRows, one, picksTrackText, tableRows } from '../lib/playerpicks.js'
+import { leagueName } from '../lib/stats.js'
+
+const props = defineProps({
+  league: { type: String, required: true },
+  id: { type: String, required: true },
+  order: { type: Array, required: true }, // ['home', 'away'] in the order shown
+})
+
+const loading = ref(true)
+const error = ref(null)
+const data = ref(null)
+let controller = null
+watch([() => props.league, () => props.id], async ([league, id]) => {
+  controller?.abort()
+  controller = new AbortController()
+  const { signal } = controller
+  loading.value = true
+  error.value = null
+  data.value = null
+  try {
+    const result = await getPlayerPicks(league, id, signal)
+    if (signal.aborted) return
+    error.value = result.error ?? (result.picks === null ? 'No game with this id.' : null)
+    data.value = result.picks ?? null
+  } catch (err) {
+    if (!signal.aborted) error.value = String(err)
+  } finally {
+    if (!signal.aborted) loading.value = false
+  }
+}, { immediate: true })
+onBeforeUnmount(() => controller?.abort())
+
+const other = (side) => (side === 'home' ? 'away' : 'home')
+const teams = computed(() => (data.value ? props.order.map((side) => ({
+  side, team: data.value[side].team, rows: tableRows(data.value[side]),
+})) : []))
+const picks = computed(() => data.value?.picks ?? [])
+const track = computed(() => picksTrackText(data.value?.track_record, leagueName(props.league)))
+
+// The player whose every line is shown: the first pick's, else the first listed.
+const selectedId = ref(null)
+watch(data, (d) => {
+  selectedId.value = d ? (d.picks[0]?.player.id ?? d[props.order[0]].players[0]?.player.id ?? null) : null
+})
+const selected = computed(() => {
+  if (!data.value || selectedId.value == null) return null
+  for (const side of props.order) {
+    const row = data.value[side].players.find((p) => p.player.id === selectedId.value)
+    if (row) return { side, row, team: data.value[side].team, opponent: data.value[other(side)].team }
+  }
+  return null
+})
+const lines = ref({}) // market -> the bookmaker's line typed in
+watch(selectedId, () => { lines.value = {} })
+const rows = computed(() => (selected.value ? marketRows(selected.value.row).map((m) => {
+  const typed = lines.value[m.market]
+  const own = typed !== undefined && typed !== null && typed !== ''
+  const chances = lineChances(m, own ? typed : m.averageLine)
+  const favoured = chances && Math.abs(chances.over - chances.under) > 1e-9 ? (chances.over > chances.under ? 'over' : 'under') : null
+  return { ...m, own, chances, favoured }
+}) : []))
+
+const card = ref(null)
+async function choose(playerId, market = null) {
+  selectedId.value = playerId
+  await nextTick()
+  card.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  if (market) document.getElementById(`line-${market}`)?.focus({ preventScroll: true })
+}
+</script>
+
+<template>
+  <p v-if="loading" class="card note muted">Working out every player's projection… (the first one after an update takes a few seconds)</p>
+  <p v-else-if="error" class="card note error">{{ error }}</p>
+
+  <div v-else-if="data" class="picks">
+    <p class="lead muted small">
+      Suggestions, not predictions. Each player's projected line, from his minutes and his output per possession,
+      at this game's pace. Who's missing and the opponent's defence aren't in the model yet: weigh them yourself.
+      A projection assumes he plays.
+    </p>
+
+    <section class="card block">
+      <h2>Where the stats lean <span class="muted small">against each player's season average</span></h2>
+      <p class="small muted intro">A bookmaker's line usually sits near a player's season average. These are the sides
+        where his projection moved well away from it, the model's chance next to each. Check them against the
+        bookmaker's own line.</p>
+      <p v-if="!picks.length" class="small muted">No player's projection moves far enough from his season average for a pick.</p>
+      <details v-for="p in picks" :key="p.text" class="pick">
+        <summary>
+          <TeamBadge :team="data[p.side_key].team" :size="18" />
+          <span class="strong">{{ p.text }}</span>
+          <span class="chance">{{ percent(p.probability) }}</span>
+        </summary>
+        <ul class="plain small">
+          <li v-for="r in p.reasons" :key="r">{{ r }}</li>
+        </ul>
+        <button type="button" class="link-button small" @click="choose(p.player.id, p.market)">Check the bookmaker's line</button>
+      </details>
+      <p v-if="track" class="small muted foot">{{ track }}</p>
+    </section>
+
+    <div class="columns">
+      <section v-for="t in teams" :key="t.side" class="card table-card">
+        <h2><TeamBadge :team="t.team" :size="22" /> {{ t.team.name }} <span class="muted small">projected</span></h2>
+        <div class="scroll">
+          <table>
+            <thead><tr>
+              <th class="left">PLAYER</th><th title="Projected minutes">MIN</th>
+              <th v-for="c in TABLE_MARKETS" :key="c.key">{{ c.label }}</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="r in t.rows" :key="r.player.id" class="clickable"
+                  :class="{ chosen: r.player.id === selectedId, rough: r.note || r.injury === 'out' }" @click="choose(r.player.id)">
+                <td class="left">
+                  <span class="who-cell"><PlayerPhoto :player="r.player" :size="24" /> {{ r.player.name }}
+                    <span v-if="r.injury" class="status" :class="r.injury" title="On the latest injury report (per Basketnews)">{{ INJURY_STATUS[r.injury] ?? r.injury }}</span>
+                    <span v-if="r.note" class="rough-mark" :title="r.note">few games</span></span>
+                </td>
+                <td>{{ r.minutes }}</td>
+                <td v-for="c in TABLE_MARKETS" :key="c.key" :title="r.cells[c.key].title" :class="r.cells[c.key].dir">
+                  {{ r.cells[c.key].text }}<span v-if="r.cells[c.key].dir" class="arrow">{{ r.cells[c.key].dir === 'up' ? '▲' : '▼' }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="foot muted small">▲ ▼ the projection is well above or below his season average (every league).
+          Every projection assumes he plays (who's missing isn't in the model yet). Click a player for every line.</p>
+      </section>
+    </div>
+
+    <section v-if="selected" ref="card" class="card block player-card">
+      <h2 class="player-head">
+        <PlayerPhoto :player="selected.row.player" :size="40" />
+        <RouterLink :to="{ name: 'player', params: { id: selected.row.player.id } }" class="plink">{{ selected.row.player.name }}</RouterLink>
+        <span class="muted small">{{ selected.team.name }}<template v-if="selected.row.position"> · {{ selected.row.position }}</template>
+          · {{ one(selected.row.minutes) }} projected minutes ({{ one(selected.row.season_minutes) }} this season)
+          · {{ selected.row.games }} game{{ selected.row.games === 1 ? '' : 's' }} this season</span>
+      </h2>
+      <p v-if="selected.row.injury" class="small warn">On the latest injury report as {{ (INJURY_STATUS[selected.row.injury] ?? selected.row.injury).toLowerCase() }}
+        (per Basketnews). The projection assumes he plays: a bookmaker voids his lines if he doesn't.</p>
+      <p v-if="selected.row.note" class="small warn">{{ selected.row.note }}</p>
+      <div class="scroll">
+        <table class="lines">
+          <thead><tr>
+            <th class="left">MARKET</th><th title="The projection">PROJ</th><th title="80% of his games land in this range">80%</th>
+            <th title="This season, every league">SEASON</th><th class="left wide">LAST 5</th>
+            <th class="left wide">VS {{ selected.opponent.name.toUpperCase() }}</th>
+            <th title="The bookmaker's line">LINE</th><th>OVER</th><th>UNDER</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="m in rows" :key="m.market">
+              <td class="left">{{ m.label }}</td>
+              <td class="strong">{{ one(m.mean) }}</td>
+              <td class="muted">{{ m.low != null ? `${m.low}–${m.high}` : '–' }}</td>
+              <td>{{ one(m.season_average) }}</td>
+              <td class="left wide muted">{{ counts(m.last_games) }}</td>
+              <td class="left wide muted">{{ counts(m.versus) }}</td>
+              <td><input :id="`line-${m.market}`" v-model="lines[m.market]" type="number" step="0.5" min="0"
+                         :placeholder="m.averageLine ?? ''" :aria-label="`Bookmaker's line: ${m.label}`" /></td>
+              <td :class="{ strong: m.favoured === 'over', muted: !m.own }">{{ m.chances ? percent(m.chances.over) : '–' }}</td>
+              <td :class="{ strong: m.favoured === 'under', muted: !m.own }">{{ m.chances ? percent(m.chances.under) : '–' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="foot muted small">Type the bookmaker's line in a market's box: both sides' chances are the model's.
+        Until you do, they're for the half point next to his season average (the grey number). A whole-number line
+        can also land exactly (a push).</p>
+    </section>
+
+    <details class="card block how">
+      <summary class="small">How the player projections are made</summary>
+      <ul class="plain small muted">
+        <li v-for="m in data.method" :key="m">{{ m }}</li>
+      </ul>
+    </details>
+  </div>
+</template>
+
+<style scoped>
+.note { padding: 18px; margin: 0; }
+.error { color: var(--loss); }
+.warn { color: var(--warn); margin: 0 0 8px; }
+.small { font-size: 13px; font-weight: 400; }
+.strong { font-weight: 700; }
+h2 { margin: 0 0 8px; font-size: 15px; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.picks { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
+.lead, .intro { margin: 0; }
+.intro { margin-bottom: 8px; }
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.block { padding: 14px 16px; }
+.plain { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.plain li { line-height: 1.4; }
+.foot { margin: 8px 0 0; }
+.table-card { padding: 14px 0 8px; overflow: hidden; }
+.table-card h2 { margin: 0 16px 8px; }
+.table-card .foot { margin: 6px 16px 0; }
+
+.pick { border-top: 1px solid var(--border); padding: 6px 0; }
+.pick summary { cursor: pointer; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.pick .chance { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--win); }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); }
+.left { text-align: left; }
+tbody tr { border-top: 1px solid var(--border); }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td, tr.chosen td { background: var(--accent-soft); }
+tr.rough td { color: var(--muted); }
+.who-cell { display: inline-flex; align-items: center; gap: 8px; }
+.status { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; }
+.status.out, .status.doubtful { color: var(--loss); }
+.status.questionable, .status.probable { color: var(--warn); }
+.status.available, .status.listed { color: var(--muted); }
+.rough-mark {
+  font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); cursor: help;
+}
+td.up { color: var(--win); font-weight: 600; }
+td.down { color: var(--loss); font-weight: 600; }
+.arrow { font-size: 9px; margin-left: 3px; vertical-align: 1px; }
+
+.player-head { font-size: 16px; }
+.plink { color: inherit; text-decoration: none; }
+.plink:hover, .plink:focus-visible { color: var(--accent); text-decoration: underline; }
+.lines input {
+  width: 72px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  color: var(--text); font: inherit; font-size: 14px; text-align: right;
+}
+.lines input::placeholder { color: var(--muted); opacity: 0.7; }
+.player-card { scroll-margin-top: 16px; }
+.how summary { cursor: pointer; }
+.link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.link-button:hover { text-decoration: underline; }
+
+@media (max-width: 980px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .wide { display: none; }
+}
+</style>

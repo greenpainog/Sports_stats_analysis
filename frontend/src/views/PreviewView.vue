@@ -5,23 +5,29 @@
      Under the team stats, the injury report, per Basketnews: a button per team opens that team's
      table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
      players here (lib/injuries.js).
-     A tab per team: its leaders and roster, with a Season / Career vs <opponent> switch, and "Who steps up"
-     without a player (components/StepUpCard.vue; ?without=<player id> picks him, as the injury report's links do).
+     Lineups tab: both teams, one after the other: leaders and roster, with a Season / Career vs <opponent>
+     switch for both, and each team's "Who steps up" without a player (components/StepUpCard.vue;
+     ?without=<player id>&side=<home|away> picks him, as the injury report's links do).
      History tab: every game each team played this season, in every league it plays in (a
      filter per league, the record in each), and the head-to-head below.
-     Compare tab: every team stat for both teams side by side, by group, with a Per game /
+     Statistics tab: every team stat for both teams side by side, by group, with a Per game /
      Allowed switch (what each team does, or what its opponents do against it; lib/compare.js),
      and an All / Home / Away slider per team (which of its games count; components/TriToggle.vue).
-     Advanced tab: every advanced stat (ratings, four factors, style), with the same sliders.
-     Projections tab: the model's projected score next to a bookmaker's lines, with this week's
-     picture for each team (components/ProjectionsTab.vue). Loaded only when opened.
-     Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in
-     the address (?tab=away, ?tab=history, ?tab=compare, ?tab=advanced, ?tab=projections). -->
+     Advanced Stats tab: every advanced stat (ratings, four factors, style), with the same sliders.
+     Projections tab: a Team projections / Player picks switch (?view=players). Team projections: the
+     model's projected score next to a bookmaker's lines, with this week's picture for each team
+     (components/ProjectionsTab.vue). Player picks: each player's projected line, where the stats lean
+     against his season average, and a box for the bookmaker's line (components/PlayerPicks.vue).
+     Each is loaded only when opened. Player projections live here only, not in the Lineups tables.
+     Home team first, as on the game cards (European style; lib/matchup.js). The tab lives in the
+     address (?tab=lineups, ?tab=history, ?tab=statistics, ?tab=advanced, ?tab=projections; the old
+     ?tab=home, ?tab=away and ?tab=compare still work). -->
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
+import PlayerPicks from '../components/PlayerPicks.vue'
 import ProjectionsTab from '../components/ProjectionsTab.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import StepUpCard from '../components/StepUpCard.vue'
@@ -38,6 +44,7 @@ import {
   previewRoster, reportSource, seasonHistory, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
+import { keepInView } from '../lib/anchor.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
 import { formatAverage, leagueName } from '../lib/stats.js'
@@ -47,9 +54,13 @@ const props = defineProps({ league: { type: String, required: true }, id: { type
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed(() => (['away', 'home', 'history', 'compare', 'advanced', 'projections'].includes(route.query.tab)
-  ? route.query.tab : 'preview'))
-const mode = ref('season')  // the team tabs' switch: 'season' or 'versus'
+const TABS = ['lineups', 'history', 'statistics', 'advanced', 'projections']
+const OLD_TABS = { home: 'lineups', away: 'lineups', compare: 'statistics' } // addresses from before the rename
+const tab = computed(() => {
+  const asked = OLD_TABS[route.query.tab] ?? route.query.tab
+  return TABS.includes(asked) ? asked : 'preview'
+})
+const mode = ref('season')  // the Lineups tab's switch: 'season' or 'versus'
 
 const loading = ref(true)
 const error = ref(null)
@@ -94,7 +105,7 @@ const heads = computed(() => {
 const info = computed(() => (preview.value ? gameInfo(preview.value) : []))
 const leaders = computed(() => (preview.value ? leaderRows(preview.value) : []))
 const stats = computed(() => (preview.value ? teamStatRows(preview.value) : []))
-const compareView = ref('own') // the Compare tab's switch: 'own' or 'allowed'
+const compareView = ref('own') // the Statistics tab's switch: 'own' or 'allowed'
 const venues = ref({ home: 'all', away: 'all' }) // each team's All / Home / Away switch
 const compared = computed(() => (preview.value ? compareGroups(preview.value, compareView.value, venues.value) : []))
 const advanced = computed(() => (preview.value ? advancedGroups(preview.value, venues.value) : []))
@@ -127,23 +138,21 @@ const kickoff = computed(() => {
 const day = computed(() => (preview.value ? new Date(preview.value.start_time).toLocaleDateString('en-GB', {
   weekday: 'short', day: 'numeric', month: 'short' }) : ''))
 
-// The team tab shown, and the other team (for "Career vs").
-const teamTab = computed(() => ['home', 'away'].includes(tab.value))
-const shown = computed(() => (preview.value && teamTab.value ? preview.value[tab.value] : null))
-const opponent = computed(() => (preview.value && teamTab.value
-  ? preview.value[tab.value === 'home' ? 'away' : 'home'] : null))
-const roster = computed(() => (shown.value ? previewRoster(shown.value, mode.value) : []))
-const teamLeaders = computed(() => {
-  if (!shown.value) return []
-  const labels = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
-  return shown.value.leaders.map((l) => ({ ...l, label: labels[l.stat], value: formatAverage(l.value) }))
-})
+// The Lineups tab: both teams in the order shown, each with the other (for "Career vs").
+const LEADER_LABELS = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
+const lineups = computed(() => (preview.value && tab.value === 'lineups' ? order.value.map((side) => {
+  const team = preview.value[side]
+  return {
+    side, team, opponent: preview.value[side === 'home' ? 'away' : 'home'],
+    roster: previewRoster(team, mode.value), marks: injuryByPlayer(team),
+    leaders: team.leaders.map((l) => ({ ...l, label: LEADER_LABELS[l.stat], value: formatAverage(l.value) })),
+  }
+}) : []))
 
 // The injury report: each team's stored list (per Basketnews), and the Update flow.
 const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
   rows: injuryRows(preview.value[side]), source: reportSource(preview.value[side]),
   reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name) })) : []))
-const marks = computed(() => (shown.value ? injuryByPlayer(shown.value) : new Map()))
 const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
 const hasReport = computed(() => Boolean(preview.value && REPORT_URLS[preview.value.competition]))
 const anyStored = computed(() => injuries.value.some((t) => t.rows.length))
@@ -196,12 +205,35 @@ async function clearTeam(team) {
 }
 
 function setTab(value) {
-  router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value, without: undefined } })
+  router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value, without: undefined,
+    side: undefined, view: undefined }, hash: '' })
 }
-// "Who steps up" on a team's tab, starting with this player (the injury report's links).
+// "Who steps up" in the Lineups tab, starting with this player on his team's card (the injury report's links).
 const stepUpPlayer = computed(() => Number(route.query.without) || null)
-function stepUp(side, playerId) {
-  router.replace({ query: { ...route.query, tab: side, without: playerId } })
+const stepUpSide = computed(() => (['home', 'away'].includes(route.query.side) ? route.query.side
+  : OLD_TABS[route.query.tab] === 'lineups' ? route.query.tab : null))
+let stopKeeping = () => {}
+async function stepUp(side, playerId) {
+  // The #step-up-<side> makes the router scroll to that team's card (main.js); keepInView holds it there
+  // while the cards above it load their tables.
+  await router.replace({ query: { ...route.query, tab: 'lineups', without: playerId, side }, hash: `#step-up-${side}` })
+  await nextTick()
+  stopKeeping()
+  stopKeeping = keepInView(document.getElementById(`step-up-${side}`))
+}
+// Opened at such an address: the card only exists once the preview has loaded, so scroll then.
+watch(() => tab.value === 'lineups' && Boolean(preview.value), async (ready) => {
+  const target = /^#step-up-(home|away)$/.test(route.hash) ? route.hash.slice(1) : null
+  if (!ready || !target) return
+  await nextTick()
+  stopKeeping()
+  stopKeeping = keepInView(document.getElementById(target))
+}, { immediate: true })
+onBeforeUnmount(() => stopKeeping())
+// The Projections tab's switch: team projections or player picks.
+const projectionView = computed(() => (route.query.view === 'players' ? 'players' : 'teams'))
+function setProjectionView(value) {
+  router.replace({ query: { ...route.query, view: value === 'players' ? 'players' : undefined } })
 }
 function back() {
   if (window.history.state?.back) router.back()
@@ -244,11 +276,10 @@ function openPlayer(id) {
 
       <nav class="tabs" aria-label="Game preview">
         <button type="button" :class="{ active: tab === 'preview' }" @click="setTab('preview')">Preview</button>
-        <button v-for="h in heads" :key="h.side" type="button" class="team-tab" :class="{ active: tab === h.side }"
-                @click="setTab(h.side)">{{ h.team.name }}</button>
+        <button type="button" :class="{ active: tab === 'lineups' }" @click="setTab('lineups')">Lineups</button>
         <button type="button" :class="{ active: tab === 'history' }" @click="setTab('history')">History</button>
-        <button type="button" :class="{ active: tab === 'compare' }" @click="setTab('compare')">Compare</button>
-        <button type="button" :class="{ active: tab === 'advanced' }" @click="setTab('advanced')">Advanced</button>
+        <button type="button" :class="{ active: tab === 'statistics' }" @click="setTab('statistics')">Statistics</button>
+        <button type="button" :class="{ active: tab === 'advanced' }" @click="setTab('advanced')">Advanced Stats</button>
         <button type="button" :class="{ active: tab === 'projections' }" @click="setTab('projections')">Projections</button>
       </nav>
 
@@ -423,8 +454,8 @@ function openPlayer(id) {
         </section>
       </template>
 
-      <!-- Compare and Advanced: the same All / Home / Away sliders, box-score or advanced stats -->
-      <template v-else-if="tab === 'compare' || tab === 'advanced'">
+      <!-- Statistics and Advanced Stats: the same All / Home / Away sliders, box-score or advanced stats -->
+      <template v-else-if="tab === 'statistics' || tab === 'advanced'">
         <div class="compare-top">
           <p v-if="tab === 'advanced'" class="muted small">Every advanced stat, {{ preview.season }}, all phases, from
             the box scores: ratings are points per 100 possessions, the four factors are what wins games (shooting,
@@ -435,7 +466,7 @@ function openPlayer(id) {
             <button type="button" :class="{ active: compareView === 'own' }" @click="compareView = 'own'">Per game</button>
             <button type="button" :class="{ active: compareView === 'allowed' }" @click="compareView = 'allowed'">Allowed</button>
           </div>
-          <p v-if="tab === 'compare'" class="muted small">{{ compareView === 'own'
+          <p v-if="tab === 'statistics'" class="muted small">{{ compareView === 'own'
             ? `What each team does per game, ${preview.season}, all phases. Rank among ${preview.team_count} teams, 1st = best.`
             : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}
             Home or away numbers are ranked among every team's home (or away) games.</p>
@@ -459,60 +490,75 @@ function openPlayer(id) {
         </div>
       </template>
 
-      <!-- Projections -->
-      <ProjectionsTab v-else-if="tab === 'projections'" :league="league" :id="id" :order="order" />
+      <!-- Projections: team projections or player picks -->
+      <template v-else-if="tab === 'projections'">
+        <div class="switch" role="group" aria-label="Projections">
+          <button type="button" :class="{ active: projectionView === 'teams' }" @click="setProjectionView('teams')">Team projections</button>
+          <button type="button" :class="{ active: projectionView === 'players' }" @click="setProjectionView('players')">Player picks</button>
+        </div>
+        <ProjectionsTab v-if="projectionView === 'teams'" :league="league" :id="id" :order="order" />
+        <PlayerPicks v-else :league="league" :id="id" :order="order" />
+      </template>
 
-      <!-- One team -->
-      <template v-else-if="shown">
-        <section v-if="teamLeaders.length" class="card team-leaders">
-          <h2>Team leaders <span class="small">{{ preview.season }}, per game</span></h2>
-          <div class="leader-cards">
-            <div v-for="l in teamLeaders" :key="l.stat" class="leader-card" role="link" tabindex="0"
-                 @click="openPlayer(l.player.id)" @keydown.enter="openPlayer(l.player.id)">
-              <span class="big-label">{{ l.label }}</span>
-              <span class="big-value">{{ l.value }}</span>
-              <span class="big-name">{{ l.player.name }}</span>
-              <PlayerPhoto :player="l.player" :size="84" />
-            </div>
-          </div>
-        </section>
-
+      <!-- Lineups: both teams, one after the other -->
+      <template v-else-if="tab === 'lineups'">
         <div class="switch" role="group" aria-label="Averages">
           <button type="button" :class="{ active: mode === 'season' }" @click="mode = 'season'">Season</button>
-          <button type="button" :class="{ active: mode === 'versus' }" @click="mode = 'versus'">Career vs {{ opponent.team.name }}</button>
+          <button type="button" :class="{ active: mode === 'versus' }" @click="mode = 'versus'">Career vs the opponent</button>
         </div>
 
-        <section class="card table-card">
-          <h2 v-if="mode === 'season'">Roster <span class="muted small">{{ preview.season }} {{ leagueName(preview.competition) }}, averages for this team</span></h2>
-          <h2 v-else>Career vs {{ opponent.team.name }} <span class="muted small">Every loaded game against them (2024-25 on), any club, every league</span></h2>
-          <div class="scroll">
-            <table>
-              <thead><tr>
-                <th class="left">PLAYER</th><th class="left">#</th><th class="left wide">POS</th>
-                <th v-for="c in ROSTER_COLUMNS" :key="c.key" :title="mode === 'versus' && c.key === 'games' ? 'Games against them' : c.title"
-                    :class="{ wide: c.wide }">{{ c.label }}</th>
-              </tr></thead>
-              <tbody>
-                <tr v-for="r in roster" :key="r.player.id" class="clickable" :class="{ never: r.never }" @click="openPlayer(r.player.id)">
-                  <td class="left">
-                    <span class="who-cell"><PlayerPhoto :player="r.player" :size="28" />
-                      <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink" @click.stop>{{ r.player.name }}</RouterLink>
-                      <span v-if="marks.get(r.player.id)" class="status" :class="marks.get(r.player.id).status">{{ marks.get(r.player.id).label }}</span>
-                    </span>
-                  </td>
-                  <td class="left muted">{{ r.jersey }}</td>
-                  <td class="left wide muted">{{ r.position }}</td>
-                  <td v-for="c in ROSTER_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p v-if="mode === 'versus' && roster.some((r) => r.never)" class="foot muted small">
-            Greyed out: never played them in the loaded seasons.
-          </p>
-        </section>
+        <div v-for="l in lineups" :key="l.side" class="lineup">
+          <h2 class="lineup-head"><TeamBadge :team="l.team.team" :size="28" />
+            <RouterLink :to="teamLink(l.team.team)" class="plink">{{ l.team.team.name }}</RouterLink></h2>
 
-        <StepUpCard :key="shown.team.id" :team="shown" :initial="stepUpPlayer" :status-labels="INJURY_STATUS" />
+          <section v-if="l.leaders.length" class="card team-leaders">
+            <h2>Team leaders <span class="small">{{ preview.season }}, per game</span></h2>
+            <div class="leader-cards">
+              <div v-for="x in l.leaders" :key="x.stat" class="leader-card" role="link" tabindex="0"
+                   @click="openPlayer(x.player.id)" @keydown.enter="openPlayer(x.player.id)">
+                <span class="big-label">{{ x.label }}</span>
+                <span class="big-value">{{ x.value }}</span>
+                <span class="big-name">{{ x.player.name }}</span>
+                <PlayerPhoto :player="x.player" :size="84" />
+              </div>
+            </div>
+          </section>
+
+          <section class="card table-card">
+            <h2 v-if="mode === 'season'">Roster <span class="muted small">{{ preview.season }} {{ leagueName(preview.competition) }}, averages for this team</span></h2>
+            <h2 v-else>Career vs {{ l.opponent.team.name }} <span class="muted small">Every loaded game against them (2024-25 on), any club, every league</span></h2>
+            <div class="scroll">
+              <table>
+                <thead><tr>
+                  <th class="left">PLAYER</th><th class="left">#</th><th class="left wide">POS</th>
+                  <th v-for="c in ROSTER_COLUMNS" :key="c.key" :title="mode === 'versus' && c.key === 'games' ? 'Games against them' : c.title"
+                      :class="{ wide: c.wide }">{{ c.label }}</th>
+                </tr></thead>
+                <tbody>
+                  <tr v-for="r in l.roster" :key="r.player.id" class="clickable" :class="{ never: r.never }" @click="openPlayer(r.player.id)">
+                    <td class="left">
+                      <span class="who-cell"><PlayerPhoto :player="r.player" :size="28" />
+                        <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink" @click.stop>{{ r.player.name }}</RouterLink>
+                        <span v-if="l.marks.get(r.player.id)" class="status" :class="l.marks.get(r.player.id).status">{{ l.marks.get(r.player.id).label }}</span>
+                      </span>
+                    </td>
+                    <td class="left muted">{{ r.jersey }}</td>
+                    <td class="left wide muted">{{ r.position }}</td>
+                    <td v-for="c in ROSTER_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-if="mode === 'versus' && l.roster.some((r) => r.never)" class="foot muted small">
+              Greyed out: never played them in the loaded seasons.
+            </p>
+          </section>
+
+          <div :id="`step-up-${l.side}`" class="step-up-anchor">
+            <StepUpCard :key="l.team.team.id" :team="l.team" :initial="stepUpSide === l.side ? stepUpPlayer : null"
+                        :status-labels="INJURY_STATUS" />
+          </div>
+        </div>
       </template>
     </template>
   </div>
@@ -548,7 +594,6 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 }
 .tabs button:hover, .switch button:hover { border-color: var(--accent); }
 .tabs button.active, .switch button.active { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
-.team-tab { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Preview tab */
 .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
@@ -674,7 +719,11 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 900px) { .compare-grid { grid-template-columns: 1fr; } }
 
-/* Team tabs */
+/* Lineups tab */
+.lineup { display: flex; flex-direction: column; gap: 12px; }
+.lineup + .lineup { margin-top: 12px; padding-top: 20px; border-top: 2px solid var(--border); }
+.lineup-head { display: flex; align-items: center; gap: 10px; font-size: 18px; }
+.step-up-anchor { scroll-margin-top: 16px; }
 .team-leaders { padding: 14px 16px; background: var(--accent); color: var(--surface); border-color: var(--accent); }
 .team-leaders h2 .small { opacity: 0.8; margin-left: 6px; }
 .leader-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
