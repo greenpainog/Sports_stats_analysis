@@ -5,8 +5,11 @@ database/remote.py). So when the data on this PC has changed, this module:
 
 1. takes a SQLite snapshot of the database (safe while it is open) and checks it;
 2. uploads it over the blob (readers see the old file or the new one, never half of each);
-3. restarts the app's running revision, which downloads the new file. If the app is asleep
-   (scaled to zero), the restart is skipped: it downloads the new file when it next wakes.
+3. uploads each backtest result in data/projections/ that changed since the last upload, to
+   projections/ next to the database (the game page's track records read them). A rerun
+   backtest goes up even on a day with no new games;
+4. restarts the app's running revision, which downloads the new files. If the app is asleep
+   (scaled to zero), the restart is skipped: it downloads the new files when it next wakes.
 
 It signs in as the `az login` account on this PC (AzureCliCredential), so no password or key
 is stored. That account has Storage Blob Data Contributor on the storage account and owns the
@@ -19,7 +22,8 @@ never upload:
 (A different name from SPORTS_DB_BLOB_URL on purpose: that one makes a running app download.)
 
 What was last uploaded is kept in data/azure-upload.json, so a day with no new data uploads
-nothing, and a day whose upload failed is retried the next day even with no new games.
+nothing, and a day whose upload failed is retried the next day even with no new games. Besides
+the database only those two backtest files leave data/: never anything else (the odds above all).
 
     python -m ingestion.azure_upload          upload now if the data changed
     python -m ingestion.azure_upload --force  upload even if it didn't
@@ -37,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from database import db
+from database import remote
 from database.remote import check_database
 
 UPLOAD_URL_SETTING = "SPORTS_UPLOAD_BLOB_URL"
@@ -91,15 +96,23 @@ def data_fingerprint(path=None):
             "grouped_games": grouped}
 
 
-def last_uploaded(state_file=STATE_FILE):
+def backtest_fingerprints(folder=None):
+    """A hash of each backtest file there is, so a rerun backtest is uploaded once."""
+    folder = Path(folder or remote.PROJECTIONS_DIR)
+    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()[:16]
+            for name in remote.BACKTEST_FILES if (folder / name).is_file()}
+
+
+def read_state(state_file=STATE_FILE):
+    """What was last uploaded: {"fingerprint": the data's, "backtests": {file: hash}}."""
     try:
-        return json.loads(Path(state_file).read_text(encoding="utf-8")).get("fingerprint")
+        return json.loads(Path(state_file).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return {}
 
 
-def save_uploaded(fingerprint, state_file=STATE_FILE):
-    Path(state_file).write_text(json.dumps({"fingerprint": fingerprint}, indent=2), encoding="utf-8")
+def save_state(state, state_file=STATE_FILE):
+    Path(state_file).write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def credential():
@@ -122,12 +135,15 @@ def snapshot_database(source=None, target=SNAPSHOT_FILE):
     return target
 
 
-def upload(path, blob_url, client=None):
-    """Upload the file over the blob."""
-    if client is None:
-        from azure.storage.blob import BlobClient
+def blob_client(blob_url):
+    """A client for one blob, signed in as `az login` (imported here so tests need no Azure)."""
+    from azure.storage.blob import BlobClient
 
-        client = BlobClient.from_blob_url(blob_url, credential=credential())
+    return BlobClient.from_blob_url(blob_url, credential=credential())
+
+
+def upload(path, client):
+    """Upload the file over the client's blob."""
     with open(path, "rb") as file:
         client.upload_blob(file, overwrite=True, max_concurrency=4)
 
@@ -156,35 +172,51 @@ def restart_app(app_id, management=None):
     details = management.call("GET", f"{app_id}/revisions/{revision}")
     replicas = details.get("properties", {}).get("replicas") or 0
     if not replicas:
-        return f"{revision} is asleep (0 replicas): it loads the new database when it next wakes"
+        return f"{revision} is asleep (0 replicas): it loads the new files when it next wakes"
     management.call("POST", f"{app_id}/revisions/{revision}/restart")
-    return f"restarted {revision}: it downloads the new database (about a minute)"
+    return f"restarted {revision}: it downloads the new files (about a minute)"
 
 
 def publish(settings=None, force=False, state_file=STATE_FILE, snapshot_file=SNAPSHOT_FILE,
-            blob_client=None, management=None):
-    """Upload and restart if the data changed. Returns 'skipped', 'not_set' or 'uploaded'.
+            projections_dir=None, client_for=None, management=None):
+    """Upload what changed (the database, backtest files) and restart. Returns 'skipped',
+    'not_set' or 'uploaded'.
 
-    Raises on failure; the fingerprint is saved only after a successful upload, so the next
-    run tries again.
+    Raises on failure; each file's fingerprint is saved only after its upload, so the next run
+    tries again what didn't go up.
     """
     settings = settings or load_settings()
     if settings is None:
         log.info("Azure upload: not set up on this PC (%s, %s), skipped", UPLOAD_URL_SETTING, APP_ID_SETTING)
         return "not_set"
+    client_for = client_for or blob_client
+    projections_dir = Path(projections_dir or remote.PROJECTIONS_DIR)
+    state = read_state(state_file)
     fingerprint = data_fingerprint()
-    if not force and fingerprint == last_uploaded(state_file):
-        log.info("Azure upload: no new data since the last upload, skipped")
+    new_data = force or fingerprint != state.get("fingerprint")
+    state["backtests"] = sent = dict(state.get("backtests") or {})
+    backtests = backtest_fingerprints(projections_dir)
+    new_backtests = [name for name, digest in backtests.items() if force or digest != sent.get(name)]
+    if not new_data and not new_backtests:
+        log.info("Azure upload: no new data or backtests since the last upload, skipped")
         return "skipped"
-    snapshot = snapshot_database(target=snapshot_file)
-    try:
-        games = check_database(snapshot)
-        size = snapshot.stat().st_size / 1e6
-        log.info("Azure upload: sending %d games (%.0f MB) to %s", games, size, settings.blob_url)
-        upload(snapshot, settings.blob_url, client=blob_client)
-    finally:
-        snapshot.unlink(missing_ok=True)
-    save_uploaded(fingerprint, state_file)
+    if new_data:
+        snapshot = snapshot_database(target=snapshot_file)
+        try:
+            games = check_database(snapshot)
+            size = snapshot.stat().st_size / 1e6
+            log.info("Azure upload: sending %d games (%.0f MB) to %s", games, size, settings.blob_url)
+            upload(snapshot, client_for(settings.blob_url))
+        finally:
+            snapshot.unlink(missing_ok=True)
+        state["fingerprint"] = fingerprint
+        save_state(state, state_file)
+    for name in new_backtests:
+        url = remote.backtest_url(settings.blob_url, name)
+        log.info("Azure upload: sending %s to %s", name, url)
+        upload(projections_dir / name, client_for(url))
+        sent[name] = backtests[name]
+        save_state(state, state_file)
     log.info("Azure upload: done")
     try:
         log.info("Azure app: %s", restart_app(settings.app_id, management))

@@ -12,13 +12,15 @@ nothing is created by hand in the portal. After that, code merged to `main` depl
 | Container App `stats-api` | Runs the Docker image with an HTTPS address. Scales to zero when idle (the first request after a quiet spell waits a few seconds while it starts) and to at most one copy. |
 | Container Apps environment `stats-env` | The space the app runs in; sends its logs to Log Analytics. |
 | Container Registry `statsacr…` | Our Docker images, tagged with the git commit. No admin password. |
-| Storage account `statsdata…` | Private blob containers: `data` with `sports_analytics.db`, and `conversations` with one JSON file per `/agent` conversation (deleted after 30 days by a lifecycle rule). No public access, no storage keys: only Microsoft Entra sign-in. |
+| Storage account `statsdata…` | Private blob containers: `data` with `sports_analytics.db` and the backtests' results (`projections/backtest.json`, `projections/player_backtest.json`), and `conversations` with one JSON file per `/agent` conversation (deleted after 30 days by a lifecycle rule). No public access, no storage keys: only Microsoft Entra sign-in. |
 | Managed identity `stats-identity` | The app's own identity. It may pull images, read the database and write conversations, nothing else. |
 | Managed identity `stats-github-deploy` | What GitHub Actions signs in as. It may push images and switch `stats-api` to a new one, nothing else: no storage, no secrets, no other resources. |
 | Log Analytics `stats-logs` | The app's logs, kept 30 days, capped at 0.2 GB a day. |
 
 At startup the app downloads the database from the blob container to its own disk
-(`database/remote.py`), so SQLite reads a local file.
+(`database/remote.py`), so SQLite reads a local file. It also downloads the two backtest files
+into `data/projections/`, which the game page's track records read. Those are optional: if one
+is missing, the app still starts and that track record is left out.
 
 ## Access
 
@@ -78,7 +80,11 @@ The daily update (`ingestion/daily_update.py`, 10:00 on the work PC) ends by sen
 database to Azure when the data changed (`ingestion/azure_upload.py`):
 
 1. It takes a SQLite snapshot of the database, checks it and uploads it over the blob.
-2. It restarts the app's revision: Azure starts a new copy, which downloads the new file, while
+2. It uploads each backtest file in `data/projections/` that changed since the last upload, so a
+   rerun backtest (`python -m eval.backtest_projections`, `python -m eval.backtest_player_projections`)
+   reaches the site with the next upload, even on a day with no new games. Nothing else in
+   `data/` is ever uploaded (the odds above all).
+3. It restarts the app's revision: Azure starts a new copy, which downloads the new file, while
    the old copy keeps answering until it's ready (about a minute). If the app is asleep, it skips
    the restart: the app loads the new file when it wakes.
 
@@ -91,7 +97,7 @@ SPORTS_AZURE_APP_ID=/subscriptions/<id>/resourceGroups/basketball-stats/provider
 ```
 
 `data/azure-upload.json` records what was last uploaded. A day with no new data uploads
-nothing, and a failed upload is retried the next day. When Azure wasn't updated, the task
+nothing, and a failed upload is retried the next day (each file on its own). When Azure wasn't updated, the task
 ends with exit code 3 and the error is in `data/logs/update-<date>.log`. If the error asks you to
 sign in, run `az login` again: the sign-in lapses after a long time unused. To upload by
 hand: `python -m ingestion.azure_upload` (add `--force` to upload even with no new data).

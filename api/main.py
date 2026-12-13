@@ -148,7 +148,7 @@ from agent.conversations import conversation_store
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 from database.db import get_connection
-from database.remote import download_database
+from database.remote import download_backtests, download_database
 from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 
 # The public site (Azure, where SPORTS_API_KEY is set): anyone may read, so every GET is open
@@ -188,10 +188,12 @@ def require_api_key(request: Request, key: str | None = Security(api_key_header)
 
 @asynccontextmanager
 async def lifespan(app):
-    """Before the first request: on Azure, download the database (see database/remote.py). Where the
-    web app is served, also replay every game once in the background, so the first projection page
-    after a restart doesn't wait for it (upcoming games all share that replay)."""
+    """Before the first request: on Azure, download the database and the backtests' results for the
+    track records (see database/remote.py). Where the web app is served, also replay every game
+    once in the background, so the first projection page after a restart doesn't wait for it
+    (upcoming games all share that replay)."""
     download_database()
+    download_backtests()
     if os.environ.get("SPORTS_FRONTEND_DIR"):
         threading.Thread(target=_warm_projections, daemon=True).start()
     yield
