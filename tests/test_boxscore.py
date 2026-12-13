@@ -117,3 +117,17 @@ def test_boxscore_endpoint(games):
     missing = client.get("/games/999/boxscore")
     assert missing.status_code == 404 and "No played game with id 999" in missing.json()["detail"]
     assert client.get("/games/abc/boxscore").status_code == 422
+
+
+def test_advanced_numbers_from_both_teams_totals(games):
+    from analysis.boxscore import game_advanced
+    own = {"points": 90, "fg2_made": 25, "fg2_attempted": 45, "fg3_made": 10, "fg3_attempted": 25, "ft_made": 10,
+           "ft_attempted": 15, "offensive_rebounds": 10, "defensive_rebounds": 25, "turnovers": 12, "assists": 18,
+           "minutes": 200}
+    opp = {**own, "points": 80, "offensive_rebounds": 5, "defensive_rebounds": 30, "turnovers": 14}
+    found = game_advanced(own, opp)
+    # possessions: own 70 - 10 + 12 + 6.6 = 78.6, opp 70 - 5 + 14 + 6.6 = 85.6; average 82.1
+    assert (found["possessions"], found["pace"], found["off_rating"], found["def_rating"]) == (82.1, 82.1, 109.6, 97.4)
+    assert (found["efg_pct"], found["oreb_pct"], found["ast_to"]) == (57.1, 25.0, 1.5)
+    assert "pace" not in game_advanced({k: v for k, v in own.items() if k != "minutes"}, opp)
+    assert box_score(games["euroleague"]).home.advanced == {}  # these games saved points only

@@ -6,8 +6,13 @@ Each side is that team's page in this league and season (analysis/teams.py),
 cut down to what the preview shows:
 
 - record, home/away record, last 10 games, streak (this league and season, every phase);
-- its row in the regular-season table, and its last 5 games;
-- per-game stats with league ranks (1 = best) and what opponents did against it;
+- its row in the regular-season table;
+- every game it played this season in any league (a club in the Euroleague and the
+  Greek league has both), for the History tab and the "last 5";
+- per-game stats with league ranks (1 = best), every advanced stat (analysis/advanced.py)
+  included, and what opponents did against it, over
+  all its games and over its home games and away games only (each ranked among every
+  team's games at that venue);
 - season leaders: the best per-game points, rebounds, assists and PIR among
   players with at least half of the team's games;
 - the roster: each player's averages this season and over his loaded games
@@ -23,11 +28,10 @@ from datetime import datetime, timezone
 from analysis.injuries import team_injuries
 from analysis.players import LOG_STATS, GameLogRow, averages
 from analysis.stat_query import COMPETITIONS, QueryError
-from analysis.teams import LEAGUE, team_page
+from analysis.teams import ALL_ADVANCED_STATS, LEAGUE, _team_stats, team_page
 from database.db import get_connection
 
 LEADER_STATS = ("points", "total_rebounds", "assists", "pir")
-LAST_GAMES = 5  # the "last 5" list
 FORM_GAMES = 10  # the "last 10" record
 
 
@@ -38,6 +42,20 @@ class Leader:
     name: str
     value: float
     games: int
+
+
+@dataclass
+class SeasonGame:
+    """One played game of the team's season, in any league."""
+    game_id: int
+    start_time: str
+    competition: str
+    phase: str | None
+    round_number: int | None
+    venue: str  # 'home', 'away' or 'neutral'
+    opponent_id: int
+    team_score: int
+    opponent_score: int
 
 
 @dataclass
@@ -60,8 +78,10 @@ class PreviewSide:
     last_10: tuple = (0, 0)  # (wins, losses) over its last 10 games
     streak: str | None = None  # e.g. 'W3'; None before its first game
     standing: object = None  # analysis.standings TeamRow, None before any regular-season game
-    last_games: list = field(default_factory=list)  # analysis.teams.TeamGame, newest first
+    season_games: list = field(default_factory=list)  # SeasonGame, every league this season, newest first
     stats: list = field(default_factory=list)  # analysis.teams.StatLine
+    venue_stats: dict = field(default_factory=dict)  # 'home' / 'away' -> [StatLine] over those games only
+    venue_games: dict = field(default_factory=dict)  # 'home' / 'away' -> games played there (this league)
     leaders: list = field(default_factory=list)  # Leader per LEADER_STATS (when anyone has it)
     players: list = field(default_factory=list)  # PreviewPlayer, most points per game first
     injuries: list = field(default_factory=list)  # analysis.injuries.Injury, from pasted reports, worst first
@@ -191,12 +211,30 @@ def _side(page, versus):
                     sum(g.team_score < g.opponent_score for g in form))
     side.streak = _streak(page.games)
     side.standing = page.standing
-    side.last_games = list(reversed(page.games[-LAST_GAMES:]))
+    side.venue_games = {"home": sum(page.home), "away": sum(page.away)}
     side.stats = page.stats
     side.players = [PreviewPlayer(p.player_id, p.name, p.bio, p.averages, versus.get(p.player_id))
                     for p in page.players]
     side.leaders = _leaders(side.players, len(page.games))
     return side
+
+
+def _season_games(conn, team_id, season):
+    """[SeasonGame]: the team's played games of the season in every league, newest first."""
+    rows = conn.execute(
+        """SELECT g.id, g.start_time, c.source_competition_id, g.phase, g.round_number, g.home_team_id,
+                  g.away_team_id, g.home_score, g.away_score, g.is_neutral_venue
+           FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+           WHERE s.name = ? AND ? IN (g.home_team_id, g.away_team_id) AND g.home_score IS NOT NULL
+           ORDER BY g.start_time DESC, g.id DESC""", (season, team_id)).fetchall()
+    games = []
+    for game_id, start, code, phase, round_number, home_id, away_id, home_score, away_score, neutral in rows:
+        home = team_id == home_id
+        games.append(SeasonGame(
+            game_id, start, LEAGUE.get(code, code), phase, round_number,
+            "neutral" if neutral else ("home" if home else "away"), away_id if home else home_id,
+            home_score if home else away_score, away_score if home else home_score))
+    return games
 
 
 def _meetings(conn, team_a, team_b):
@@ -236,8 +274,12 @@ def game_preview(competition, source_game_id, now=None):
         versus = {tid: _versus(conn, [p.player_id for p in pages[tid].players], other)
                   for tid, other in ((home_id, away_id), (away_id, home_id))}
         meetings = _meetings(conn, home_id, away_id)
+        season_games = {tid: _season_games(conn, tid, season) for tid in (home_id, away_id)}
+        opponents = {g.opponent_id for games in season_games.values() for g in games}
         injuries = {tid: team_injuries(conn, tid) for tid in (home_id, away_id)}
-        names = dict(conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)", (home_id, away_id)).fetchall())
+        wanted = sorted({home_id, away_id, *opponents})
+        names = dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({', '.join('?' for _ in wanted)})",
+                                  wanted).fetchall())
     finally:
         conn.close()
 
@@ -252,5 +294,10 @@ def game_preview(competition, source_game_id, now=None):
             preview.standings.append(page.standings)
         preview.team_count = max(preview.team_count, page.team_count)
     preview.home.injuries, preview.away.injuries = injuries[home_id], injuries[away_id]
+    for side in (preview.home, preview.away):
+        side.season_games = season_games[side.team_id]
+        side.stats = _team_stats(side.team_id, competition, season, None, ALL_ADVANCED_STATS)[1]
+        side.venue_stats = {venue: _team_stats(side.team_id, competition, season, venue, ALL_ADVANCED_STATS)[1]
+                            for venue in ("home", "away")}
     preview.team_names = names
     return preview

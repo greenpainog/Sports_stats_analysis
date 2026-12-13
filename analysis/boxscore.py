@@ -5,13 +5,20 @@ Everything comes from what the loaders saved: `games`, `game_stats` (period
 `game_appearances` (who played, and who started) and `game_staff` (coaches and
 referees). The Greek league's pages give no quarter scores, starters or staff,
 so those parts are empty for its games.
+
+Each team also gets the game's advanced numbers (possessions, pace, ratings,
+shooting and rebound shares), with the formulas the rankings use (analysis/advanced.py).
 """
 from dataclasses import dataclass, field
 
+from analysis.advanced import ADVANCED_TEAM_STATS, advanced_value
 from analysis.stat_query import COMPETITIONS
 from database.db import get_connection
 
 PERIODS = ("q1", "q2", "q3", "q4", "ot")
+# A game's advanced numbers, in the order the page shows them.
+GAME_ADVANCED = ("possessions", "pace", "off_rating", "def_rating", "net_rating", "efg_pct", "ts_pct", "ft_rate",
+                 "tov_pct", "oreb_pct", "dreb_pct", "ast_to")
 
 
 @dataclass
@@ -30,6 +37,7 @@ class TeamBox:
     coach: str | None
     players: list = field(default_factory=list)  # starters first, then by minutes played
     totals: dict = field(default_factory=dict)  # the team's own stat rows for the game
+    advanced: dict = field(default_factory=dict)  # GAME_ADVANCED -> value, when the totals allow it
 
 
 @dataclass
@@ -56,6 +64,19 @@ def _stats(conn, game_id, entity, period="match"):
             f"""SELECT team_id, {column}, stat_name, stat_value FROM game_stats
                 WHERE game_id = ? AND entity_type = ? AND period = ?""", (game_id, entity, period)):
         found.setdefault((team_id, player_id), {})[stat] = value
+    return found
+
+
+def game_advanced(own, opp):
+    """{stat: value} of GAME_ADVANCED for one team's game totals against the opponent's."""
+    found = {}
+    for stat in GAME_ADVANCED:
+        spec = ADVANCED_TEAM_STATS[stat]
+        if any(own.get(n) is None or opp.get(n) is None for n in spec.needs):
+            continue  # not recorded for this game
+        value = advanced_value(stat, own, opp, 1)
+        if value is not None:
+            found[stat] = value
     return found
 
 
@@ -104,6 +125,8 @@ def box_score(game_id):
         for (team_id, _), totals in _stats(conn, game_id, "team").items():
             if team_id in sides:
                 sides[team_id].totals = totals
+        home.advanced = game_advanced(home.totals, away.totals)
+        away.advanced = game_advanced(away.totals, home.totals)
 
         periods = []
         for period in PERIODS:

@@ -106,7 +106,10 @@ from api.models import (
     ProjectedPeriod,
     ProjectionSuggestion,
     ProjectionTeam,
+    SeasonGameRow,
     TeamGameRow,
+    VenueSplit,
+    VenueSplits,
     TeamLeague,
     TeamPageResponse,
     TeamPlayer,
@@ -411,7 +414,7 @@ def boxscore(game_id: int):
 
     def team(side):
         return BoxTeam(team=Named(id=side.team_id, name=side.team, image=images.team(side.team_id)),
-                       score=side.score, coach=side.coach, totals=side.totals, players=[
+                       score=side.score, coach=side.coach, totals=side.totals, advanced=side.advanced, players=[
                            BoxPlayer(player=Named(id=p.player_id, name=p.player, image=images.player(p.player_id)),
                                      started=p.started, stats=p.stats)
                            for p in side.players])
@@ -624,8 +627,8 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
     """One game's preview: both teams side by side.
 
     The game is found by its league and the league's own id (`source_game_id` in GET /games).
-    Each team: record, last 10, streak, standing, last 5 games, stats with league ranks, season
-    leaders, and its roster with this season's averages and each player's games against the other
+    Each team: record, last 10, streak, standing, every game this season in any league, stats with
+    league ranks (all games, home games, away games), season leaders, and its roster with this season's averages and each player's games against the other
     team. Plus the table and every loaded meeting between them.
     """
     found = game_preview(competition, source_game_id)
@@ -645,9 +648,13 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
                               away_wins=side.away[0], away_losses=side.away[1]),
             last_10_wins=side.last_10[0], last_10_losses=side.last_10[1], streak=side.streak,
             standing=_standing_row(side.standing, images) if side.standing else None,
-            last_games=[TeamGameRow(**{k: v for k, v in vars(g).items() if k != "opponent_id"},
-                                    opponent=named(g.opponent_id)) for g in side.last_games],
+            season_games=[SeasonGameRow(**{k: v for k, v in vars(g).items() if k != "opponent_id"},
+                                        opponent=named(g.opponent_id)) for g in side.season_games],
             stats=[TeamStatLine(**vars(s)) for s in side.stats],
+            venue_stats=VenueSplits(**{
+                venue: VenueSplit(games=side.venue_games.get(venue, 0),
+                                  stats=[TeamStatLine(**vars(s)) for s in side.venue_stats.get(venue, [])])
+                for venue in ("home", "away")}),
             leaders=[PreviewLeader(stat=l.stat, value=l.value, games=l.games,
                                    player=Named(id=l.player_id, name=l.name, image=images.player(l.player_id)))
                      for l in side.leaders],

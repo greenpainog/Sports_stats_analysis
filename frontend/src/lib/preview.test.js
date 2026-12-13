@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  better, gameInfo, headerSide, headToHead, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
+  better, gameInfo, headerSide, headToHead, injuryByPlayer, injuryRows, lastGameRows, seasonHistory, leaderRows,
   previewRoster, reportSource, reportSummary, teamStatRows, titleCase,
 } from './preview.js'
 
@@ -85,10 +85,30 @@ describe('side-by-side cards', () => {
 })
 
 describe('games', () => {
-  it('writes the last games', () => {
-    const rows = lastGameRows({ last_games: [
-      { game_id: 5, start_time: '2026-12-04T19:00:00Z', venue: 'away', opponent: named(22, 'Besiktas'), team_score: 84, opponent_score: 72 }] })
-    expect(rows[0]).toMatchObject({ id: 5, won: true, at: 'at', result: 'W 84-72' })
+  const game = (id, competition, venue, mine, theirs, opponent = named(22, 'Besiktas')) => ({
+    game_id: id, start_time: '2026-12-04T19:00:00Z', competition, phase: 'regular_season', round_number: id,
+    venue, opponent, team_score: mine, opponent_score: theirs })
+  const season = { season_games: [
+    game(7, 'euroleague', 'away', 84, 72), game(6, 'greek_league', 'home', 90, 70), game(5, 'euroleague', 'home', 70, 75),
+    game(4, 'greek_league', 'away', 80, 60), game(3, 'greek_league', 'home', 99, 59), game(2, 'greek_league', 'home', 88, 77),
+  ] }
+
+  it('writes the last games, every league', () => {
+    const rows = lastGameRows(season)
+    expect(rows.map((r) => r.id)).toEqual([7, 6, 5, 4, 3])
+    expect(rows[0]).toMatchObject({ id: 7, won: true, at: 'at', result: 'W 84-72', league: 'EL' })
+    expect(rows[1]).toMatchObject({ at: 'vs', competition: 'greek_league' })
+    expect(lastGameRows({})).toEqual([]) // an older answer without season_games
+  })
+
+  it("lists a team's season with a record per league", () => {
+    const all = seasonHistory(season)
+    expect(all.rows).toHaveLength(6)
+    expect(all.records.map((r) => [r.competition, r.wins, r.losses])).toEqual([['greek_league', 4, 0], ['euroleague', 1, 1]])
+    expect(all.records[1].label).toBe('Euroleague')
+    const euro = seasonHistory(season, 'euroleague')
+    expect(euro.rows.map((r) => r.id)).toEqual([7, 5])
+    expect(euro.records).toHaveLength(2) // the records stay for every league
   })
   it('sums up the head-to-head', () => {
     const meet = (id, home, away, hs, as) => ({ game_id: id, start_time: '2026-01-01T19:00:00Z', competition: 'greek_league',

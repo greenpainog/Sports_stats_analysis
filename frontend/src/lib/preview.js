@@ -98,15 +98,40 @@ export function teamStatRows(preview) {
   return rows
 }
 
-/** One team's last games (newest first) as small rows. */
-export function lastGameRows(team) {
-  return team.last_games.map((g) => {
-    const won = g.team_score > g.opponent_score
-    return {
-      id: g.game_id, date: formatDate(g.start_time), won, at: venueWord(g.venue, g.competition), opponent: g.opponent,
-      result: `${won ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}`,
-    }
-  })
+/** One played game of a team's season (any league) as a small row. */
+function seasonGameRow(g) {
+  const won = g.team_score > g.opponent_score
+  return {
+    id: g.game_id, date: formatDate(g.start_time), won, at: venueWord(g.venue, g.competition), opponent: g.opponent,
+    result: `${won ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}`,
+    competition: g.competition, league: leagueShort(g.competition), venue: g.venue,
+    round: roundText(g.phase, g.round_number),
+  }
+}
+
+/** One team's last games this season, in every league it plays in, newest first. */
+export function lastGameRows(team, count = 5) {
+  return (team.season_games ?? []).slice(0, count).map(seasonGameRow)
+}
+
+/**
+ * The History tab for one team: every game it played this season in any league, newest first,
+ * and its record per league ({ competition, label, wins, losses, games }, most games first).
+ * league: a competition id to keep only its games, or 'all'.
+ */
+export function seasonHistory(team, league = 'all') {
+  const games = team.season_games ?? []
+  const byLeague = new Map()
+  for (const g of games) {
+    const r = byLeague.get(g.competition) ?? { competition: g.competition, label: leagueName(g.competition), wins: 0, losses: 0 }
+    if (g.team_score > g.opponent_score) r.wins += 1
+    else r.losses += 1
+    byLeague.set(g.competition, r)
+  }
+  const records = [...byLeague.values()].map((r) => ({ ...r, games: r.wins + r.losses }))
+    .sort((a, b) => b.games - a.games)
+  const shown = league === 'all' ? games : games.filter((g) => g.competition === league)
+  return { records, rows: shown.map(seasonGameRow) }
 }
 
 /** Every loaded meeting, newest first, and who leads the series. */

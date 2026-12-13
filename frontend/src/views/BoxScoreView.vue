@@ -1,22 +1,29 @@
-<!-- One played game's box score (/game/123): the final score, the score by quarter, and a
-     table per team with every player's line and the team totals. Away team first, as on
-     the game cards. -->
+<!-- One played game's box score (/game/123): the final score, the score by quarter, then
+     two tabs: Box score (a table per team with every player's line and the team totals) and
+     Team stats (both teams' shooting, rebounding, ratings... side by side; lib/boxscore.js).
+     The tab lives in the address (?tab=team). Home team first, as on the game cards. -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import PlayerGamePopup from '../components/PlayerGamePopup.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import TeamBadge from '../components/TeamBadge.vue'
+import VersusCard from '../components/VersusCard.vue'
 import { getBoxScore } from '../lib/api.js'
-import { boxColumns, boxWinner, cell, didNotPlay, periodLabel } from '../lib/boxscore.js'
+import { boxColumns, boxWinner, cell, didNotPlay, periodLabel, teamStatGroups } from '../lib/boxscore.js'
 import { dayKey, dayLabel } from '../lib/dates.js'
 import { sideOrder } from '../lib/matchup.js'
 import { initials } from '../lib/scores.js'
 import { leagueName } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
+const route = useRoute()
 const router = useRouter()
+const view = computed(() => (route.query.tab === 'team' ? 'team' : 'players'))
+function setView(value) {
+  router.replace({ query: { ...route.query, tab: value === 'team' ? 'team' : undefined } })
+}
 
 const picked = ref(null) // the player whose popup is open
 const loading = ref(true)
@@ -49,6 +56,7 @@ const sides = computed(() => (box.value
   ? sideOrder(box.value.competition).map((side) => ({ side, ...box.value[side] })) : []))
 const won = computed(() => (box.value ? boxWinner(box.value) : null))
 const columns = computed(() => (box.value ? boxColumns(box.value) : []))
+const teamGroups = computed(() => (box.value ? teamStatGroups(box.value) : []))
 const day = computed(() => (box.value ? dayKey(new Date(box.value.start_time)) : null))
 
 const PHASES = { regular_season: null, play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
@@ -105,6 +113,20 @@ const teamLink = (team) => ({ name: 'team', params: { id: team.id },
         </table>
       </header>
 
+      <nav class="tabs" aria-label="Game">
+        <button type="button" :class="{ active: view === 'players' }" @click="setView('players')">Box score</button>
+        <button type="button" :class="{ active: view === 'team' }" @click="setView('team')">Team stats</button>
+      </nav>
+
+      <template v-if="view === 'team'">
+        <p v-if="!teamGroups.length" class="card note muted">This game has no team stats beyond the score.</p>
+        <div class="team-grid">
+          <VersusCard v-for="g in teamGroups" :key="g.title" :title="g.title" :teams="sides.map((s) => s.team)"
+                      :keys="sides.map((s) => s.side)" :groups="[{ rows: g.rows }]" />
+        </div>
+      </template>
+
+      <template v-else>
       <section v-for="s in sides" :key="s.side" class="card team">
         <h2>
           <TeamBadge :team="s.team" :size="26" />
@@ -144,6 +166,7 @@ const teamLink = (team) => ({ name: 'team', params: { id: team.id },
           </table>
         </div>
       </section>
+      </template>
 
       <p v-if="box.referees.length" class="refs muted">Referees: {{ box.referees.join(', ') }}</p>
       <PlayerGamePopup v-if="picked" :game-id="id" :player="picked" @close="picked = null" />
@@ -181,6 +204,15 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); cursor: default; }
 .qteam { text-align: left; font-weight: 600; }
 .strong { font-weight: 700; }
 
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs button {
+  padding: 7px 16px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); cursor: pointer; font-size: 14px;
+}
+.tabs button:hover { border-color: var(--accent); }
+.tabs button.active { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
+.team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .team-grid { grid-template-columns: 1fr; } }
 .team { padding: 14px 0 6px; overflow: hidden; }
 .tlink { color: inherit; text-decoration: none; }
 .tlink:hover, .tlink:focus-visible { color: var(--accent); text-decoration: underline; }

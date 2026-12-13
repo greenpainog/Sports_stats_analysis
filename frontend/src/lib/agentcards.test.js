@@ -29,7 +29,7 @@ describe('cards under the agent answer', () => {
     expect(card.title).toBe('2026-27 · per game')
     expect(card.teams.map((t) => t.image)).toEqual(['k.png', 'a.png'])
     expect(card.captions).toEqual(['Home · 4 games', 'Away · 4 games'])
-    expect(card.groups.map((g) => g.title)).toEqual(['Scoring', 'Shooting', 'Ball control', 'Overall'])
+    expect(card.groups.map((g) => g.title)).toEqual(['Scoring and shooting', 'Ball control', 'Overall'])
     const rows = Object.fromEntries(card.groups.flatMap((g) => g.rows).map((r) => [r.stat, r]))
     expect(rows.points).toMatchObject({ label: 'Points', a: { value: '75.2' }, b: { value: '80.2' }, better: 'b' })
     expect(rows.turnovers.better).toBe('a') // fewer is better
