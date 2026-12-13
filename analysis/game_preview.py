@@ -9,7 +9,8 @@ cut down to what the preview shows:
 - its row in the regular-season table;
 - every game it played this season in any league (a club in the Euroleague and the
   Greek league has both), for the History tab and the "last 5";
-- per-game stats with league ranks (1 = best) and what opponents did against it, over
+- per-game stats with league ranks (1 = best), every advanced stat (analysis/advanced.py)
+  included, and what opponents did against it, over
   all its games and over its home games and away games only (each ranked among every
   team's games at that venue);
 - season leaders: the best per-game points, rebounds, assists and PIR among
@@ -27,7 +28,7 @@ from datetime import datetime, timezone
 from analysis.injuries import team_injuries
 from analysis.players import LOG_STATS, GameLogRow, averages
 from analysis.stat_query import COMPETITIONS, QueryError
-from analysis.teams import LEAGUE, _team_stats, team_page
+from analysis.teams import ALL_ADVANCED_STATS, LEAGUE, _team_stats, team_page
 from database.db import get_connection
 
 LEADER_STATS = ("points", "total_rebounds", "assists", "pir")
@@ -295,7 +296,8 @@ def game_preview(competition, source_game_id, now=None):
     preview.home.injuries, preview.away.injuries = injuries[home_id], injuries[away_id]
     for side in (preview.home, preview.away):
         side.season_games = season_games[side.team_id]
-        side.venue_stats = {venue: _team_stats(side.team_id, competition, season, venue)[1]
+        side.stats = _team_stats(side.team_id, competition, season, None, ALL_ADVANCED_STATS)[1]
+        side.venue_stats = {venue: _team_stats(side.team_id, competition, season, venue, ALL_ADVANCED_STATS)[1]
                             for venue in ("home", "away")}
     preview.team_names = names
     return preview

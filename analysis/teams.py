@@ -18,6 +18,7 @@ when the club plays there, else the league where it played most).
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
+from analysis.advanced import ADVANCED_TEAM_STATS
 from analysis.players import BIO_COLUMNS, GameLogRow, averages, _age
 from analysis.rankings import team_rankings
 from analysis.standings import standings as league_standings
@@ -35,6 +36,10 @@ BOX_STATS = ("points", "fastbreak_points", "paint_points", "second_chance_points
              "pir")
 ADVANCED_STATS = ("pace", "off_rating", "def_rating", "net_rating", "efg_pct", "ts_pct", "ft_rate", "tov_pct",
                   "oreb_pct", "dreb_pct", "ast_to")
+# Every advanced stat (the game preview's Advanced tab), and those whose opponents' number is
+# worth showing too (opponents' eFG% is the defence's eFG%; their pace or rating says nothing new).
+ALL_ADVANCED_STATS = tuple(ADVANCED_TEAM_STATS)
+OPPONENT_ADVANCED = {"efg_pct", "ts_pct", "ft_rate", "fg3a_rate", "ast_pct"}
 # Where less is better for the team's own number; for what opponents did, less is better except these.
 OWN_LOWER_IS_BETTER = {"turnovers", "fouls_committed", "blocks_against", "tov_pct", "def_rating"}
 OPPONENT_HIGHER_IS_BETTER = {"turnovers", "fouls_committed", "blocks_against"}
@@ -155,11 +160,12 @@ def _ranked(rows, stat, team_id, lower_is_better):
     return mine, better + 1
 
 
-def _team_stats(team_id, competition, season, venue=None):
+def _team_stats(team_id, competition, season, venue=None, advanced=ADVANCED_STATS):
     """(teams ranked, [StatLine]) or (0, []) when the league has no played games that season.
 
     venue: 'home' or 'away' for the team's games there only, ranked among every team's
     games at that venue; None for all its games.
+    advanced: the advanced stats to add after the box-score ones (ALL_ADVANCED_STATS for all).
     """
     try:
         own = team_rankings(season=season, competition=competition, venue=venue)
@@ -169,12 +175,12 @@ def _team_stats(team_id, competition, season, venue=None):
     if own.row(team_id) is None:
         return len(own.teams), []
     lines = []
-    for stat in (*BOX_STATS, *ADVANCED_STATS):
+    for stat in (*BOX_STATS, *advanced):
         if stat not in own.stats:
             continue  # not recorded in this league
         value, rank = _ranked(own.teams, stat, team_id, stat in OWN_LOWER_IS_BETTER)
         line = StatLine(stat, value, rank)
-        if stat in BOX_STATS and stat in allowed.stats:
+        if (stat in BOX_STATS or stat in OPPONENT_ADVANCED) and stat in allowed.stats:
             line.opponent, line.opponent_rank = _ranked(allowed.teams, stat, team_id,
                                                         stat not in OPPONENT_HIGHER_IS_BETTER)
         lines.append(line)
