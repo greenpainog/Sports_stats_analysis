@@ -97,8 +97,10 @@ export function tableRows(team) {
       const range = m.low != null ? ` (80%: ${m.low}–${m.high})` : ''
       const season = m.season_average != null ? ` · season ${one(m.season_average)}` : ' · no games this season'
       const everyone = m.everyone_mean != null ? ` · ${one(m.everyone_mean)} if everyone played` : ''
+      const defence = m.without_opponent != null ? ` · ${one(m.without_opponent)} without the opponent's defence` : ''
       cells[c.key] = {
-        text: one(m.mean), dir: direction(m), title: `${m.label}: projection ${one(m.mean)}${range}${season}${everyone}`,
+        text: one(m.mean), dir: direction(m),
+        title: `${m.label}: projection ${one(m.mean)}${range}${season}${everyone}${defence}`,
       }
     }
     const moved = p.everyone_minutes != null ? p.minutes - p.everyone_minutes : null
@@ -108,6 +110,25 @@ export function tableRows(team) {
       movedTitle: moved != null ? `${one(p.everyone_minutes)} minutes if everyone played` : '',
     }
   })
+}
+
+// What an opponent allows: changes this big (in %) or bigger are shown, the biggest first.
+export const ALLOWS_FROM = 3
+export const ALLOWS_SHOWN = 4
+
+/**
+ * The notable parts of a team's `opponent_allows` ({ games, items: [{ position, label, change }] }):
+ * [{ text: 'guards +17% 3-pointers made', dir: 'up' }], biggest changes first; [] when nothing stands out.
+ */
+export function allowsChips(allows) {
+  return (allows?.items ?? [])
+    .filter((a) => Math.abs(a.change) >= ALLOWS_FROM)
+    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change) || a.position.localeCompare(b.position))
+    .slice(0, ALLOWS_SHOWN)
+    .map((a) => ({
+      text: `${a.position.toLowerCase()}s ${a.change > 0 ? '+' : '−'}${Math.round(Math.abs(a.change))}% ${a.label.toLowerCase()}`,
+      dir: a.change > 0 ? 'up' : 'down',
+    }))
 }
 
 /** The "out" query value after marking a player out (in = false) or back in (in = true): ids joined by commas. */
