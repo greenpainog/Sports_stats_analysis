@@ -160,9 +160,10 @@ export async function getProjection(competition, sourceGameId, lines = {}, signa
  * the games before tip-off, and where the stats lean against each player's season average.
  * Returns { picks }, { picks: null } when there is no such game, or { error }.
  */
-export async function getPlayerPicks(competition, sourceGameId, signal) {
+export async function getPlayerPicks(competition, sourceGameId, signal, out = null) {
   const path = `/previews/${encodeURIComponent(competition)}/${encodeURIComponent(sourceGameId)}/players`
-  const { status, data } = await get(path, {}, signal)
+  // out: "what if he's out", the missing players' ids ('' for nobody); null keeps the injury report's.
+  const { status, data } = await get(path, out == null ? {} : { out }, signal)
   if (status === 404) return { picks: null }
   if (status !== 200 || !data?.home) return { error: failure(status, data) }
   return { picks: data }
