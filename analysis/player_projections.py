@@ -85,6 +85,18 @@ CHANCE_SHRINK = {
     "turnovers": 1.0, "pra": 0.8, "points_rebounds": 0.8, "points_assists": 0.75, "rebounds_assists": 0.95,
 }
 
+# Picks (the page's "where the stats lean", analysis/game_player_picks.py), judged at the half point next to his
+# season average (every league), near where a bookmaker usually sets his line. A pick needs the projection to move
+# PICK_MIN_MOVE spreads from that average its way (else it's only the curve's shape: "under 1.5 threes" for a 1.04
+# shooter) and PICK_FROM or more. On the backtest (--tune seasons 2024-26, test 2026-27) those came in 66.8% and
+# 67.8%, where the model said 65.5% and 65.7%.
+PICK_MARKETS = ("points", "rebounds", "assists", "threes", "pra", "points_rebounds", "points_assists",
+                "rebounds_assists")
+PICK_FROM = 0.60
+PICK_MIN_MOVE = 0.2
+PICK_MIN_LINE = 1.5  # an "under 0.5" is too obvious to price
+PICK_MIN_MINUTES = 15  # projected
+
 
 @dataclass(frozen=True)
 class PlayerSettings:
@@ -207,6 +219,30 @@ class PlayerProjection:
         if variance is None:
             return None
         return tuple(quantile(self.means[market], variance, share) for share in RANGE)
+
+
+def season_average_pick(projection, market, average, shrink=None):
+    """(side, line, chance) when the stats back a side of the line next to his season average, else None.
+
+    The line is the half point next to the average (2.5 for 2.3); an average of exactly n is judged at
+    over n + 0.5 and under n - 0.5 (n itself would be a push). The side is the way the projection moved."""
+    variance = projection.variances.get(market)
+    if variance is None or average is None or projection.minutes < PICK_MIN_MINUTES:
+        return None
+    move = (projection.means[market] - average) / math.sqrt(max(variance, 1e-9))
+    if abs(move) < PICK_MIN_MOVE:
+        return None
+    whole = abs(average - round(average)) < 1e-9
+    if move > 0:
+        line = round(average) + 0.5 if whole else math.floor(average) + 0.5
+        side = "over"
+    else:
+        line = round(average) - 0.5 if whole else math.floor(average) + 0.5
+        side = "under"
+    chance = projection.chance(market, line, side, shrink)
+    if line < PICK_MIN_LINE or chance < PICK_FROM:
+        return None
+    return side, line, chance
 
 
 class _Misses:

@@ -4,10 +4,11 @@ import math
 import pytest
 
 import database.db as db
-from analysis.player_projections import (CHANCE_SHRINK, COUNTED, PlayerLine, PlayerModel, PlayerProjection,
+from analysis.game_player_picks import game_player_picks
+from analysis.player_projections import (CHANCE_SHRINK, COUNTED, PICK_FROM, PlayerLine, PlayerModel, PlayerProjection,
                                          PlayerSettings, _Misses, chance_over, load_player_lines, market_value, quantile,
-                                         roster, walk_players)
-from analysis.projections import load_all_games
+                                         roster, season_average_pick, walk_players)
+from analysis.projections import clear_cache, load_all_games
 from database.repositories import save_game_bundle
 from database.schema import create_tables
 
@@ -45,6 +46,29 @@ def test_chances_are_pulled_toward_even_where_the_backtest_said_so():
     assert projection.chance("points", 0.5, side="under") == pytest.approx(1 - pulled)
     assert projection.chance("threes", 0.5) == pytest.approx(0.5 + CHANCE_SHRINK["threes"] * 0.25)
     assert projection.range("points") == (0, 5)  # P(X <= 4) = 0.89, P(X <= 5) = 0.94
+
+
+def _projection(mean, variance, minutes=25):
+    return PlayerProjection(7, 1, "euroleague", "2026-27", None, minutes, 5, 80, 40, 10, 10,
+                            means={"rebounds": mean}, variances={"rebounds": variance})
+
+
+def test_picks_need_a_real_move_from_his_season_average():
+    # No variance wider than the Poisson: rebounds curve with mean 6.0, variance 6.0 (shrink 0.95).
+    side, line, chance = season_average_pick(_projection(6.0, 6.0), "rebounds", 4.3)
+    assert (side, line) == ("over", 4.5)  # the half point next to 4.3
+    assert chance == pytest.approx(0.5 + CHANCE_SHRINK["rebounds"] * (chance_over(6.0, 6.0, 4.5) - 0.5))
+    # Under: an average of exactly 7 is judged at under 6.5 (7 itself would be a push).
+    side, line, _ = season_average_pick(_projection(5.0, 5.0), "rebounds", 7.0)
+    assert (side, line) == ("under", 6.5)
+    # A projection close to his average is no pick, however the curve's shape tilts the half point.
+    assert season_average_pick(_projection(1.1, 1.1), "rebounds", 1.04) is None
+    # Nor a side under PICK_FROM, a 0.5 line, too few minutes or an unknown spread.
+    assert season_average_pick(_projection(4.6, 30.0), "rebounds", 4.3) is None
+    assert PICK_FROM == 0.6
+    assert season_average_pick(_projection(0.1, 0.1), "rebounds", 0.6) is None
+    assert season_average_pick(_projection(6.0, 6.0, minutes=10), "rebounds", 4.3) is None
+    assert season_average_pick(_projection(6.0, None), "rebounds", 4.3) is None
 
 
 def test_markets_are_sums():
@@ -178,6 +202,24 @@ def test_the_walk_projects_from_earlier_games_only(league):
     ace_third = next(p for day, player, p in seen if day == "2026-10-15" and player == league["Ace"])
     assert ace_third.games == 2 and ace_third.league_games == 2
     assert 20 < ace_third.minutes < 30
+
+
+def test_game_player_picks(league):
+    clear_cache()
+    found = game_player_picks("euroleague", "E3")  # Beta (Mover) at home to Alpha (Ace)
+    assert found.names == {league["Beta"]: "Beta", league["Alpha"]: "Alpha"}
+    home = {row.name: row for row in found.players["home"]}
+    away = {row.name: row for row in found.players["away"]}
+    # Mover still counts as Alpha's: before this game his latest one was for them (a signing shows after his first game).
+    assert sorted(home) == ["Bo"] and sorted(away) == ["Ace", "Mover"]
+    ace = {m.market: m for m in away["Ace"].markets}
+    # His two earlier games, latest first: 4 and 6 two-pointers, so 8 and 12 points.
+    assert ace["points"].last_games == [8, 12] and ace["points"].season_average == 10
+    assert ace["points"].versus == [8, 12]  # both against Beta
+    assert away["Ace"].games == 2 and away["Ace"].note == "Only 2 games this season: a rough guess."
+    assert away["Ace"].injury is None
+    assert found.picks == []  # too few games, and no spread yet in a three-game league
+    assert game_player_picks("euroleague", "NOPE") is None
 
 
 def test_roster_leaves_out_players_who_moved(league):

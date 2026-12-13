@@ -1259,7 +1259,8 @@ class GameProjectionResponse(BaseModel):
     possessions: float = Field(description="Expected possessions in the game.")
     periods: list[ProjectedPeriod]
     suggestions: list[ProjectionSuggestion] = Field(description=(
-        "For each market the boldest line the model gives 75% or more, with its reasons. Not value bets."))
+        "For each market the boldest line the model gives 75% or more, with its reasons. Not value bets (the "
+        "page no longer shows them: it judges the bookmaker's own lines)."))
     line_checks: list[LineCheckResponse] = Field(description=(
         "A bookmaker's lines (the handicap and total query parameters): each side's chance by the model."))
     factors: dict[str, list[str]] = Field(description=(
@@ -1275,6 +1276,70 @@ class GameProjectionResponse(BaseModel):
     track_record: Optional[dict] = Field(description=(
         "The backtest of this league's newest season (eval/backtest_projections.py): average misses next to "
         "a season-average baseline, winners right, and how often the 75% lines hit. Null until it is run."))
+
+
+class PlayerMarketLine(BaseModel):
+    market: str = Field(examples=["points", "pra"])
+    label: str = Field(examples=["Points + rebounds + assists"])
+    mean: float = Field(description="The projected number.")
+    low: Optional[int] = Field(description="80% range (10th percentile); null before the league has enough misses.")
+    high: Optional[int]
+    variance: Optional[float] = Field(description=(
+        "The count curve's spread: with the mean (a negative binomial, Poisson when not wider) it gives the chance "
+        "of any line. Null before the league has enough past misses."))
+    shrink: float = Field(description="A chance from the curve is pulled toward 50-50: 0.5 + shrink x (chance - 0.5).")
+    season_average: Optional[float] = Field(description="This season before tip-off, every league.")
+    last_games: list[float] = Field(description="His last 5 games, latest first.")
+    versus: list[float] = Field(description="His games against this opponent this season, latest first.")
+
+
+class PlayerPicksRow(BaseModel):
+    player: Named
+    position: Optional[str]
+    minutes: float = Field(description="Projected minutes.")
+    games: int = Field(description="His games this season before tip-off, every league.")
+    league_games: int = Field(description="His earlier games in this league (every season).")
+    season_minutes: Optional[float]
+    note: Optional[str] = Field(description="A warning: no games or few games this season.")
+    markets: list[PlayerMarketLine]
+    injury: Optional[str] = Field(None, description=(
+        "His status on the latest injury report (per Basketnews), for a game not yet played: out, doubtful, "
+        "questionable, probable, available or listed."))
+
+
+class PlayerPicksTeam(BaseModel):
+    team: Named
+    players: list[PlayerPicksRow] = Field(description="Who played for the team this season and is still with it, "
+                                                      "most projected minutes first.")
+
+
+class PlayerPickResponse(BaseModel):
+    player: Named
+    side_key: Literal["home", "away"]
+    market: str
+    side: Literal["over", "under"]
+    line: float = Field(description="The half point next to his season average.")
+    text: str = Field(examples=["Cory Joseph: Over 3.5 rebounds + assists"])
+    probability: float = Field(description="The model's chance, 0-1.")
+    mean: float
+    reasons: list[str]
+
+
+class GamePlayerPicksResponse(BaseModel):
+    competition: str
+    season: str
+    source_game_id: str
+    start_time: str
+    possessions: Optional[float] = Field(description="The team model's expected possessions (each team).")
+    home: PlayerPicksTeam
+    away: PlayerPicksTeam
+    picks: list[PlayerPickResponse] = Field(description=(
+        "Where the stats lean against a player's season average (near where a bookmaker sets his line), strongest "
+        "first. Suggestions, not value bets."))
+    method: list[str]
+    track_record: Optional[dict] = Field(description=(
+        "How these picks did in the league's newest season of the backtest (eval/backtest_player_projections.py). "
+        "Null until it is run."))
 
 
 class InjuryReportRequest(BaseModel):

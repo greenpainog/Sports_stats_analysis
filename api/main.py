@@ -91,6 +91,11 @@ from api.models import (
     GamePeriodLine,
     GamePreviewResponse,
     GameProjectionResponse,
+    GamePlayerPicksResponse,
+    PlayerMarketLine,
+    PlayerPickResponse,
+    PlayerPicksRow,
+    PlayerPicksTeam,
     LineCheckResponse,
     OddsPageRequest,
     OddsPageResponse,
@@ -126,7 +131,9 @@ from api.models import (
 from analysis.absences import without_player
 from analysis.boxscore import box_score
 from analysis.game_preview import game_preview
+from analysis.game_player_picks import game_player_picks
 from analysis.game_projection import game_projection
+from analysis.player_projections import player_model_before
 from analysis.projections import cached_models_before
 from analysis.injuries import SOURCE_NAMES, clear_team, store_report
 from analysis.images import pictures
@@ -193,6 +200,7 @@ async def lifespan(app):
 def _warm_projections():
     try:
         cached_models_before("9999")  # after every played game: what any upcoming game uses
+        player_model_before("9999")  # ... and the player picks
     except Exception:  # noqa: BLE001 - only a head start; the page computes it itself if this fails
         pass
 
@@ -649,6 +657,49 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
                                 source_url=o.source_url, lines=[PricedLineResponse(**vars(line)) for line in lines])
                 for o, lines in found.offers],
         factors=found.factors, context=found.context, method=found.method, track_record=found.track_record)
+
+
+@app.get(
+    "/previews/{competition}/{source_game_id}/players",
+    response_model=GamePlayerPicksResponse,
+    responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"},
+               400: {"model": ErrorResponse, "description": "No earlier games to project from"}},
+)
+def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str):
+    """Both rosters' projected lines for one game, and where the stats lean against each player's season average.
+
+    Made from the games before tip-off only. Each market comes with its mean and spread, so the page can give
+    both sides' chances for any bookmaker's line. Not in the model yet: absences and the opponent's defence.
+    """
+    try:
+        found = game_player_picks(competition, source_game_id)
+    except QueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No {competition} game with id {source_game_id}.")
+    player_ids = [row.player_id for rows in found.players.values() for row in rows]
+    images = pictures(team_ids=[found.home_id, found.away_id], player_ids=player_ids)
+
+    def named(player_id, name):
+        return Named(id=player_id, name=name, image=images.player(player_id))
+
+    def side(key):
+        tid = found.home_id if key == "home" else found.away_id
+        return PlayerPicksTeam(
+            team=Named(id=tid, name=found.names[tid], image=images.team(tid)),
+            players=[PlayerPicksRow(player=named(r.player_id, r.name), position=r.position, minutes=r.minutes,
+                                    games=r.games, league_games=r.league_games, season_minutes=r.season_minutes,
+                                    note=r.note, markets=[PlayerMarketLine(**vars(m)) for m in r.markets],
+                                    injury=r.injury)
+                     for r in found.players[key]])
+
+    return GamePlayerPicksResponse(
+        competition=competition, season=found.season, source_game_id=source_game_id, start_time=found.start_time,
+        possessions=found.possessions, home=side("home"), away=side("away"),
+        picks=[PlayerPickResponse(player=named(p.player_id, p.name), side_key=p.side_key, market=p.market,
+                                  side=p.side, line=p.line, text=p.text, probability=p.probability, mean=p.mean,
+                                  reasons=p.reasons) for p in found.picks],
+        method=found.method, track_record=found.track_record)
 
 
 @app.post("/odds/page", response_model=OddsPageResponse,
