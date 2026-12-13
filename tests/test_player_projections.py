@@ -5,9 +5,10 @@ import pytest
 
 import database.db as db
 from analysis.game_player_picks import game_player_picks
-from analysis.player_projections import (CHANCE_SHRINK, COUNTED, PICK_FROM, PlayerLine, PlayerModel, PlayerProjection,
-                                         PlayerSettings, _Misses, chance_over, load_player_lines, market_value, quantile,
+from analysis.player_projections import (CHANCE_SHRINK, COUNTED, DEFAULT_SETTINGS, MAX_MINUTES, PICK_FROM, PlayerLine,
+                                         PlayerModel, PlayerProjection, PlayerSettings, _Misses, chance_over, load_player_lines, market_value, quantile,
                                          roster, season_average_pick, walk_players)
+from analysis import player_projections
 from analysis.projections import clear_cache, load_all_games
 from database.repositories import save_game_bundle
 from database.schema import create_tables
@@ -136,6 +137,73 @@ def test_newcomer_gets_the_league_average_for_his_position():
     assert PlayerModel(FLAT).project(9, 1, "euroleague", "2026-27", 80) is None  # nothing known at all
 
 
+def _shooter(game_id, player_id, minutes, made, attempted, team_id=1):
+    line = _line(game_id, minutes, team_id=team_id, player_id=player_id, fg2_made=made)
+    line.counts["fg2_attempted"] = attempted
+    return line
+
+
+# Absences at full strength, so the hand-worked numbers show the mechanics (the defaults hand out less).
+FULL_ABSENCES = PlayerSettings(**{**FLAT.__dict__, "absence_minutes": 1, "absence_rates": 1})
+
+
+def _team_without_its_guard(settings=FULL_ABSENCES):
+    """Two games of team 1: guard 1 (30 min, 6/12), guard 2 (10 min, 1/2), forward 3 (30 min, 4/8)."""
+    model = PlayerModel(settings)
+    model.positions = {1: "Guard", 2: "Guard", 3: "Forward"}
+    for game_id in (1, 2):
+        for player_id, minutes, made, attempted in ((1, 30, 6, 12), (2, 10, 1, 2), (3, 30, 4, 8)):
+            model.add(_shooter(game_id, player_id, minutes, made, attempted), "euroleague", "2026-27")
+        model.add_team_game(1, "euroleague", "2026-27", [1, 2, 3])
+    return model
+
+
+def test_a_missing_regular_leaves_his_minutes_and_shots(monkeypatch):
+    monkeypatch.setattr(player_projections, "SAME_POSITION", 2.0)
+    model = _team_without_its_guard()
+    projections, (absence,) = model.project_team(1, "euroleague", "2026-27", [2, 3], [1], 80)
+    assert (absence.presence, absence.minutes, absence.missing) == pytest.approx((1, 30, 30))
+    guard, forward = projections[2], projections[3]
+    # His 30 minutes, by weight position x minutes x room left under 38: guard 2 x 10 x 28 = 560, forward
+    # 1 x 30 x 8 = 240. The guard gets 21; the forward's 9 stop at 38.
+    assert (guard.minutes, forward.minutes) == (pytest.approx(31), pytest.approx(38))
+    assert guard.absence["minutes"] == pytest.approx(21) and guard.absence["absent"] == [1]
+    # His 12 attempts: the extra minutes cover 4.2 + 2.13 at their own rates, the rest goes to both in
+    # proportion, so the team still takes its 22 and nobody's percentage moves.
+    assert guard.means["twos_attempted"] + forward.means["twos_attempted"] == pytest.approx(22)
+    assert guard.means["twos"] / guard.means["twos_attempted"] == pytest.approx(0.5)
+    assert forward.means["twos"] / forward.means["twos_attempted"] == pytest.approx(0.5)
+    assert guard.absence["factors"]["fg2_attempted"] == pytest.approx(1 + (12 - 4.2 - 32 / 15) / (6.2 + 152 / 15))
+
+    # Knobs at 0: as if everyone played; nobody missing: plain projections.
+    off = _team_without_its_guard(PlayerSettings(**{**FLAT.__dict__, "absence_minutes": 0, "absence_rates": 0}))
+    still, _ = off.project_team(1, "euroleague", "2026-27", [2, 3], [1], 80)
+    assert still[3].means == pytest.approx(off.project(3, 1, "euroleague", "2026-27", 80).means)
+    plain, none = model.project_team(1, "euroleague", "2026-27", [2, 3], [], 80)
+    assert none == [] and plain[2].absence is None and plain[2].minutes == pytest.approx(10)
+
+
+def test_presence_says_how_much_of_an_absence_is_already_in_the_numbers():
+    model = _team_without_its_guard()
+    # Game 3 without him, and a bench player's 4 minutes.
+    for player_id, minutes, made, attempted in ((2, 31, 3, 6), (3, 38, 6, 12), (4, 4, 0, 1)):
+        model.add(_shooter(3, player_id, minutes, made, attempted), "euroleague", "2026-27")
+    model.add_team_game(1, "euroleague", "2026-27", [2, 3, 4])
+    assert model.presence(1, "euroleague", "2026-27", 1) == pytest.approx(2 / 3)
+    # Under MIN_PRESENCE the backtest doesn't count him as missing (he might be sitting by turns)...
+    assert model.missing_regulars(1, "euroleague", "2026-27", [2, 3, 4]) == []
+    model.team_games[(1, "euroleague", "2026-27")][1][1] += 1  # (as if he'd played one more)
+    assert model.missing_regulars(1, "euroleague", "2026-27", [2, 3, 4]) == [1]
+    model.team_games[(1, "euroleague", "2026-27")][1][1] -= 1
+    # ... but the report's out always counts: 2/3 of his 30, as a third is already in their minutes. The bench
+    # player is under REGULAR_MINUTES: not missed.
+    _, (absence,) = model.project_team(1, "euroleague", "2026-27", [2, 3], [1, 4], 80)
+    assert (absence.player_id, absence.missing) == (1, pytest.approx(20))
+    # Moving on isn't missing: his latest game was for another team.
+    model.add(_shooter(4, 1, 30, 6, 12, team_id=2), "euroleague", "2026-27")
+    assert model.missing_regulars(1, "euroleague", "2026-27", [2, 3, 4]) == []
+
+
 # --- the data, on a hand-made league ---------------------------------------------
 
 TEAM_BOX = {"points": 80, "fg2_attempted": 50, "fg3_attempted": 20, "offensive_rebounds": 10, "turnovers": 10,
@@ -219,7 +287,27 @@ def test_game_player_picks(league):
     assert away["Ace"].games == 2 and away["Ace"].note == "Only 2 games this season: a rough guess."
     assert away["Ace"].injury is None
     assert found.picks == []  # too few games, and no spread yet in a three-game league
+    assert found.out_from == "report" and found.missing == {"home": [], "away": []}
+    assert away["Mover"].everyone_minutes is None  # nobody missing: nothing moved
     assert game_player_picks("euroleague", "NOPE") is None
+
+
+def test_what_if_he_is_out(league):
+    clear_cache()
+    found = game_player_picks("euroleague", "E3", out=[league["Ace"]])
+    assert found.out_from == "page"
+    assert [row.name for row in found.players["away"]] == ["Mover"]
+    (ace,) = found.missing["away"]
+    # He played both of Alpha's games (presence 1): the model hands out its share of his minutes, all to Mover.
+    assert (ace.name, ace.note) == ("Ace", None)
+    assert ace.handed_out == pytest.approx(DEFAULT_SETTINGS.absence_minutes * ace.minutes, abs=0.1)
+    (mover,) = found.players["away"]
+    assert mover.minutes == pytest.approx(min(MAX_MINUTES, mover.everyone_minutes + ace.handed_out), abs=0.1)
+    points = next(m for m in mover.markets if m.market == "points")
+    assert points.everyone_mean < points.mean  # more minutes, more points at his own rate
+    nobody = game_player_picks("euroleague", "E3", out=[])
+    assert nobody.out_from == "page" and nobody.missing == {"home": [], "away": []}
+    assert sorted(row.name for row in nobody.players["away"]) == ["Ace", "Mover"]
 
 
 def test_roster_leaves_out_players_who_moved(league):

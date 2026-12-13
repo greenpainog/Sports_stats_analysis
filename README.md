@@ -461,6 +461,31 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   out), and tags it **underdog** when that's the team the bookmaker doesn't favour. Every other line
   opens below, both sides together. A "Check a line" box takes any bookmaker's handicap and total.
 
+## Player projections (suggestions)
+
+`GET /previews/{league}/{id}/players` gives both rosters' projected lines for a game (minutes, points,
+rebounds, assists, threes and the rest, and the combos like points + rebounds + assists), and
+**picks**: where the stats lean against a player's season average. On the game page: Projections →
+**Player picks** (`components/PlayerPicks.vue`), with a box for the bookmaker's own line in every market.
+
+- **Model** (`analysis/player_projections.py`): his minutes from his recent games x his output per
+  possession on the floor, at the pace the team model expects. Games in another league, an earlier
+  season or for another team count less, and the league average for his position is mixed in.
+- **Who's missing:** the latest injury report's out, or anyone you mark out ("What if… is out?",
+  `?out=` ids). A quarter of a missing regular's minutes go to his teammates, almost all at his
+  position; the less he has played lately, the less moves. Each number keeps what it would be if
+  everyone played. On earlier seasons, handing out all his minutes, or his shots on top, did worse:
+  whoever comes in for him is usually already on the roster with minutes of his own.
+- **Chances:** a count curve (negative binomial) whose spread is fitted to the model's past misses in
+  each league, pulled toward 50-50 where the backtest said so.
+- **Picks:** the side of the half point next to his season average (near where a bookmaker sets his
+  line) where the projection moved at least 0.2 of its spread, at 60% or more. Players the report
+  lists as out or doubtful get none.
+- **Backtest** (`python -m eval.backtest_player_projections`, `--tune` to re-pick the settings on the
+  older seasons): every player-game projected from the games before it. On 2026-27 the picks came in
+  68.7% of the time (5,354 picks) where the model said 65.7%; the newest season's record comes with
+  every game (`track_record`).
+
 ## Bookmakers' odds (on your PC only)
 
 Stoiximan and bet365 block scripts (403), so GreenStats never fetches a bookmaker. You open a
