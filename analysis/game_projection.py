@@ -5,6 +5,11 @@
 Joins analysis/projections (the numbers) and analysis/edges (the reasons). The
 model sees only games that started before this one, so a played game shows what
 the model would have said that day.
+
+Who's missing: as on the Player picks (analysis/game_player_picks.who_is_missing),
+the latest injury report's "out" for a game not yet played, or the page's "what if
+he's out". The player model says how much each one counts (his projected points
+and presence), and analysis/projections.with_absences moves the scores.
 """
 import json
 from dataclasses import dataclass, field
@@ -12,10 +17,12 @@ from pathlib import Path
 
 from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_factors import game_factors
+from analysis.game_player_picks import who_is_missing
 from analysis.game_preview import _find_game, _meetings
 from analysis.odds import offers_for, price_lines
-from analysis.projections import (CONFIDENCE, PERIOD_NAMES, SHORT_REST_HOURS, TOTAL_CORRECTION_GAMES, cached_models_before,
-                                  suggest)
+from analysis.player_projections import REGULAR_MINUTES, game_player_projections
+from analysis.projections import (CONFIDENCE, PERIOD_NAMES, SHORT_REST_HOURS, TOTAL_CORRECTION_GAMES, absence_value,
+                                  cached_models_before, suggest, with_absences)
 from analysis.rankings import team_rankings
 from analysis.stat_query import COMPETITIONS, QueryError
 from database.db import get_connection
@@ -51,6 +58,21 @@ class Suggestion:
 
 
 @dataclass
+class Missing:
+    """A player missing the game, and what the team projection makes of him."""
+
+    player_id: int
+    name: str
+    status: str | None  # on the latest injury report
+    points: float | None  # his projected points if he played (None: the model doesn't count him)
+    presence: float | None  # the share of the team's recent games here he played
+    value: float  # his points above absence_from x his presence: what moves the scores (0: nothing)
+    note: str | None  # why nothing moves for him
+    own: float = 0.0  # points his absence adds to his team's score (0 or less)
+    opponent: float = 0.0  # ... and to the opponent's (0 or more)
+
+
+@dataclass
 class GameProjection:
     competition: str
     season: str
@@ -68,6 +90,8 @@ class GameProjection:
     line_checks: list = field(default_factory=list)  # LineCheck for lines the caller gave
     offers: list = field(default_factory=list)  # (Offer, [PricedLine]) per bookmaker with stored odds
     factors: dict = field(default_factory=dict)  # 'home'/'away' -> sentences (analysis/game_factors.py)
+    missing: dict = field(default_factory=dict)  # 'home'/'away' -> [Missing]
+    out_from: str = "report"  # who said who's missing: 'report' (the injury report) or 'page' ("what if")
 
 
 def _method(projection):
@@ -92,10 +116,91 @@ def _method(projection):
          f"league's average total miss over its last {TOTAL_CORRECTION_GAMES} games is added "
          f"({projection.total_shift:+.1f} points here). In the backtest this evened out Overs and Unders."
          if s.total_correction else "Totals come from the ratings alone."),
+        _absence_method(s),
         "Halves and quarters use the league's share of points in them.",
         "Each side of a bookmaker's line gets its chance from how far off the model was in the league's earlier "
         "games.",
     ]
+
+
+def _absence_method(s):
+    return (f"Missing players: before tip-off, those the latest injury report (per Basketnews) lists as out, or "
+            f"your what-if on Player picks. Each one's projected points above {s.absence_from:g}, times how often he "
+            f"played lately, count: his team scores {s.absence_own:g} x that less and the opponent "
+            f"{s.absence_opponent:g} x it more. In the backtest only top scorers' absences moved the scores; the "
+            "others' minutes went to teammates who scored about as much. After weeks out, the ratings already "
+            "show most of it. A small effect so far: on 2024-26's 177 games with a top scorer out (where the "
+            "weights were picked) the margin missed by 10.6 points instead of 10.75; on 2026-27's 33, by 10.1 "
+            "either way (better in the Euroleague, worse in the EuroCup and GBL), the total by 16.1 instead of 16.4.")
+
+
+def _missing(team, injuries, team_id, absent, settings):
+    """[Missing] of one team: its roster's missing, those who move the scores most first, then anyone the report
+    lists as out who hasn't played for the team this season."""
+    rows = []
+    for player_id, name, absence in team.missing:
+        status = injuries[player_id].status if player_id in injuries else None
+        if absence is None:
+            rows.append(Missing(player_id, name, status, None, None, 0.0,
+                                f"Under {REGULAR_MINUTES} projected minutes, or no games here lately: "
+                                "the scores don't move for him."))
+            continue
+        value = absence_value([absence], settings)
+        own, opponent = round(-settings.absence_own * value, 1), round(settings.absence_opponent * value, 1)
+        if value <= 0:
+            note = (f"{absence.points:.1f} points projected, under {settings.absence_from:g}: the scores don't move "
+                    "(in the backtest, teammates covered such absences).")
+        elif own == 0:
+            note = (f"{absence.points:.1f} points projected, just over {settings.absence_from:g}"
+                    + (f", and he played {absence.presence:.0%} of the team's recent games" if absence.presence < 0.95
+                       else "") + ": under 0.1 points either way.")
+        else:
+            note = None
+        rows.append(Missing(player_id, name, status, round(absence.points, 1), round(absence.presence, 2),
+                            round(value, 2), note, own + 0.0, opponent + 0.0))
+    rows.sort(key=lambda m: (m.own, -(m.points or 0), m.name))
+    listed = {m.player_id for m in rows}
+    for player_id, injury in sorted(injuries.items(), key=lambda item: item[1].name):
+        if injury.team_id == team_id and player_id in absent and player_id not in listed:
+            rows.append(Missing(player_id, injury.name, injury.status, None, None, 0.0,
+                                "No games for them this season: nothing to take off."))
+    return rows
+
+
+def absence_shifts(projection, period="game"):
+    """{'home', 'away'}: the points the missing players add to each team's score in `period` (0 when nobody)."""
+    share = 1 if period == "game" else projection.league.shares.get(period, 0)
+    shift = {"home": 0.0, "away": 0.0}
+    for side, team in projection.absences.items():
+        shift[side] += team.own * share
+        shift["away" if side == "home" else "home"] += team.opponent * share
+    return shift
+
+
+def _absence_reason(line, projection, names, missing):
+    """One sentence on what the missing players do to this line's number, or None when they move it by less than
+    0.05 points."""
+    shift = absence_shifts(projection, line.period)
+    if line.kind == "total":
+        moved, what = shift["home"] + shift["away"], "the total"
+    elif line.kind == "team_total":
+        team = line.side.split("_")[0]
+        moved, what = shift[team], f"{names[team]}'s points"
+    else:
+        other = "away" if line.side == "home" else "home"
+        moved, what = shift[line.side] - shift[other], f"{names[line.side]}'s margin"
+    if abs(moved) < 0.05:
+        return None
+    who = []
+    for side in ("home", "away"):
+        parts = [f"{m.name} ({m.points:.1f} points projected"
+                 + (f"; he played {m.presence:.0%} of its recent games" if m.presence < 0.95 else "") + ")"
+                 for m in missing.get(side, []) if m.value > 0]
+        if parts:
+            who.append(f"{names[side]} without {', '.join(parts)}")
+    before = line.mean - moved
+    before = f"{before:.1f}" if line.kind in ("total", "team_total") else f"{before:+.1f}"
+    return f"Missing: {'; '.join(who)}. That moves {what} by {moved:+.1f} ({before} without the absences)."
 
 
 def _track_record(competition):
@@ -199,7 +304,7 @@ def _form_reason(projection, names):
             f"(ratings alone: {names['home']} {projection.base_margin:+.1f}).")
 
 
-def _reasons(line, projection, edges, names):
+def _reasons(line, projection, edges, names, missing=None):
     reasons = []
     period_stat = PERIOD_STATS.get(line.period)
     relevant = SCORING | ({period_stat} if period_stat else set())
@@ -233,6 +338,9 @@ def _reasons(line, projection, edges, names):
         if form:
             reasons.append(form)
         reasons += picked(side, True, 2) + picked(other, False, 2)
+    absent = _absence_reason(line, projection, names, missing or {})
+    if absent:
+        reasons.insert(1, absent)
     if line.period != "game":
         share = projection.league.shares.get(line.period)
         if share:
@@ -240,11 +348,13 @@ def _reasons(line, projection, edges, names):
     return reasons
 
 
-def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap=None, total=None):
+def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap=None, total=None, out=None):
     """The GameProjection, or None when the league has no game with that id.
 
     handicap: a bookmaker's line for the home team (+6.5 = the home team gets 6.5 points);
     total: a bookmaker's total. Each comes back as a LineCheck with both sides' chances.
+    out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
+    injury report lists as out (nobody for a game already played).
     Raises QueryError when the model has no earlier games to go on.
     """
     if competition not in COMPETITIONS:
@@ -256,6 +366,7 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
             return None
         rows = conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)", (game["home_id"], game["away_id"]))
         team_names = dict(rows.fetchall())
+        injuries, absent, out_from = who_is_missing(conn, game, out)
     finally:
         conn.close()
     home_id, away_id, season = game["home_id"], game["away_id"], game["season"]
@@ -264,6 +375,14 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
     if projection is None:
         raise QueryError("No earlier games in this league to project from.")
     names = {"home": team_names.get(home_id, "Home"), "away": team_names.get(away_id, "Away")}
+    missing = {"home": [], "away": []}
+    if absent:
+        rosters = game_player_projections(competition, season, home_id, away_id, game["start_time"],
+                                          projection.possessions, absent=absent)
+        projection = with_absences(projection, *([a for _, _, a in rosters[side].missing if a]
+                                                  for side in ("home", "away")))
+        missing = {side: _missing(rosters[side], injuries, team_id, absent, projection.settings)
+                   for side, team_id in (("home", home_id), ("away", away_id))}
 
     try:
         own = team_rankings(None, season=season, competition=competition, side="team")
@@ -277,7 +396,7 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
     for line in suggest(projection, confidence):
         suggestions.append(Suggestion(line.period, line.kind, line.side, line.line, _text(line, names),
                                       round(line.probability, 3), round(line.mean, 1), round(line.low, 1),
-                                      round(line.high, 1), _reasons(line, projection, edges, names)))
+                                      round(line.high, 1), _reasons(line, projection, edges, names, missing)))
     order = {p: i for i, p in enumerate(("game", "first_half", "second_half", "q1", "q2", "q3", "q4"))}
     suggestions.sort(key=lambda s: (order[s.period], KIND_ORDER[s.kind], s.side))
 
@@ -299,4 +418,5 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
                           [(offer, price_lines(projection, names, offer.prices, confidence))
                            for offer in offers_for(competition, source_game_id)],
                           {side: f.sentences for side, f in game_factors(
-                              COMPETITIONS[competition], season, home_id, away_id, game["start_time"]).items()})
+                              COMPETITIONS[competition], season, home_id, away_id, game["start_time"]).items()},
+                          missing, out_from)

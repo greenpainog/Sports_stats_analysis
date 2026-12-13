@@ -13,8 +13,9 @@ from fastapi.testclient import TestClient
 
 import analysis.projections as projections
 import database.db as db
+from analysis.player_projections import Absence
 from analysis.projections import (Model, Played, Settings, _above, half_point_above, half_point_below,
-                                  model_before, suggest, walk)
+                                  model_before, suggest, walk, with_absences)
 from api.main import app
 from database.repositories import save_game_bundle
 from database.schema import create_tables
@@ -117,6 +118,36 @@ def test_the_total_correction_adds_half_the_recent_total_miss_and_never_feeds_on
     # The misses are measured before the shift: the 4.0 recorded on the projection is taken out again.
     assert corrected.total_misses[-1] == pytest.approx(
         _played(40)[29].home_points + _played(40)[29].away_points + 10 - (b.means[("game", "total")] - 4.0))
+
+
+def test_a_missing_top_scorer_moves_both_scores_in_every_period():
+    quarters = lambda h, a: {**{f"q{n}": (h / 4, a / 4) for n in range(1, 5)},  # noqa: E731
+                             "first_half": (h / 2, a / 2), "second_half": (h / 2, a / 2)}
+    model = Model(Settings(half_life=12, previous_season_weight=0.5, prior_games=3,
+                           absence_from=12, absence_own=0.5, absence_opponent=0.25))
+    for game in _played():
+        model.add(replace(game, periods=quarters(game.home_points, game.away_points)))
+    p = model.project("euroleague", "2025-26", "Strong", "Weak")
+    star = Absence(1, presence=1.0, minutes=30, missing=30, points=18)  # 6 points above 12
+    back = Absence(2, presence=0.5, minutes=25, missing=12.5, points=16)  # 4 above, in half the recent games: 2
+    bench = Absence(3, presence=1.0, minutes=20, missing=20, points=9)  # under 12: nothing
+    moved = with_absences(p, [star, bench], [back])
+    assert moved.absences["home"].value == pytest.approx(6) and moved.absences["away"].value == pytest.approx(2)
+    # Home: -0.5 x 6 + 0.25 x 2 = -2.5. Away: -0.5 x 2 + 0.25 x 6 = +0.5.
+    assert moved.absences["home"].own == pytest.approx(-3) and moved.absences["home"].opponent == pytest.approx(1.5)
+    assert moved.means[("game", "home")] == pytest.approx(p.means[("game", "home")] - 2.5)
+    assert moved.means[("game", "away")] == pytest.approx(p.means[("game", "away")] + 0.5)
+    assert moved.means[("game", "margin")] == pytest.approx(p.means[("game", "margin")] - 3)
+    assert moved.means[("game", "total")] == pytest.approx(p.means[("game", "total")] - 2)
+    # A half moves by the league's share of points in it (half of them here).
+    assert p.league.shares["first_half"] == pytest.approx(0.5)
+    assert moved.means[("first_half", "home")] == pytest.approx(p.means[("first_half", "home")] - 1.25)
+    assert moved.means[("q4", "away")] == pytest.approx(p.means[("q4", "away")] + 0.125)
+    assert moved.sds == p.sds and p.absences == {}  # the walk's own projection is left as it was
+    # Nobody missing, or only players under the line: the numbers stay.
+    assert with_absences(p) is p
+    only_bench = with_absences(p, [bench])
+    assert only_bench.means == p.means and only_bench.absences["home"].value == 0
 
 
 def test_the_walk_only_knows_earlier_games():

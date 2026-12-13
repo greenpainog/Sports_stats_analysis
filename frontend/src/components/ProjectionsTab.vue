@@ -3,15 +3,18 @@
      sides of each line, the model's chance next to the bookmaker's, and the side the stats favour
      marked (underdog or not). Next to them, the reasons to weigh that the model doesn't: this week's
      picture for each team (rest, league form, rotation, Greek players' minutes, injuries) and form
-     and venue. Odds come from the "Odds to GreenStats" bookmark and stay on this PC (lib/odds.js). -->
+     and venue. Odds come from the "Odds to GreenStats" bookmark and stay on this PC (lib/odds.js).
+     Who's missing: the injury report's out, or the Player picks' "what if he's out" (?out=ids, shared with
+     that view): a missing top scorer takes points off his team and adds a few to the opponent. -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import TeamBadge from './TeamBadge.vue'
 import { getProjection } from '../lib/api.js'
+import { INJURY_STATUS } from '../lib/preview.js'
 import { oddsHere } from '../lib/session.js'
 import {
-  PERIOD_LABELS, leans, markets, percent, range80, readAt, signed, trackText, winChance,
+  PERIOD_LABELS, absenceRows, leans, markets, percent, range80, readAt, signed, trackText, winChance,
 } from '../lib/projection.js'
 
 const props = defineProps({
@@ -20,7 +23,16 @@ const props = defineProps({
   order: { type: Array, required: true }, // ['home', 'away'] in the order shown
 })
 
+const route = useRoute()
+const router = useRouter()
+// "What if he's out", shared with the Player picks: ?out=ids ('' or a bare ?out for nobody); without it, the report's out.
+const out = computed(() => (route.query.out === null ? '' : typeof route.query.out === 'string' ? route.query.out : null))
+function setOut(value) {
+  router.replace({ query: { ...route.query, out: value } })
+}
+
 const loading = ref(true)
+const updating = ref(false) // a what-if is loading: the last numbers stay on screen
 const error = ref(null)
 const p = ref(null)
 const handicap = ref('')
@@ -28,12 +40,14 @@ const total = ref('')
 const checking = ref(false)
 
 let controller = null
-async function load(lines = {}) {
+let lastLines = {}
+async function load(lines = lastLines) {
   controller?.abort()
   controller = new AbortController()
   const { signal } = controller
+  lastLines = lines
   try {
-    const result = await getProjection(props.league, props.id, lines, signal)
+    const result = await getProjection(props.league, props.id, lines, signal, out.value)
     if (signal.aborted) return
     error.value = result.error ?? (result.projection === null ? 'No projection for this game.' : null)
     if (result.projection) p.value = result.projection
@@ -42,6 +56,7 @@ async function load(lines = {}) {
   } finally {
     if (!signal.aborted) {
       loading.value = false
+      updating.value = false
       checking.value = false
     }
   }
@@ -49,8 +64,12 @@ async function load(lines = {}) {
 watch([() => props.league, () => props.id], () => {
   loading.value = true
   p.value = null
-  load()
+  load({})
 }, { immediate: true })
+watch(out, () => {
+  updating.value = true
+  load()
+})
 onBeforeUnmount(() => controller?.abort())
 
 function check() {
@@ -77,6 +96,8 @@ const offers = computed(() => (p.value ? p.value.offers.map((o) => {
   return { ...o, markets: list.filter((m) => m.modelled), unpriced: list.filter((m) => !m.modelled), leans: leans(list) }
 }) : []))
 const track = computed(() => trackText(p.value?.track_record))
+const absences = computed(() => absenceRows(p.value, props.order))
+const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }))
 </script>
 
 <template>
@@ -85,8 +106,9 @@ const track = computed(() => trackText(p.value?.track_record))
 
   <div v-else-if="p" class="projections">
     <p class="lead muted small">
-      Suggestions, not predictions. The model gives each side of a line its chance; the reasons it can't weigh
-      (rest, rotation, injuries) are listed next to it. A side the stats favour can be the underdog.
+      Suggestions, not predictions. The model gives each side of a line its chance, with a missing top scorer
+      counted; the reasons it can't weigh (rest, rotation, doubtful players) are listed next to it. A side the
+      stats favour can be the underdog.
     </p>
 
     <div class="columns">
@@ -108,6 +130,30 @@ const track = computed(() => trackText(p.value?.track_record))
             <div><dt>Total</dt><dd>{{ game.total.toFixed(1) }} <span v-if="game.total_sd" class="muted small">80%: {{ range80(game.total, game.total_sd) }}</span></dd></div>
             <div><dt>Possessions</dt><dd>{{ p.possessions.toFixed(1) }}</dd></div>
           </dl>
+          <div class="absences small">
+            <p class="source">
+              <template v-if="p.out_from === 'page'">Missing: your what-if from Player picks.
+                <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
+              <template v-else>Missing: whoever the latest injury report (per Basketnews) lists as out.</template>
+              <RouterLink :to="picksLink" class="source-link change">Change who's out on Player picks</RouterLink>
+              <span v-if="updating" class="muted"> Updating…</span>
+            </p>
+            <div v-for="t in absences.teams" :key="t.side" class="missing">
+              <span class="who"><TeamBadge :team="t.team" :size="16" /> {{ t.team.name }}:</span>
+              <span v-if="!t.chips.length" class="muted">nobody missing</span>
+              <span v-for="c in t.chips" :key="c.key" class="miss" :title="c.title">
+                {{ c.name }}
+                <span v-if="c.status" class="status" :class="c.status">{{ INJURY_STATUS[c.status] ?? c.status }}</span>
+                <span :class="c.counts ? 'down' : 'muted'">{{ c.text }}</span>
+              </span>
+            </div>
+            <p v-if="absences.without" class="muted">
+              Without counting them: {{ names.home }} {{ absences.without.home.toFixed(1) }}, {{ names.away }}
+              {{ absences.without.away.toFixed(1) }} (margin {{ signed(absences.without.margin) }} for {{ names.home }},
+              total {{ absences.without.total.toFixed(1) }}). Only a top scorer's absence moves the score; hover a
+              name for why.
+            </p>
+          </div>
           <div v-if="otherPeriods.length" class="scroll">
             <table class="periods">
               <thead><tr><th class="left">PERIOD</th><th v-for="s in sides" :key="s.side">{{ s.team.name }}</th><th>TOTAL</th></tr></thead>
@@ -281,6 +327,19 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .left { text-align: left; }
 tbody tr { border-top: 1px solid var(--border); }
 .periods { margin-top: 8px; }
+.absences { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.absences p { margin: 0; }
+.change { margin-left: 6px; text-decoration: underline; }
+.missing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.who { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.miss { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; }
+.down { color: var(--loss); font-weight: 700; }
+.status { font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; }
+.status.out, .status.doubtful { color: var(--loss); }
+.status.questionable, .status.probable { color: var(--warn); }
+.status.available, .status.listed { color: var(--muted); }
+.link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.link-button:hover { text-decoration: underline; }
 .up { color: var(--win); font-weight: 700; }
 .lean { display: flex; flex-direction: column; white-space: normal; }
 .tag {

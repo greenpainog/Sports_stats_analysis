@@ -145,7 +145,46 @@ export function trackText(record) {
     parts.push(`the margin missed by ${record.margin.toFixed(1)} points on average (season averages alone: ${record.base_margin.toFixed(1)})`)
   }
   const head = `Tested on the ${record.season} games so far (${record.games})`
+  const out = record.absence_games
+  if (out?.games && out.margin != null) {
+    parts.push(`in the ${out.games} with a top scorer out, ${out.margin.toFixed(1)} (${out.margin_without.toFixed(1)} `
+      + `without counting the absences${out.games < 20 ? '; a small sample' : ''})`)
+  }
   return parts.length ? `${head}: ${parts.join('; ')}.` : `${head}.`
+}
+
+/**
+ * Who's missing and what it does to the projected score (the projection's `missing` and `absence_points`).
+ * teams: per side in `order`, { side, team, shift, chips: [{ key, name, status, text, counts, title }] }.
+ * counted: someone moves the score; without: the game's score without the absences.
+ */
+export function absenceRows(p, order) {
+  const game = p?.periods?.find((x) => x.period === 'game')
+  if (!game) return { any: false, counted: false, teams: [], without: null }
+  const other = (side) => (side === 'home' ? 'away' : 'home')
+  const teams = order.map((side) => {
+    const t = p[side]
+    const chips = (t.missing ?? []).map((m) => {
+      const counts = m.own < 0
+      const lately = m.presence != null && m.presence < 0.95 ? ` (he played ${Math.round(m.presence * 100)}% of its recent games)` : ''
+      return {
+        key: m.player.id, name: m.player.name, status: m.status, counts,
+        text: counts ? signed(m.own) : 'no change',
+        title: counts
+          ? `${m.points.toFixed(1)} points projected if he played${lately}: ${t.team.name} ${signed(m.own)}, `
+            + `${p[other(side)].team.name} ${signed(m.opponent)}.`
+          : m.note ?? '',
+      }
+    })
+    return { side, team: t.team, shift: t.absence_points ?? 0, chips }
+  })
+  const shift = { home: p.home.absence_points ?? 0, away: p.away.absence_points ?? 0 }
+  const counted = shift.home !== 0 || shift.away !== 0
+  const without = counted ? {
+    home: game.home - shift.home, away: game.away - shift.away,
+    margin: game.margin - shift.home + shift.away, total: game.total - shift.home - shift.away,
+  } : null
+  return { any: teams.some((t) => t.chips.length), counted, teams, without }
 }
 
 /** "2026-12-12T17:12:59Z" -> "12 Dec, 19:12" (local time). */

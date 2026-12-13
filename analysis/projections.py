@@ -13,7 +13,14 @@ The method (Projection.method says it in words):
    average, plus half the league's home edge at home (minus half away).
    Points = that x possessions / 100. Halves and quarters (Euroleague, EuroCup):
    the league's share of points in that period.
-4. The chance of a line comes from a normal curve around the projection, as wide
+4. Missing players (with_absences): a regular who misses the game (the injury
+   report's "out" before tip-off; in the backtest, the regulars who didn't play)
+   counts by his projected points above `absence_from` (analysis/player_projections),
+   times his presence (how often he played lately: after weeks out, the ratings
+   already show it). His team scores `absence_own` x that less, and the opponent
+   `absence_opponent` x it more. Other players' absences barely moved scores in the
+   backtest: their minutes go to teammates who score about as much.
+5. The chance of a line comes from a normal curve around the projection, as wide
    as the model's own misses in the league's earlier games (their standard
    deviation). So a line's probability is only as good as those past misses say.
 
@@ -24,7 +31,7 @@ import math
 import os
 import threading
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from analysis.advanced import possessions
@@ -72,6 +79,15 @@ class Settings:
     # league-average play are mixed in), so 75% Unders hit 73.6% and Overs 77.8%. Adding back this share of the
     # league's average total miss over its last TOTAL_CORRECTION_GAMES games evened them (76.8% / 75.3%).
     total_correction: float = 0.5
+    # Missing players (point 4 of the module's notes): each missing regular's projected points above absence_from,
+    # times his presence, take absence_own of them off his team's score and add absence_opponent to the opponent's.
+    # Picked by `python -m eval.backtest_projections --tune-absences` on the seasons before 2026-27 (2026-12-13):
+    # margin + total miss 23.516 -> 23.481 on the older seasons, 24.856 -> 24.830 on 2026-27. Counting every
+    # missing player's points, or his minutes, did worse; from 8-10 or 14 points, a little worse; the opponent at
+    # 0.5 worse on 2026-27. Few games have a top scorer out (about one in nine), so the average moves little.
+    absence_from: float = 12.0
+    absence_own: float = 0.8
+    absence_opponent: float = 0.25
 
 
 DEFAULT_SETTINGS = Settings()
@@ -188,6 +204,7 @@ class Projection:
     total_shift: float = 0.0  # points added to the total by the total correction (half to each team)
     form: dict = field(default_factory=dict)  # 'home'/'away' -> TeamForm
     suggestions: list = field(default_factory=list)  # Line, filled by suggest()
+    absences: dict = field(default_factory=dict)  # 'home'/'away' -> TeamAbsences, filled by with_absences()
 
     def periods(self):
         return [p for p in PERIODS if (p, "total") in self.means]
@@ -219,6 +236,49 @@ class Projection:
             return None
         p = _above(mean, sd, line)
         return p if over else 1 - p
+
+
+@dataclass
+class TeamAbsences:
+    """One team's missing regulars and what they move (with_absences)."""
+
+    players: list  # analysis.player_projections.Absence: each one's presence, projected minutes and points
+    value: float  # their projected points above absence_from, each times his presence
+    own: float  # points added to this team's score (0 or less)
+    opponent: float  # points added to the other team's score (0 or more)
+
+
+def absence_value(players, settings):
+    """The missing players' projected points above settings.absence_from, each times his presence."""
+    return sum(a.presence * max(0.0, a.points - settings.absence_from) for a in players)
+
+
+def with_absences(projection, home=(), away=()):
+    """The projection with each team's missing regulars counted (point 4 of the module's notes).
+
+    home, away: [Absence] (analysis/player_projections.PlayerModel.project_team), the players each team misses.
+    Every period moves by the league's share of points in it. Returns a new Projection (the walk's own one is
+    left as it was, so the model's past misses stay those of the ratings alone); `absences` says what moved.
+    """
+    s = projection.settings
+    found = {}
+    for side, players in (("home", home), ("away", away)):
+        if players:
+            value = absence_value(players, s)
+            found[side] = TeamAbsences(list(players), value, -s.absence_own * value, s.absence_opponent * value)
+    if not found:
+        return projection
+    move = {"home": 0.0, "away": 0.0}
+    for side, team in found.items():
+        move[side] += team.own
+        move["away" if side == "home" else "home"] += team.opponent
+    means = dict(projection.means)
+    for period in projection.periods():
+        share = 1 if period == "game" else projection.league.shares[period]
+        h = means[(period, "home")] + move["home"] * share
+        a = means[(period, "away")] + move["away"] * share
+        means.update({(period, "home"): h, (period, "away"): a, (period, "total"): h + a, (period, "margin"): h - a})
+    return replace(projection, means=means, suggestions=[], absences=found)
 
 
 def _above(mean, sd, line):

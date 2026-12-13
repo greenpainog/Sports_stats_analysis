@@ -380,6 +380,17 @@ def _allows(team):
     return {"games": games, "items": items}
 
 
+def who_is_missing(conn, game, out=None):
+    """(injuries, absent, out_from) for a game (game_preview._find_game's row): the latest injury report's players
+    of both teams, {player_id: Injury} (none for a game already played: the report is about now); the ids of the
+    players missing the game; and who said so, 'report' (its "out") or 'page' (`out`, "what if he's out")."""
+    injuries = {} if game["game_id"] else {
+        i.player_id: i for tid in (game["home_id"], game["away_id"]) for i in team_injuries(conn, tid)}
+    if out is None:
+        return injuries, {player_id for player_id, i in injuries.items() if i.status == OUT}, "report"
+    return injuries, set(out), "page"
+
+
 def game_player_picks(competition, source_game_id, out=None):
     """The GamePlayerPicks, or None when the league has no game with that id.
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
@@ -394,19 +405,13 @@ def game_player_picks(competition, source_game_id, out=None):
             return None
         names = dict(conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)",
                                   (game["home_id"], game["away_id"])).fetchall())
-        # The latest report is about now: it says nothing about a game already played.
-        injuries = {} if game["game_id"] else {
-            i.player_id: i for tid in (game["home_id"], game["away_id"]) for i in team_injuries(conn, tid)}
+        injuries, absent, out_from = who_is_missing(conn, game, out)
     finally:
         conn.close()
     home_id, away_id, season, start = game["home_id"], game["away_id"], game["season"], game["start_time"]
     team = cached_models_before(start)[competition].project(competition, season, home_id, away_id, start_time=start)
     possessions = team.possessions if team is not None else None
     statuses = {player_id: injury.status for player_id, injury in injuries.items()}
-    if out is None:
-        absent, out_from = {player_id for player_id, status in statuses.items() if status == OUT}, "report"
-    else:
-        absent, out_from = set(out), "page"
     sides = game_player_projections(competition, season, home_id, away_id, start, possessions, absent=absent)
     if not sides["home"].players and not sides["away"].players:
         raise QueryError("No earlier games for either roster to project from.")

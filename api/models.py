@@ -1164,6 +1164,19 @@ class GamePreviewResponse(BaseModel):
     head_to_head: list[PreviewMeeting] = Field(description="Every loaded meeting, every league, newest first.")
 
 
+class ProjectionMissing(BaseModel):
+    player: Named
+    status: Optional[str] = Field(description="His status on the latest injury report, if listed.")
+    points: Optional[float] = Field(description="His projected points if he played, when the model counts him.")
+    presence: Optional[float] = Field(description="The share of the team's recent games here he played (0-1).")
+    value: float = Field(description=(
+        "His projected points above the model's line for a top scorer, times his presence: what moves the "
+        "scores (0: nothing)."))
+    note: Optional[str] = Field(description="Why nothing moves for him, when nothing does.")
+    own: float = Field(0.0, description="Points his absence adds to his team's projected score (0 or less).")
+    opponent: float = Field(0.0, description="Points his absence adds to the opponent's projected score (0 or more).")
+
+
 class ProjectionTeam(BaseModel):
     team: Named
     offence: float = Field(description="Points scored per 100 possessions, as the model rates it.")
@@ -1173,6 +1186,13 @@ class ProjectionTeam(BaseModel):
     edges: list[str] = Field(description=(
         "Where this team's attack meets a defence that lets it through (strongest first), then where it "
         "struggles against a defence that stops it."))
+    missing: list[ProjectionMissing] = Field(default_factory=list, description=(
+        "The team's players missing the game (the injury report's out, or the `out` list), the ones who move the "
+        "scores most first."))
+    absence_points: float = Field(0.0, description=(
+        "Points the missing players (both teams') add to this team's projected score in the game: negative for "
+        "its own top scorers out, positive for the opponent's. Its score without the absences is the period's "
+        "points minus this."))
 
 
 class ProjectedPeriod(BaseModel):
@@ -1276,6 +1296,8 @@ class GameProjectionResponse(BaseModel):
     track_record: Optional[dict] = Field(description=(
         "The backtest of this league's newest season (eval/backtest_projections.py): average misses next to "
         "a season-average baseline, winners right, and how often the 75% lines hit. Null until it is run."))
+    out_from: Literal["report", "page"] = Field("report", description=(
+        "Who said who's missing: the latest injury report's out, or the `out` list sent with the request."))
 
 
 class PlayerMarketLine(BaseModel):
