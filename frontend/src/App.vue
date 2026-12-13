@@ -7,8 +7,10 @@ import AppIcon from './components/AppIcon.vue'
 import AppLogo from './components/AppLogo.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import SearchBar from './components/SearchBar.vue'
+import { loadSession } from './lib/session.js'
 
 const menuOpen = ref(false)
+loadSession()
 const route = useRoute()
 watch(() => route.fullPath, () => { menuOpen.value = false })
 </script>

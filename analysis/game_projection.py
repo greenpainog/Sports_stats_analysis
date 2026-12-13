@@ -14,7 +14,7 @@ from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_factors import game_factors
 from analysis.game_preview import _find_game, _meetings
 from analysis.odds import offers_for, price_lines
-from analysis.projections import (CONFIDENCE, OBVIOUS, PERIOD_NAMES, SHORT_REST_HOURS, TOTAL_CORRECTION_GAMES, load_all_games, models_before,
+from analysis.projections import (CONFIDENCE, OBVIOUS, PERIOD_NAMES, SHORT_REST_HOURS, TOTAL_CORRECTION_GAMES, cached_models_before,
                                   suggest)
 from analysis.rankings import team_rankings
 from analysis.stat_query import COMPETITIONS, QueryError
@@ -259,7 +259,7 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
     finally:
         conn.close()
     home_id, away_id, season = game["home_id"], game["away_id"], game["season"]
-    model = models_before(before=game["start_time"], games_by_competition=load_all_games())[competition]
+    model = cached_models_before(game["start_time"])[competition]
     projection = model.project(competition, season, home_id, away_id, start_time=game["start_time"])
     if projection is None:
         raise QueryError("No earlier games in this league to project from.")

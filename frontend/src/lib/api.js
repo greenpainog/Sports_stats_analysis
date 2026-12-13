@@ -17,7 +17,7 @@ async function post(path, body, signal) {
 }
 
 function failure(status, data) {
-  if (status === 401) return 'The API rejected the key. Check API_KEY (or SPORTS_API_KEY in .env).'
+  if (status === 401) return data?.detail || 'The API rejected the key. Check API_KEY (or SPORTS_API_KEY in .env).'
   if (status >= 500 && !data) return 'The stats API is not reachable. Is it running (uvicorn api.main:app)?'
   return data?.message || data?.detail || `The API answered with status ${status}.`
 }
@@ -148,6 +148,10 @@ export async function getProjection(competition, sourceGameId, lines = {}, signa
  */
 export async function search(question, signal) {
   const ask = await post('/ask', { question }, signal)
+  if (ask.status === 401) {
+    return { error: 'Search is open to the site owner only for now: every question costs money to answer. '
+      + 'The scores, games, players, teams and projections are open to everyone.', signIn: true }
+  }
   if (ask.status !== 200 && !ask.data?.status) return { error: failure(ask.status, ask.data) }
   if (ask.data.status === 'error') return { error: ask.data.message }
   if (ask.data.status === 'answered' || ask.data.status === 'needs_clarification') {
@@ -187,4 +191,25 @@ export async function clearInjuries(teamId, signal) {
     // not JSON
   }
   return { error: failure(response.status, data) }
+}
+
+/**
+ * What this browser may do (GET /session): { public, signed_in }. On the public site search and imports
+ * need the owner's key; on a PC without a key everything is allowed. Null when the API can't be reached.
+ */
+export async function getSession(signal) {
+  const { status, data } = await get('/session', {}, signal)
+  return status === 200 ? data : null
+}
+
+/** The owner signs in with the key; the API answers with a cookie this page's code can't read. */
+export async function signIn(key) {
+  const { status, data } = await post('/session', { key })
+  if (status !== 200) return { error: failure(status, data) }
+  return { session: data }
+}
+
+export async function signOut() {
+  const response = await fetch('/api/session', { method: 'DELETE' })
+  return response.ok ? response.json() : null
 }

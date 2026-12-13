@@ -6,6 +6,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { sendOddsPage } from '../lib/api.js'
+import { session } from '../lib/session.js'
 import { READY, bookmarklet, readHash, readMessage } from '../lib/odds.js'
 
 const state = ref('setup') // 'setup', 'waiting', 'working', 'done' or 'error'
@@ -65,7 +66,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="import-page">
-    <section class="card box">
+    <section v-if="session.public" class="card box">
+      <h1>Odds</h1>
+      <p class="muted">Odds are kept on the site owner's PC only, so they can't be sent here.</p>
+    </section>
+    <section v-else class="card box">
       <h1>Odds</h1>
       <p v-if="state === 'waiting'" class="muted">Waiting for the bookmaker's page…</p>
       <p v-else-if="state === 'working'" class="muted">Reading the odds…</p>

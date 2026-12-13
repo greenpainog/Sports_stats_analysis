@@ -53,4 +53,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t stats-api .
-      - run: docker run --rm stats-api python -c "import api.main"
+      - run: docker run --rm stats-api python -c "import api.main, pathlib; assert pathlib.Path('/app/web/index.html').is_file()"

@@ -22,6 +22,7 @@ import StandingsTable from '../components/StandingsTable.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { clearInjuries, getPreview } from '../lib/api.js'
+import { canImport } from '../lib/session.js'
 import {
   CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, popupFeatures, reportUrl, teamReportUrl,
 } from '../lib/injuries.js'
@@ -272,7 +273,7 @@ function openPlayer(id) {
                     </ul>
                     <p v-if="t.source" class="muted small updated">
                       <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
-                      · <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button>
+                      <template v-if="canImport">· <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button></template>
                     </p>
                   </template>
                 </div>
@@ -291,7 +292,7 @@ function openPlayer(id) {
                   <ul class="unmatched"><li v-for="(line, i) in lastImport.unmatched" :key="i" class="muted">{{ line }}</li></ul>
                 </details>
               </div>
-              <details class="how">
+              <details v-if="canImport" class="how">
                 <summary class="muted small">Also list them here, with each player's minutes and points (optional)</summary>
                 <ol class="steps small">
                   <li>Once: drag this button to your bookmarks bar:

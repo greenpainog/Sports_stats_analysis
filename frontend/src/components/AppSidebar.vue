@@ -2,12 +2,15 @@
 <script setup>
 import { ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import SignInForm from './SignInForm.vue'
 import ThemeToggle from './ThemeToggle.vue'
+import { session, signOutNow } from '../lib/session.js'
 import { LEAGUES } from '../lib/stats.js'
 
 defineEmits(['navigate'])
 
 const open = ref(true)
+const signingIn = ref(false)
 const SOON = [
   { name: 'NBA', icon: 'basketball' },
   { name: 'NFL', icon: 'football' },
@@ -48,6 +51,17 @@ const SOON = [
       <RouterLink to="/examples" class="item" active-class="active" @click="$emit('navigate')">
         <AppIcon name="examples" /> Examples
       </RouterLink>
+    </div>
+
+    <div v-if="session.public" class="group card owner">
+      <template v-if="session.signedIn">
+        <span class="muted small">Signed in: search is on.</span>
+        <button type="button" class="link" @click="signOutNow">Sign out</button>
+      </template>
+      <template v-else>
+        <button type="button" class="link" :aria-expanded="signingIn" @click="signingIn = !signingIn">Owner sign-in</button>
+        <SignInForm v-if="signingIn" @signed-in="signingIn = false" />
+      </template>
     </div>
 
     <ThemeToggle class="theme" />
@@ -100,4 +114,9 @@ a.item:hover { background: var(--surface-2); text-decoration: none; }
   color: var(--muted);
 }
 .theme { margin-top: 4px; }
+.owner { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; }
+.owner :deep(input) { width: 100%; }
+.link { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 14px; }
+.link:hover { text-decoration: underline; }
+.small { font-size: 13px; }
 </style>

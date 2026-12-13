@@ -298,6 +298,22 @@ adds the `X-API-Key` header itself (`SPORTS_API_KEY` from `.env`), so the key ne
 code. To point it at another API (for example the Azure one, or a different port), put `API_URL=...`
 and `API_KEY=...` in `frontend/.env.local`, which is git-ignored.
 
+**The public site (Azure).** The Docker image builds the app (`npm run build`) and the API serves it
+from the same address: `/api/...` reaches the API as through the dev server, and any other page
+(`/scores`, `/player/12`, ...) gets the app. Where `SPORTS_API_KEY` is set:
+- **Open to everyone:** every GET, so all pages and the stats, box scores, previews and projections
+  behind them.
+- **The owner's key only:** search (`/ask` and `/agent` call OpenAI, which costs money per question),
+  the other POST stat endpoints, and anything that writes (injury import and clearing). Scripts send the
+  `X-API-Key` header. In the browser, "Owner sign-in" in the menu (or the form a search shows) takes the
+  key once. The API answers with a cookie this page's code can't read, holding a value derived from the
+  key, not the key.
+- **Never online:** odds, which stay on your PC. Logos and photos are off as well, since the build has no
+  `VITE_SHOW_IMAGES`.
+
+A projection replays every game of every league, which takes seconds. The replay is cached until
+the database file changes, and all upcoming games share one, so later views take well under a second.
+
 The Scores page shows one day's games, finished and upcoming, for one league or all three. The
 ‹ › arrows jump to the previous or next day with games, and the calendar button opens a month view
 with a dot on each game day. Times are in your own time zone; "Time TBA" means the schedule only

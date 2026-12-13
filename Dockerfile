@@ -1,12 +1,23 @@
-# The stats API (FastAPI + the LLM question parser) in one image.
+# The stats API (FastAPI + the LLM question parser) and the GreenStats web app in one image.
 # The database is not in the image: docker-compose.yml mounts ./data read-only,
 # and on Azure the app downloads it from Blob Storage when it starts.
+
+# Step 1: build the Vue app (only its files reach the final image, not Node).
+# No VITE_SHOW_IMAGES here: logos and photos stay off on the public site.
+FROM node:22-slim AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# Step 2: the API, which also serves the built app (api/main.py, add_web_app).
 FROM python:3.13-slim
 
 # No .pyc files in the image, and logs appear right away in `docker logs`.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    SPORTS_DB_PATH=/app/data/sports_analytics.db
+    SPORTS_DB_PATH=/app/data/sports_analytics.db     SPORTS_FRONTEND_DIR=/app/web
 
 WORKDIR /app
 
@@ -21,6 +32,7 @@ COPY database/ database/
 # analysis/ uses play-by-play constants from ingestion/ (the loaders themselves don't run here).
 COPY ingestion/ ingestion/
 COPY llm/ llm/
+COPY --from=web /web/dist web/
 
 # Run as a normal user, not root. On Azure the app downloads the database into
 # /app/data at startup (database/remote.py), so that user must be able to write there.

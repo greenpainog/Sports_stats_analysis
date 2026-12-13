@@ -358,6 +358,15 @@ class ErrorResponse(BaseModel):
     candidates: list[Candidate] = []
 
 
+class SessionResponse(BaseModel):
+    public: bool = Field(description="The public site: search and imports need the owner's key.")
+    signed_in: bool = Field(description="This browser may search (always true on a PC without a key).")
+
+
+class SignInRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=200)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500, examples=["Nunn's 3-point percentage in his last 5 games"])
 

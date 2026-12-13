@@ -21,12 +21,15 @@ The app never claims these are certain: they are suggestions, with their reasons
 (analysis/edges.py) and the backtest's record (eval/backtest_projections.py).
 """
 import math
-from collections import deque
+import os
+import threading
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from analysis.advanced import possessions
 from analysis.stat_query import COMPETITIONS, QueryError
+import database.db as db
 from database.db import get_connection
 
 POSSESSION_STATS = ("points", "fg2_attempted", "fg3_attempted", "offensive_rebounds", "turnovers", "ft_attempted")
@@ -516,6 +519,51 @@ def models_before(before=None, settings_by_competition=None, games_by_competitio
     """{competition: Model} after every played game that started before `before`, in every league."""
     games = games_by_competition if games_by_competition is not None else load_all_games()
     return _replay(games, settings_by_competition or LEAGUE_SETTINGS, before)
+
+
+# A replay of every game takes seconds, too slow for each page view on the public site. The replays
+# are kept until the database file changes, and every upcoming game shares one: the key is the last
+# played game before tip-off, not the tip-off itself.
+_CACHE_SIZE = 4
+_cache = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def _database_version():
+    """Changes whenever the database file is replaced or written (the daily update, an upload)."""
+    try:
+        stat = os.stat(db.DATABASE_FILE)
+    except OSError:
+        return (db.DATABASE_FILE, None, None)
+    return (db.DATABASE_FILE, stat.st_mtime_ns, stat.st_size)
+
+
+def _cached(key, make):
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return _cache[key]
+    value = make()
+    with _cache_lock:
+        _cache[key] = value
+        while len(_cache) > _CACHE_SIZE:
+            _cache.popitem(last=False)
+    return value
+
+
+def clear_cache():
+    with _cache_lock:
+        _cache.clear()
+
+
+def cached_models_before(before):
+    """models_before(before) with the league settings, reusing a replay while the database is unchanged."""
+    version = _database_version()
+    games = _cached(("games", version), load_all_games)
+    last = max((g.start_time for gs in games.values() for g in gs if g.start_time < before), default="")
+    # Every game that started at or before `last` and nothing later: the same games as `before`.
+    return _cached(("models", version, last),
+                   lambda: models_before(before=last + "~" if last else "", games_by_competition=games))
 
 
 def _replay(games, settings, before):
