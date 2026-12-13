@@ -1,0 +1,544 @@
+"""Player projections, as suggestions: each player's minutes and stats in a game, and the chance of any line.
+
+The base model (the "minutes x output" plan; later steps add absences and the opponent):
+
+1. Minutes: a weighted average of his minutes in his earlier games. A game counts half as much
+   every `minutes_half_life` of his games back. Games in another league, an earlier season or for
+   another team count less (`other_league_minutes`, `previous_season`, `other_team_minutes`), so a
+   Euroleague club's Greek league minutes come mostly from its Greek league games, where the rule
+   on Greek players shapes the rotation. `minutes_prior_games` games of the league's average
+   minutes are mixed in, so one game can't decide a newcomer's minutes.
+2. Output per possession on the floor, for each counted stat (2PM, 2PA, 3PM, 3PA, FTM, FTA,
+   rebounds, assists, steals, blocks, turnovers): his weighted totals over his weighted possessions
+   on the floor (his share of the team's minutes x the game's possessions). Same idea, with
+   `rate_half_life` (output settles more slowly than minutes) and `prior_possessions` of the
+   league's average for his position mixed in.
+3. Pace: possessions on the floor = minutes / 40 x the game's pace. The pace is the usual pace of
+   his games, moved `pace_weight` of the way to the team model's expected possessions for this
+   game (analysis/projections.py), so a run-and-gun matchup lifts every counting stat.
+   Points = 2 x 2PM + 3 x 3PM + FTM; the combos (points + rebounds + assists and the pairs) are sums.
+4. The chance of a line: a negative binomial curve (a count curve that may be wider than the
+   Poisson's) with the projection as its mean. Its spread has two parts: the stat's own
+   game-to-game noise at that mean, and the uncertainty in his minutes (he may play 18 or 32).
+   Both are scaled to the model's own past misses in that league, as the team model's lines are,
+   so a chance is only as good as those misses say. Lines with points in them still came in less
+   often than the curve said (points come in 2s and 3s, a lumpier count than the curve assumes), so
+   each market's chance is pulled toward 50-50 by its CHANCE_SHRINK, fitted on the older seasons.
+
+Projections are for a player who plays: bookmakers void a player's line when he doesn't.
+The backtest (eval/backtest_player_projections.py) says how they did.
+"""
+import math
+from collections import deque
+from dataclasses import dataclass, field
+
+from analysis.projections import _cached, _database_version, load_all_games, walk_all
+from analysis.stat_query import COMPETITIONS
+from database.db import get_connection
+
+# Counted stats: each gets an output per possession on the floor.
+COUNTED = ("fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted",
+           "total_rebounds", "assists", "steals", "blocks", "turnovers")
+# Markets built from counted stats ({stat: multiplier}); points from the made shots.
+SINGLE = {
+    "points": {"fg2_made": 2, "fg3_made": 3, "ft_made": 1},
+    "rebounds": {"total_rebounds": 1},
+    "assists": {"assists": 1},
+    "threes": {"fg3_made": 1},
+    "threes_attempted": {"fg3_attempted": 1},
+    "twos": {"fg2_made": 1},
+    "twos_attempted": {"fg2_attempted": 1},
+    "free_throws": {"ft_made": 1},
+    "free_throws_attempted": {"ft_attempted": 1},
+    "steals": {"steals": 1},
+    "blocks": {"blocks": 1},
+    "turnovers": {"turnovers": 1},
+}
+# Combos: sums of single markets.
+COMBOS = {
+    "pra": ("points", "rebounds", "assists"),
+    "points_rebounds": ("points", "rebounds"),
+    "points_assists": ("points", "assists"),
+    "rebounds_assists": ("rebounds", "assists"),
+}
+MARKETS = (*SINGLE, *COMBOS)
+MARKET_NAMES = {
+    "points": "Points", "rebounds": "Rebounds", "assists": "Assists", "threes": "3-pointers made",
+    "threes_attempted": "3-point attempts", "twos": "2-pointers made", "twos_attempted": "2-point attempts",
+    "free_throws": "Free throws made", "free_throws_attempted": "Free-throw attempts", "steals": "Steals",
+    "blocks": "Blocks", "turnovers": "Turnovers", "pra": "Points + rebounds + assists",
+    "points_rebounds": "Points + rebounds", "points_assists": "Points + assists",
+    "rebounds_assists": "Rebounds + assists",
+}
+TEAM_MINUTES = 200  # five players x 40 minutes
+POSITIONS = ("Guard", "Forward", "Center")
+MISS_WINDOW = 6000  # player-games of misses kept per league and market
+MIN_MISSES = 300  # needed before a line gets a chance
+MISS_MIN_MINUTES = 10  # only projections of this many minutes or more feed the spread
+DISPERSION_LIMITS = (0.3, 10.0)
+RANGE = (0.1, 0.9)  # the range shown: 10th to 90th percentile
+# A market's chance becomes 0.5 + shrink x (chance - 0.5). Picked by `python -m eval.backtest_player_projections
+# --tune` on the seasons before 2026-27 (the lowest log loss of the over at the player's season average).
+CHANCE_SHRINK = {
+    "points": 0.75, "rebounds": 0.95, "assists": 0.9, "threes": 1.0, "threes_attempted": 1.0, "twos": 0.95,
+    "twos_attempted": 0.9, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.9, "blocks": 0.95,
+    "turnovers": 1.0, "pra": 0.8, "points_rebounds": 0.8, "points_assists": 0.75, "rebounds_assists": 0.95,
+}
+
+
+@dataclass(frozen=True)
+class PlayerSettings:
+    """The model's knobs. The defaults were picked by `python -m eval.backtest_player_projections --tune` on the
+    seasons before 2026-27; it changed four of the starting guesses (minutes half-life 8 -> 4, other league's
+    minutes 0.3 -> 0.1 and output 0.7 -> 0.4, league-average minutes 1 -> 0.5 games). Pace at 0 or 0.5 did worse."""
+
+    minutes_half_life: float = 4  # his games: a game this many of his games back counts half
+    rate_half_life: float = 30
+    other_league_minutes: float = 0.1  # a game in another league counts this much for minutes
+    other_league_rates: float = 0.4  # ... and for output per possession
+    previous_season: float = 0.5  # per season back
+    other_team_minutes: float = 0.3  # a game for another team (before a move)
+    other_team_rates: float = 0.7
+    minutes_prior_games: float = 0.5  # games of the league's average minutes mixed in
+    minutes_sd_prior_games: float = 5.0  # games of the league's minutes spread mixed into his own
+    prior_possessions: float = 60.0  # possessions of his position's league average output mixed in
+    pace_weight: float = 1.0  # 0: his games' usual pace; 1: the team model's pace for this game
+
+
+DEFAULT_SETTINGS = PlayerSettings()
+
+
+@dataclass
+class PlayerLine:
+    """One player's played game."""
+
+    game_id: int
+    team_id: int
+    player_id: int
+    minutes: float
+    counts: dict  # COUNTED -> value
+    possessions: float  # his possessions on the floor (estimated)
+    game_possessions: float  # the game's possessions (each team)
+
+
+def season_number(season):
+    return int(season[:4])
+
+
+def market_value(market, counts):
+    """A market's number from a {counted stat: value} line."""
+    if market in COMBOS:
+        return sum(market_value(part, counts) for part in COMBOS[market])
+    return sum(m * counts.get(stat, 0) for stat, m in SINGLE[market].items())
+
+
+def _nb_cdf_terms(mean, variance, up_to):
+    """P(X = 0..up_to) for a negative binomial with this mean and variance (Poisson when not wider)."""
+    if mean <= 0:
+        return [1.0] + [0.0] * up_to
+    if variance <= mean * 1.0001:
+        p = math.exp(-mean)
+        terms = [p]
+        for k in range(up_to):
+            p *= mean / (k + 1)
+            terms.append(p)
+        return terms
+    r = mean * mean / (variance - mean)
+    q = mean / variance  # chance of a "success" per trial
+    p = math.exp(r * math.log(q))
+    terms = [p]
+    for k in range(up_to):
+        p *= (k + r) / (k + 1) * (1 - q)
+        terms.append(p)
+    return terms
+
+
+def chance_over(mean, variance, line):
+    """P(X > line) for a count X with this mean and variance (negative binomial)."""
+    if line < 0:
+        return 1.0
+    below = sum(_nb_cdf_terms(mean, variance, math.floor(line)))
+    return min(1.0, max(0.0, 1 - below))
+
+
+def quantile(mean, variance, share):
+    """The smallest count k with P(X <= k) >= share."""
+    limit = int(mean + 12 * math.sqrt(max(variance, mean, 1)) + 10)
+    total = 0.0
+    for k, p in enumerate(_nb_cdf_terms(mean, variance, limit)):
+        total += p
+        if total >= share:
+            return k
+    return limit
+
+
+@dataclass
+class PlayerProjection:
+    player_id: int
+    team_id: int
+    competition: str
+    season: str
+    position: str | None
+    minutes: float
+    minutes_sd: float | None  # the minutes' spread (calibrated), None before enough misses
+    pace: float  # the game's possessions used
+    possessions: float  # his expected possessions on the floor
+    games: int  # his earlier games this season, every league
+    league_games: int  # ... in this league
+    means: dict  # market -> projected number
+    variances: dict  # market -> variance (None: not enough past misses yet)
+    settings: PlayerSettings = DEFAULT_SETTINGS
+    # For the spread's fit: per market (conditional variance before scaling, minutes part before scaling).
+    parts: dict = field(default_factory=dict)
+
+    def chance(self, market, line, side="over", shrink=None):
+        """The model's chance that `side` of `line` wins, or None when the spread isn't known yet.
+        shrink: {market: pull toward 50-50}, CHANCE_SHRINK by default ({} for the curve's own chance)."""
+        variance = self.variances.get(market)
+        if variance is None:
+            return None
+        over = chance_over(self.means[market], variance, line)
+        over = 0.5 + (CHANCE_SHRINK if shrink is None else shrink).get(market, 1.0) * (over - 0.5)
+        return over if side == "over" else 1 - over
+
+    def range(self, market):
+        """(low, high): the 10th and 90th percentiles, or None."""
+        variance = self.variances.get(market)
+        if variance is None:
+            return None
+        return tuple(quantile(self.means[market], variance, share) for share in RANGE)
+
+
+class _Misses:
+    """The last MISS_WINDOW misses of one kind, with running totals of each part (adding thousands of
+    misses again for every projection would take minutes per walk)."""
+
+    def __init__(self, size):
+        self.items = deque()
+        self.size = size
+        self.totals = None
+
+    def __len__(self):
+        return len(self.items)
+
+    def append(self, item):
+        if self.totals is None:
+            self.totals = [0.0] * len(item)
+        self.items.append(item)
+        for i, value in enumerate(item):
+            self.totals[i] += value
+        if len(self.items) > self.size:
+            for i, value in enumerate(self.items.popleft()):
+                self.totals[i] -= value
+
+
+class _History:
+    """One player's games, as decayed sums per (league, season, team) bucket."""
+
+    def __init__(self):
+        self.count = 0  # games added
+        self.buckets = {}  # (competition, season, team_id) -> [last index, minutes sums, rate sums]
+
+
+class PlayerModel:
+    """Every player's history, updated game by game in date order."""
+
+    def __init__(self, settings=DEFAULT_SETTINGS):
+        self.settings = settings
+        self.minutes_decay = 0.5 ** (1 / settings.minutes_half_life)
+        self.rate_decay = 0.5 ** (1 / settings.rate_half_life)
+        self.players = {}  # player_id -> _History
+        self.positions = {}  # player_id -> position
+        self.league_rates = {}  # (competition, position) -> [possessions, *COUNTED totals]
+        self.league_minutes = {}  # competition -> [games, minutes, minutes squared]
+        self.season_games = {}  # (player_id, season) -> {competition: games}
+        self.minute_misses = {}  # competition -> _Misses of (squared miss, unscaled variance)
+        self.misses = {}  # (competition, market) -> _Misses of (squared miss, minutes part, base variance)
+
+    # --- spreads, from the model's own misses ---
+
+    def _minutes_scale(self, competition):
+        misses = self.minute_misses.get(competition)
+        if not misses or len(misses) < MIN_MISSES:
+            return None
+        squared, variance = misses.totals
+        return squared / max(variance, 1e-9)
+
+    def _dispersion(self, competition, market, minutes_scale):
+        misses = self.misses.get((competition, market))
+        if not misses or len(misses) < MIN_MISSES or minutes_scale is None:
+            return None
+        squared, minutes, base = misses.totals
+        if base <= 0:
+            return None
+        low, high = DISPERSION_LIMITS
+        return min(high, max(low, (squared - minutes_scale * minutes) / base))
+
+    # --- projecting ---
+
+    def _league_minutes(self, competition):
+        games, total, squares = self.league_minutes.get(competition, (0, 0.0, 0.0))
+        if not games:
+            return 20.0, 64.0
+        mean = total / games
+        return mean, max(squares / games - mean * mean, 1.0)
+
+    def _league_rate(self, competition, position):
+        totals = self.league_rates.get((competition, position)) or self.league_rates.get((competition, None))
+        if not totals or totals[0] <= 0:
+            return None
+        return {stat: totals[i + 1] / totals[0] for i, stat in enumerate(COUNTED)}
+
+    def project(self, player_id, team_id, competition, season, expected_possessions=None):
+        """His PlayerProjection for a game of `competition` in `season` for `team_id`, or None without
+        anything to go on (no earlier game anywhere and no league average yet)."""
+        s = self.settings
+        history = self.players.get(player_id)
+        league_mean, league_var = self._league_minutes(competition)
+        position = self.positions.get(player_id)
+        prior = self._league_rate(competition, position)
+        if prior is None and history is None:
+            return None
+        target = season_number(season)
+        w = wm = wm2 = 0.0  # minutes: weights, weighted minutes, weighted squares
+        poss = mins = pace_sum = 0.0
+        counts = [0.0] * len(COUNTED)
+        if history is not None:
+            for (code, game_season, team), (last, minute_sums, rate_sums) in history.buckets.items():
+                gap = target - season_number(game_season)
+                if gap < 0:
+                    continue
+                season_w = s.previous_season ** gap
+                same_league, same_team = code == competition, team == team_id
+                f_m = season_w * (1 if same_league else s.other_league_minutes) * \
+                    (1 if same_team else s.other_team_minutes) * self.minutes_decay ** (history.count - last)
+                f_r = season_w * (1 if same_league else s.other_league_rates) * \
+                    (1 if same_team else s.other_team_rates) * self.rate_decay ** (history.count - last)
+                w += f_m * minute_sums[0]
+                wm += f_m * minute_sums[1]
+                wm2 += f_m * minute_sums[2]
+                poss += f_r * rate_sums[0]
+                mins += f_r * rate_sums[1]
+                pace_sum += f_r * rate_sums[2]
+                for i in range(len(COUNTED)):
+                    counts[i] += f_r * rate_sums[3 + i]
+        k = s.minutes_prior_games
+        minutes = (wm + k * league_mean) / (w + k)
+        own_var = (wm2 / w - (wm / w) ** 2) if w > 0 else league_var
+        minutes_var = (w * max(own_var, 0.0) + s.minutes_sd_prior_games * league_var) / (w + s.minutes_sd_prior_games)
+        usual_pace = pace_sum / mins if mins > 0 else None
+        pace = usual_pace if usual_pace is not None else expected_possessions
+        if pace is None:
+            return None
+        if expected_possessions is not None:
+            pace += s.pace_weight * (expected_possessions - pace)
+        on_floor = minutes / 40 * pace
+        rates = {}
+        for i, stat in enumerate(COUNTED):
+            prior_rate = prior[stat] if prior else 0.0
+            prior_poss = s.prior_possessions if prior else 0.0
+            rates[stat] = (counts[i] + prior_poss * prior_rate) / (poss + prior_poss) if poss + prior_poss > 0 else 0.0
+        counted = {stat: rates[stat] * on_floor for stat in COUNTED}
+
+        minutes_scale = self._minutes_scale(competition)
+        means, variances, parts = {}, {}, {}
+        for market in SINGLE:
+            mean = market_value(market, counted)
+            base = sum(m * m * counted[stat] for stat, m in SINGLE[market].items())
+            means[market], parts[market] = mean, (base, (mean / minutes) ** 2 * minutes_var if minutes > 0 else 0.0)
+        dispersions = {market: self._dispersion(competition, market, minutes_scale) for market in SINGLE}
+        for market, pieces in COMBOS.items():
+            mean = sum(means[p] for p in pieces)
+            ready = all(dispersions[p] is not None for p in pieces)
+            base = sum(dispersions[p] * parts[p][0] for p in pieces) if ready else None
+            means[market] = mean
+            parts[market] = (base, (mean / minutes) ** 2 * minutes_var if minutes > 0 else 0.0)
+            dispersions[market] = self._dispersion(competition, market, minutes_scale) if ready else None
+        for market in MARKETS:
+            base, minutes_part = parts[market]
+            d = dispersions[market]
+            variances[market] = None if d is None or base is None else d * base + minutes_scale * minutes_part
+
+        played = self.season_games.get((player_id, season), {})
+        return PlayerProjection(
+            player_id, team_id, competition, season, position, minutes,
+            None if minutes_scale is None else math.sqrt(minutes_scale * minutes_var), pace, on_floor,
+            sum(played.values()), played.get(competition, 0), means, variances, s,
+            {"minutes_var": minutes_var, **{m: parts[m] for m in MARKETS}})
+
+    # --- learning from a played game ---
+
+    def add(self, line, competition, season, projection=None):
+        """Record his game; with the projection made before it, the misses too."""
+        if projection is not None and projection.minutes >= MISS_MIN_MINUTES:
+            self.minute_misses.setdefault(competition, _Misses(MISS_WINDOW)).append(
+                ((line.minutes - projection.minutes) ** 2, projection.parts["minutes_var"]))
+            for market in MARKETS:
+                base, minutes_part = projection.parts[market]
+                if base is None:
+                    continue
+                miss = market_value(market, line.counts) - projection.means[market]
+                self.misses.setdefault((competition, market), _Misses(MISS_WINDOW)).append(
+                    (miss * miss, minutes_part, base))
+
+        history = self.players.setdefault(line.player_id, _History())
+        history.count += 1
+        key = (competition, season, line.team_id)
+        bucket = history.buckets.get(key)
+        if bucket is None:
+            bucket = history.buckets[key] = [history.count, [0.0, 0.0, 0.0], [0.0] * (3 + len(COUNTED))]
+        else:
+            age = history.count - bucket[0]
+            bucket[1] = [v * self.minutes_decay ** age for v in bucket[1]]
+            bucket[2] = [v * self.rate_decay ** age for v in bucket[2]]
+            bucket[0] = history.count
+        minute_sums, rate_sums = bucket[1], bucket[2]
+        minute_sums[0] += 1
+        minute_sums[1] += line.minutes
+        minute_sums[2] += line.minutes * line.minutes
+        rate_sums[0] += line.possessions
+        rate_sums[1] += line.minutes
+        rate_sums[2] += line.minutes * line.game_possessions
+        for i, stat in enumerate(COUNTED):
+            rate_sums[3 + i] += line.counts.get(stat, 0)
+
+        position = self.positions.get(line.player_id)
+        for key in {(competition, position), (competition, None)}:
+            totals = self.league_rates.setdefault(key, [0.0] * (1 + len(COUNTED)))
+            totals[0] += line.possessions
+            for i, stat in enumerate(COUNTED):
+                totals[1 + i] += line.counts.get(stat, 0)
+        league = self.league_minutes.setdefault(competition, [0, 0.0, 0.0])
+        league[0] += 1
+        league[1] += line.minutes
+        league[2] += line.minutes * line.minutes
+        played = self.season_games.setdefault((line.player_id, season), {})
+        played[competition] = played.get(competition, 0) + 1
+
+
+# --- data ---------------------------------------------------------------------
+
+def load_player_lines(games_by_competition):
+    """{game_id: [PlayerLine]} for the played games given ({competition: [Played]}), and {player_id: position}."""
+    possessions = {g.game_id: g.possessions for games in games_by_competition.values() for g in games}
+    stats = ("minutes", *COUNTED)
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            f"""SELECT game_id, team_id, player_id, stat_name, stat_value FROM game_stats
+                WHERE entity_type = 'player' AND period = 'match' AND stat_name IN ({','.join('?' * len(stats))})""",
+            stats).fetchall()
+        positions = dict(conn.execute("SELECT id, position FROM players").fetchall())
+    finally:
+        conn.close()
+    raw = {}
+    for game_id, team_id, player_id, stat, value in rows:
+        if game_id in possessions:
+            raw.setdefault((game_id, team_id, player_id), {})[stat] = value or 0
+    team_minutes = {}
+    for (game_id, team_id, _), values in raw.items():
+        team_minutes[(game_id, team_id)] = team_minutes.get((game_id, team_id), 0) + values.get("minutes", 0)
+    lines = {}
+    for (game_id, team_id, player_id), values in raw.items():
+        minutes = values.get("minutes", 0)
+        if minutes <= 0:
+            continue
+        total = team_minutes[(game_id, team_id)]
+        share = minutes / (total if total >= 0.75 * TEAM_MINUTES else TEAM_MINUTES) * 5
+        lines.setdefault(game_id, []).append(PlayerLine(
+            game_id, team_id, player_id, minutes, {stat: values.get(stat, 0) for stat in COUNTED},
+            share * possessions[game_id], possessions[game_id]))
+    for game_lines in lines.values():
+        game_lines.sort(key=lambda line: (line.team_id, line.player_id))
+    return lines, positions
+
+
+def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTINGS, before=None,
+                 team_settings=None, expected=None, model=None):
+    """Every league's games in date order: each player who played is projected just before his game is added.
+
+    Yields (competition, game, line, projection). `expected`: {game_id: the team model's expected
+    possessions}; when given, the team walk is skipped (the backtest reuses it across settings), and
+    when empty it is filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk.
+    """
+    model = model if model is not None else PlayerModel(settings)
+    model.positions = positions
+    fill = expected is None or not expected
+    expected = {} if expected is None else expected
+    team_walk = walk_all(games_by_competition, team_settings, before) if fill else _plain_walk(games_by_competition, before)
+    for competition, _team_model, game, team_projection in team_walk:
+        if team_projection is not None:
+            expected[game.game_id] = team_projection.possessions
+        pace = expected.get(game.game_id)
+        projected = [(line, model.project(line.player_id, line.team_id, competition, game.season, pace))
+                     for line in lines.get(game.game_id, [])]
+        for line, projection in projected:
+            yield competition, game, line, projection
+        for line, projection in projected:
+            model.add(line, competition, game.season, projection)
+
+
+def _plain_walk(games_by_competition, before):
+    merged = sorted(((g.start_time, c, g.game_id, g) for c, games in games_by_competition.items() for g in games),
+                    key=lambda x: x[:3])
+    for start, competition, _id, game in merged:
+        if before is not None and start >= before:
+            break
+        yield competition, None, game, None
+
+
+def player_model_before(before, settings=DEFAULT_SETTINGS):
+    """The PlayerModel after every played game that started before `before` (ISO time), cached while the
+    database is unchanged (as analysis/projections.cached_models_before)."""
+    version = _database_version()
+    games = _cached(("games", version), load_all_games)
+    last = max((g.start_time for gs in games.values() for g in gs if g.start_time < before), default="")
+
+    def make():
+        lines, positions = _cached(("player_lines", version), lambda: load_player_lines(games))
+        model = PlayerModel(settings)
+        for _ in walk_players(games, lines, positions, settings, before=last + "~" if last else "", model=model):
+            pass
+        return model
+
+    return _cached(("player_model", version, last, settings), make)
+
+
+def roster(conn, team_id, season, before):
+    """[(player_id, name)]: who played for the team this season (any league) before `before`, and whose
+    latest game was for this team (a player who moved on is left out). Most minutes first."""
+    rows = conn.execute(
+        """SELECT a.player_id, p.name, SUM(COALESCE(gs.stat_value, 0)) AS minutes
+           FROM game_appearances a JOIN games g ON g.id = a.game_id JOIN seasons s ON s.id = g.season_id
+           JOIN players p ON p.id = a.player_id
+           LEFT JOIN game_stats gs ON gs.game_id = a.game_id AND gs.player_id = a.player_id
+                AND gs.entity_type = 'player' AND gs.stat_name = 'minutes' AND gs.period = 'match'
+           WHERE a.team_id = ? AND s.name = ? AND g.start_time < ?
+             AND NOT EXISTS (SELECT 1 FROM game_appearances la JOIN games lg ON lg.id = la.game_id
+                             WHERE la.player_id = a.player_id AND la.team_id <> ?
+                               AND lg.start_time > g.start_time AND lg.start_time < ?)
+           GROUP BY a.player_id ORDER BY minutes DESC""",
+        (team_id, season, before, team_id, before)).fetchall()
+    return [(player_id, name) for player_id, name, _ in rows]
+
+
+def game_player_projections(competition, season, home_id, away_id, start_time, expected_possessions,
+                            settings=DEFAULT_SETTINGS):
+    """{'home': [(name, PlayerProjection)], 'away': [...]}: both rosters before tip-off, most minutes first."""
+    if competition not in COMPETITIONS:
+        raise ValueError(f"unknown competition {competition}")
+    model = player_model_before(start_time, settings)
+    conn = get_connection()
+    try:
+        sides = {}
+        for side, team_id in (("home", home_id), ("away", away_id)):
+            projected = []
+            for player_id, name in roster(conn, team_id, season, start_time):
+                projection = model.project(player_id, team_id, competition, season, expected_possessions)
+                if projection is not None:
+                    projected.append((name, projection))
+            projected.sort(key=lambda item: -item[1].minutes)
+            sides[side] = projected
+    finally:
+        conn.close()
+    return sides
