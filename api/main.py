@@ -92,6 +92,7 @@ from api.models import (
     GamePreviewResponse,
     GameProjectionResponse,
     GamePlayerPicksResponse,
+    MissingPlayerResponse,
     PlayerMarketLine,
     PlayerPickResponse,
     PlayerPicksRow,
@@ -667,19 +668,25 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
     responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"},
                400: {"model": ErrorResponse, "description": "No earlier games to project from"}},
 )
-def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str):
+def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str,
+                 out: Optional[str] = Query(None, max_length=500, pattern=r"^[0-9,]*$", examples=["82,1043"], description=(
+                     "\"What if he's out\": the ids of the players missing the game, comma-separated (empty: nobody). "
+                     "Default: those the latest injury report lists as out."))):
     """Both rosters' projected lines for one game, and where the stats lean against each player's season average.
 
     Made from the games before tip-off only. Each market comes with its mean and spread, so the page can give
-    both sides' chances for any bookmaker's line. Not in the model yet: absences and the opponent's defence.
+    both sides' chances for any bookmaker's line. A missing regular's minutes and output go to the teammates
+    who play; each row keeps what he'd get if everyone played. Not in the model yet: the opponent's defence.
     """
+    absent = None if out is None else [int(part) for part in out.split(",") if part]
     try:
-        found = game_player_picks(competition, source_game_id)
+        found = game_player_picks(competition, source_game_id, absent)
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:
         raise HTTPException(status_code=404, detail=f"No {competition} game with id {source_game_id}.")
-    player_ids = [row.player_id for rows in found.players.values() for row in rows]
+    player_ids = [row.player_id for rows in found.players.values() for row in rows] + \
+        [m.player_id for rows in found.missing.values() for m in rows]
     images = pictures(team_ids=[found.home_id, found.away_id], player_ids=player_ids)
 
     def named(player_id, name):
@@ -692,8 +699,11 @@ def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], 
             players=[PlayerPicksRow(player=named(r.player_id, r.name), position=r.position, minutes=r.minutes,
                                     games=r.games, league_games=r.league_games, season_minutes=r.season_minutes,
                                     note=r.note, markets=[PlayerMarketLine(**vars(m)) for m in r.markets],
-                                    injury=r.injury)
-                     for r in found.players[key]])
+                                    injury=r.injury, everyone_minutes=r.everyone_minutes)
+                     for r in found.players[key]],
+            missing=[MissingPlayerResponse(player=named(m.player_id, m.name), status=m.status, minutes=m.minutes,
+                                           handed_out=m.handed_out, note=m.note)
+                     for m in found.missing.get(key, [])])
 
     return GamePlayerPicksResponse(
         competition=competition, season=found.season, source_game_id=source_game_id, start_time=found.start_time,
@@ -701,7 +711,7 @@ def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], 
         picks=[PlayerPickResponse(player=named(p.player_id, p.name), side_key=p.side_key, market=p.market,
                                   side=p.side, line=p.line, text=p.text, probability=p.probability, mean=p.mean,
                                   reasons=p.reasons) for p in found.picks],
-        method=found.method, track_record=found.track_record)
+        method=found.method, track_record=found.track_record, out_from=found.out_from)
 
 
 @app.post("/odds/page", response_model=OddsPageResponse,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { averageLine, counts, direction, lineChances, marketRows, picksTrackText, tableRows } from './playerpicks.js'
+import { averageLine, counts, direction, lineChances, marketRows, picksTrackText, tableRows, toggleOut } from './playerpicks.js'
 
 describe('lineChances', () => {
   it('matches the count curve worked by hand', () => {
@@ -65,6 +65,26 @@ describe('rows', () => {
     expect(row.cells.pra).toMatchObject({ text: '14.3', dir: 'up' })
     expect(row.cells.pra.title).toBe('pra: projection 14.3 (80%: 1–9) · season 11.0')
     expect(row.cells.threes.dir).toBe('')
+    expect(row.moved).toBeNull()
+  })
+
+  it('shows what a teammate\'s absence moved', () => {
+    const moved = {
+      players: [{
+        ...team.players[0], minutes: 27.4, everyone_minutes: 24.3,
+        markets: team.players[0].markets.map((m) => (m.market === 'pra' ? { ...m, everyone_mean: 13.1 } : m)),
+      }],
+    }
+    const [row] = tableRows(moved)
+    expect(row.moved).toBe('+3.1')
+    expect(row.movedTitle).toBe('24.3 minutes if everyone played')
+    expect(row.cells.pra.title).toBe('pra: projection 14.3 (80%: 1–9) · season 11.0 · 13.1 if everyone played')
+  })
+
+  it('marks a player out or back in', () => {
+    expect(toggleOut([82, 7], 15, false)).toBe('7,15,82')
+    expect(toggleOut([82, 7], 82, true)).toBe('7')
+    expect(toggleOut([82], 82, true)).toBe('')
   })
 
   it('orders a player\'s markets with the main ones first', () => {

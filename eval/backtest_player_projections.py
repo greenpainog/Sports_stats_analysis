@@ -9,7 +9,12 @@ who played is projected from his earlier games only, as on the day. Then:
   (every league), the number a bookmaker's line usually sits near;
 - calibration: a line at that baseline (rounded to x.5), the model's chance of the over, and how
   often the over came in, by band of chance. An honest model's 70% comes in about 70% of the time;
-- picks: the side the model favours, by how strongly, and how often it won.
+- picks: the side the model favours, by how strongly, and how often it won;
+- the same again for the player-games where his team was missing a regular ("with_absences": the
+  regulars who didn't play, as if the injury report was right), where absences can earn their place.
+  Tuning the absences (2026-12-13, older seasons, then held on 2026-27): handing out a missing player's
+  whole minutes, or sharing his shots, rebounds and assists among his teammates, made every league
+  worse; a share of his minutes, mostly to his own position, made it better (see PlayerSettings).
 
 Counted: players with MIN_GAMES games this season before the game and MIN_MINUTES minutes a game,
 the ones bookmakers price. No bookmaker line history exists, so the baseline stands in for the line.
@@ -46,6 +51,8 @@ CANDIDATES = {
     "minutes_prior_games": (0.5, 1, 2, 4),
     "prior_possessions": (20, 60, 120, 200),
     "pace_weight": (0.0, 0.5, 1.0),
+    "absence_minutes": (0.0, 0.5, 1.0),
+    "absence_rates": (0.0, 0.5, 1.0),
 }
 
 
@@ -90,7 +97,8 @@ class _Tally:
                     won = actual > line_at if side == "over" else actual < line_at
                     rule[0], rule[1], rule[2] = rule[0] + 1, rule[1] + chance, rule[2] + won
 
-    def summary(self):
+    def summary(self, affected=None):
+        """The tally's numbers; `affected`: the _Tally of the player-games with a teammate missing."""
         if not self.count:
             return None
         n = self.count
@@ -116,7 +124,13 @@ class _Tally:
             rule = {"picks": picks, "overs": self.rule["over"][0], "unders": self.rule["under"][0],
                     "expected_pct": round(100 * sum(r[1] for r in self.rule.values()) / picks, 1),
                     "hit_pct": round(100 * sum(r[2] for r in self.rule.values()) / picks, 1)}
-        return {"player_games": n, "markets": markets, "page_picks": rule}
+        result = {"player_games": n, "markets": markets, "page_picks": rule}
+        if affected is not None and affected.count:
+            part = affected.summary()
+            result["with_absences"] = {"player_games": part["player_games"], "page_picks": part["page_picks"],
+                                       "markets": {m: {k: v for k, v in part["markets"][m].items() if k != "bands"}
+                                                   for m in KEY_MARKETS}}
+        return result
 
 
 def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
@@ -125,7 +139,7 @@ def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
     (CHANCE_SHRINK by default). pairs: a dict to fill with {(competition, season): {market: [(chance, over)]}}."""
     games, lines, positions, expected = data if data is not None else load_data()
     shrink = CHANCE_SHRINK if shrink is None else shrink
-    tallies = {}
+    tallies, affected = {}, {}
     so_far = {}  # (player_id, season) -> [games, minutes, *market totals]
     for competition, game, line, projection in walk_players(games, lines, positions, settings, expected=expected):
         key = (line.player_id, game.season)
@@ -135,6 +149,8 @@ def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
             n = totals[0]
             baseline = {"minutes": totals[1] / n, **{m: totals[2 + i] / n for i, m in enumerate(MARKETS)}}
             tallies.setdefault((competition, game.season), _Tally(shrink)).add(projection, line, baseline)
+            if projection.absence:
+                affected.setdefault((competition, game.season), _Tally(shrink)).add(projection, line, baseline)
         if totals is None:
             totals = so_far[key] = [0, 0.0] + [0.0] * len(MARKETS)
         totals[0] += 1
@@ -145,7 +161,7 @@ def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
         pairs.update({key: tally.pairs for key, tally in tallies.items()})
     result = {}
     for (competition, season), tally in sorted(tallies.items()):
-        summary = tally.summary()
+        summary = tally.summary(affected.get((competition, season)))
         if summary:
             result.setdefault(competition, {})[season] = summary
     return result
@@ -225,6 +241,14 @@ def report(result):
             if rule:
                 print(f"  the page's picks: {rule['picks']} ({rule['overs']} overs), hit {rule['hit_pct']}% "
                       f"vs said {rule['expected_pct']}%")
+            part = summary.get("with_absences")
+            if part:
+                maes = "  ".join(f"{m} {v['mae']:.2f}/{v['base_mae']:.2f}" for m, v in part["markets"].items())
+                print(f"  with a teammate missing: {part['player_games']} player-games; MAE model/base: {maes}")
+                rule = part.get("page_picks")
+                if rule:
+                    print(f"    picks: {rule['picks']} ({rule['overs']} overs), hit {rule['hit_pct']}% "
+                          f"vs said {rule['expected_pct']}%")
 
 
 def main():

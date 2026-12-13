@@ -1291,6 +1291,8 @@ class PlayerMarketLine(BaseModel):
     season_average: Optional[float] = Field(description="This season before tip-off, every league.")
     last_games: list[float] = Field(description="His last 5 games, latest first.")
     versus: list[float] = Field(description="His games against this opponent this season, latest first.")
+    everyone_mean: Optional[float] = Field(None, description=(
+        "The projection if nobody was missing; null when the missing players don't move it."))
 
 
 class PlayerPicksRow(BaseModel):
@@ -1305,12 +1307,26 @@ class PlayerPicksRow(BaseModel):
     injury: Optional[str] = Field(None, description=(
         "His status on the latest injury report (per Basketnews), for a game not yet played: out, doubtful, "
         "questionable, probable, available or listed."))
+    everyone_minutes: Optional[float] = Field(None, description=(
+        "Projected minutes if nobody was missing; null when the missing players don't move them."))
+
+
+class MissingPlayerResponse(BaseModel):
+    player: Named
+    status: Optional[str] = Field(description="His status on the latest injury report, if listed.")
+    minutes: Optional[float] = Field(description="His projected minutes, when the model counts him.")
+    handed_out: Optional[float] = Field(description=(
+        "The minutes the model hands to his teammates: a share of his own (the backtest's), and fewer when he "
+        "has missed games lately (his teammates' recent games already show it)."))
+    note: Optional[str] = Field(description="Why nothing moves for him, when nothing does.")
 
 
 class PlayerPicksTeam(BaseModel):
     team: Named
-    players: list[PlayerPicksRow] = Field(description="Who played for the team this season and is still with it, "
-                                                      "most projected minutes first.")
+    players: list[PlayerPicksRow] = Field(description="Who played for the team this season, is still with it and "
+                                                      "isn't missing, most projected minutes first.")
+    missing: list[MissingPlayerResponse] = Field(default_factory=list, description=(
+        "Who misses the game: the injury report's out, or the page's choice (`out`)."))
 
 
 class PlayerPickResponse(BaseModel):
@@ -1340,6 +1356,8 @@ class GamePlayerPicksResponse(BaseModel):
     track_record: Optional[dict] = Field(description=(
         "How these picks did in the league's newest season of the backtest (eval/backtest_player_projections.py). "
         "Null until it is run."))
+    out_from: Literal["report", "page"] = Field("report", description=(
+        "Who said who's missing: the latest injury report's out, or the `out` list sent with the request."))
 
 
 class InjuryReportRequest(BaseModel):

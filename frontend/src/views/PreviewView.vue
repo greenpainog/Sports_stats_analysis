@@ -206,7 +206,7 @@ async function clearTeam(team) {
 
 function setTab(value) {
   router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value, without: undefined,
-    side: undefined, view: undefined }, hash: '' })
+    side: undefined, view: undefined, out: undefined }, hash: '' })
 }
 // "Who steps up" in the Lineups tab, starting with this player on his team's card (the injury report's links).
 const stepUpPlayer = computed(() => Number(route.query.without) || null)

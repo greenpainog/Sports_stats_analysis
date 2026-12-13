@@ -96,10 +96,26 @@ export function tableRows(team) {
       const m = byKey[c.key]
       const range = m.low != null ? ` (80%: ${m.low}–${m.high})` : ''
       const season = m.season_average != null ? ` · season ${one(m.season_average)}` : ' · no games this season'
-      cells[c.key] = { text: one(m.mean), dir: direction(m), title: `${m.label}: projection ${one(m.mean)}${range}${season}` }
+      const everyone = m.everyone_mean != null ? ` · ${one(m.everyone_mean)} if everyone played` : ''
+      cells[c.key] = {
+        text: one(m.mean), dir: direction(m), title: `${m.label}: projection ${one(m.mean)}${range}${season}${everyone}`,
+      }
     }
-    return { player: p.player, minutes: one(p.minutes), note: p.note, injury: p.injury ?? null, cells }
+    const moved = p.everyone_minutes != null ? p.minutes - p.everyone_minutes : null
+    return {
+      player: p.player, minutes: one(p.minutes), note: p.note, injury: p.injury ?? null, cells,
+      moved: moved != null && Math.abs(moved) >= 0.05 ? `${moved > 0 ? '+' : '−'}${one(Math.abs(moved))}` : null,
+      movedTitle: moved != null ? `${one(p.everyone_minutes)} minutes if everyone played` : '',
+    }
   })
+}
+
+/** The "out" query value after marking a player out (in = false) or back in (in = true): ids joined by commas. */
+export function toggleOut(missingIds, playerId, back) {
+  const ids = new Set(missingIds)
+  if (back) ids.delete(playerId)
+  else ids.add(playerId)
+  return [...ids].sort((a, b) => a - b).join(',')
 }
 
 /** A player's markets in MARKET_ORDER, each with its season-average line for the box's placeholder. */
