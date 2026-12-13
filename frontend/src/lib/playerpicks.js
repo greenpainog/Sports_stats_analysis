@@ -1,0 +1,122 @@
+// The Projections tab's Player picks (components/PlayerPicks.vue): each player's projected line, where the
+// stats lean against his season average, and both sides of any bookmaker's line.
+// The chance of a line comes from the same count curve as analysis/player_projections.py: a negative
+// binomial with the projection as its mean (a Poisson when it isn't wider), pulled toward 50-50 by the
+// market's shrink (fitted on the backtest).
+
+// The markets in the order shown: the main ones and the combos first.
+export const MARKET_ORDER = [
+  'points', 'rebounds', 'assists', 'pra', 'points_rebounds', 'points_assists', 'rebounds_assists', 'threes',
+  'threes_attempted', 'twos', 'twos_attempted', 'free_throws', 'free_throws_attempted', 'steals', 'blocks', 'turnovers',
+]
+// The team tables' columns.
+export const TABLE_MARKETS = [
+  { key: 'points', label: 'PTS' }, { key: 'rebounds', label: 'REB' }, { key: 'assists', label: 'AST' },
+  { key: 'threes', label: '3PM' }, { key: 'pra', label: 'PRA' },
+]
+// A projection this many spreads from his season average is marked up or down (the picks' rule,
+// PICK_MIN_MOVE in analysis/player_projections.py).
+export const MOVE = 0.2
+
+/** P(X = 0..upTo) for a count with this mean and variance. */
+function terms(mean, variance, upTo) {
+  if (mean <= 0) return [1, ...Array(upTo).fill(0)]
+  const out = []
+  if (variance <= mean * 1.0001) {
+    let p = Math.exp(-mean)
+    out.push(p)
+    for (let k = 0; k < upTo; k += 1) {
+      p *= mean / (k + 1)
+      out.push(p)
+    }
+    return out
+  }
+  const r = (mean * mean) / (variance - mean)
+  const q = mean / variance
+  let p = Math.exp(r * Math.log(q))
+  out.push(p)
+  for (let k = 0; k < upTo; k += 1) {
+    p *= ((k + r) / (k + 1)) * (1 - q)
+    out.push(p)
+  }
+  return out
+}
+
+/** P(X <= k). */
+function atMost(mean, variance, k) {
+  if (k < 0) return 0
+  return Math.min(1, terms(mean, variance, k).reduce((a, b) => a + b, 0))
+}
+
+/**
+ * Both sides of a line for one market ({ mean, variance, shrink }): { over, under, push } (push: a
+ * whole-number line landing exactly), or null without a spread or a usable line.
+ */
+export function lineChances(market, line) {
+  const value = Number(line)
+  if (market?.variance == null || line === '' || line == null || !Number.isFinite(value) || value < 0) return null
+  const over = 1 - atMost(market.mean, market.variance, Math.floor(value))
+  const under = atMost(market.mean, market.variance, Math.ceil(value) - 1)
+  const push = Math.max(0, 1 - over - under)
+  const even = (1 - push) / 2
+  const k = market.shrink ?? 1
+  return { over: even + k * (over - even), under: even + k * (under - even), push }
+}
+
+/** The half point next to his season average (2.5 for 2.3; 20 -> 20.5), or null without one. */
+export function averageLine(average) {
+  if (average == null) return null
+  return Math.floor(average) + 0.5
+}
+
+/** How far the projection moved from his season average, in spreads (null without both). */
+export function move(market) {
+  if (market?.variance == null || market.season_average == null) return null
+  return (market.mean - market.season_average) / Math.sqrt(Math.max(market.variance, 1e-9))
+}
+
+/** 'up', 'down' or '' for a market's projection against his season average. */
+export function direction(market) {
+  const m = move(market)
+  if (m == null || Math.abs(m) < MOVE) return ''
+  return m > 0 ? 'up' : 'down'
+}
+
+/** 19.79 -> "19.8"; 2 -> "2.0". */
+export function one(value) {
+  return value == null ? '–' : Number(value).toFixed(1)
+}
+
+/** A team's table rows: { player, minutes, note, injury, cells: { key: { text, dir, title } } }. */
+export function tableRows(team) {
+  return (team?.players ?? []).map((p) => {
+    const byKey = Object.fromEntries(p.markets.map((m) => [m.market, m]))
+    const cells = {}
+    for (const c of TABLE_MARKETS) {
+      const m = byKey[c.key]
+      const range = m.low != null ? ` (80%: ${m.low}–${m.high})` : ''
+      const season = m.season_average != null ? ` · season ${one(m.season_average)}` : ' · no games this season'
+      cells[c.key] = { text: one(m.mean), dir: direction(m), title: `${m.label}: projection ${one(m.mean)}${range}${season}` }
+    }
+    return { player: p.player, minutes: one(p.minutes), note: p.note, injury: p.injury ?? null, cells }
+  })
+}
+
+/** A player's markets in MARKET_ORDER, each with its season-average line for the box's placeholder. */
+export function marketRows(player) {
+  const byKey = Object.fromEntries((player?.markets ?? []).map((m) => [m.market, m]))
+  return MARKET_ORDER.filter((k) => byKey[k]).map((k) => ({ ...byKey[k], averageLine: averageLine(byKey[k].season_average) }))
+}
+
+/** The backtest in one sentence, or '' without one. */
+export function picksTrackText(record, league) {
+  if (!record?.picks) return ''
+  return `Tested on the ${record.season} ${league} games so far (${record.player_games.toLocaleString('en-GB')} `
+    + `player-games): picks like these came in ${record.hit_pct}% of the time (${record.picks.toLocaleString('en-GB')} `
+    + `picks), where the model said ${record.expected_pct}%.`
+}
+
+/** [25, 19, 2.5] -> "25, 19, 2.5"; [] -> "–". */
+export function counts(values) {
+  return values?.length ? values.map((v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))).join(', ') : '–'
+}

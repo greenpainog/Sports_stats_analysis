@@ -156,6 +156,19 @@ export async function getProjection(competition, sourceGameId, lines = {}, signa
 }
 
 /**
+ * One game's player picks (GET /previews/{competition}/{id}/players): both rosters' projected lines, made from
+ * the games before tip-off, and where the stats lean against each player's season average.
+ * Returns { picks }, { picks: null } when there is no such game, or { error }.
+ */
+export async function getPlayerPicks(competition, sourceGameId, signal) {
+  const path = `/previews/${encodeURIComponent(competition)}/${encodeURIComponent(sourceGameId)}/players`
+  const { status, data } = await get(path, {}, signal)
+  if (status === 404) return { picks: null }
+  if (status !== 200 || !data?.home) return { error: failure(status, data) }
+  return { picks: data }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *

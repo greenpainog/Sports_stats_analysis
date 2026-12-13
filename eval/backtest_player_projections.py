@@ -22,8 +22,8 @@ import math
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKETS, load_player_lines, market_value,
-                                         walk_players)
+from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKETS, PICK_MARKETS, load_player_lines,
+                                         market_value, season_average_pick, walk_players)
 from analysis.projections import load_all_games
 
 MIN_GAMES = 3
@@ -58,6 +58,7 @@ class _Tally:
         self.base = {m: 0.0 for m in KEY_MARKETS + MARKETS}
         self.bands = {m: [[0, 0.0, 0] for _ in BANDS[:-1]] for m in MARKETS}  # [lines, chance sum, overs]
         self.picks = {m: [[0, 0.0, 0] for _ in PICK_BANDS] for m in MARKETS}  # [picks, chance sum, wins]
+        self.rule = {"over": [0, 0.0, 0], "under": [0, 0.0, 0]}  # the page's picks (season_average_pick)
 
     def add(self, projection, line, baseline):
         self.count += 1
@@ -81,6 +82,13 @@ class _Tally:
                 if low <= sure < high:
                     pick = self.picks[market][i]
                     pick[0], pick[1], pick[2] = pick[0] + 1, pick[1] + sure, pick[2] + won
+            if market in PICK_MARKETS:
+                found = season_average_pick(projection, market, baseline[market], self.shrink)
+                if found:
+                    side, line_at, chance = found
+                    rule = self.rule[side]
+                    won = actual > line_at if side == "over" else actual < line_at
+                    rule[0], rule[1], rule[2] = rule[0] + 1, rule[1] + chance, rule[2] + won
 
     def summary(self):
         if not self.count:
@@ -102,7 +110,13 @@ class _Tally:
                                        "hit_pct": round(100 * p[2] / p[0], 1)}
                                       for (low, _), p in zip(PICK_BANDS, self.picks[market]) if p[0]]
             markets[market] = entry
-        return {"player_games": n, "markets": markets}
+        picks = sum(r[0] for r in self.rule.values())
+        rule = None
+        if picks:
+            rule = {"picks": picks, "overs": self.rule["over"][0], "unders": self.rule["under"][0],
+                    "expected_pct": round(100 * sum(r[1] for r in self.rule.values()) / picks, 1),
+                    "hit_pct": round(100 * sum(r[2] for r in self.rule.values()) / picks, 1)}
+        return {"player_games": n, "markets": markets, "page_picks": rule}
 
 
 def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
@@ -207,6 +221,10 @@ def report(result):
                 picks = "  ".join(f"{p['picks']}: {p['hit_pct']:.0f}/{p['expected_pct']:.0f}" for p in m.get("picks", []))
                 calib = f"{m['calibration_error']:5.1f}" if "calibration_error" in m else "     "
                 print(f"  {market:24s} {m['mae']:6.2f} {m['base_mae']:6.2f} {better:6.1f}% {calib}   {picks}")
+            rule = summary.get("page_picks")
+            if rule:
+                print(f"  the page's picks: {rule['picks']} ({rule['overs']} overs), hit {rule['hit_pct']}% "
+                      f"vs said {rule['expected_pct']}%")
 
 
 def main():
