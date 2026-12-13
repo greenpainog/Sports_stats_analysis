@@ -146,9 +146,11 @@ export async function getWithoutPlayer(teamId, playerId, { season, competition }
  * Returns { projection }, { projection: null } when there is no such game, or { error } (also when there
  * are no earlier games to project from).
  */
-export async function getProjection(competition, sourceGameId, lines = {}, signal) {
+export async function getProjection(competition, sourceGameId, lines = {}, signal, out = null) {
   const path = `/previews/${encodeURIComponent(competition)}/${encodeURIComponent(sourceGameId)}/projection`
   const params = Object.fromEntries(Object.entries(lines).filter(([, v]) => v !== null && v !== undefined && v !== ''))
+  // out: "what if he's out", the missing players' ids ('' for nobody); null keeps the injury report's.
+  if (out != null) params.out = out
   const { status, data } = await get(path, params, signal)
   if (status === 404) return { projection: null }
   if (status !== 200 || !data?.periods) return { error: failure(status, data) }

@@ -113,6 +113,7 @@ from api.models import (
     PreviewTeam,
     ProjectedPeriod,
     ProjectionSuggestion,
+    ProjectionMissing,
     ProjectionTeam,
     SeasonGameRow,
     StepUpLine,
@@ -135,7 +136,7 @@ from analysis.absences import without_player
 from analysis.boxscore import box_score
 from analysis.game_preview import game_preview
 from analysis.game_player_picks import game_player_picks
-from analysis.game_projection import game_projection
+from analysis.game_projection import absence_shifts, game_projection
 from analysis.player_projections import player_model_before
 from analysis.projections import cached_models_before
 from analysis.injuries import SOURCE_NAMES, clear_team, store_report
@@ -619,29 +620,43 @@ def team_without(
 def projection(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str,
                handicap: Optional[float] = Query(None, ge=-60, le=60, description=(
                    "A bookmaker's handicap for the HOME team, e.g. 6.5 when the away team is -6.5.")),
-               total: Optional[float] = Query(None, ge=50, le=300, description="A bookmaker's total points line.")):
+               total: Optional[float] = Query(None, ge=50, le=300, description="A bookmaker's total points line."),
+               out: Optional[str] = Query(None, max_length=500, pattern=r"^[0-9,]*$", examples=["82,1043"], description=(
+                   "\"What if he's out\": the ids of the players missing the game, comma-separated (empty: nobody). "
+                   "Default: those the latest injury report lists as out."))):
     """One game's projection, as suggestions: each team's points, the total, the margin and lines.
 
     Made from the games before tip-off only. Every suggested line is the boldest one the model
     gives 75% or more, with the stats behind it; `method` says how, and `track_record` how the
     model did in the league's newest season (run `python -m eval.backtest_projections` to fill it).
     With `handicap` and/or `total` (a bookmaker's lines), `line_checks` gives each side's chance.
+    A missing top scorer takes points off his team and adds some to the opponent (`missing`, `absence_points`).
     """
+    absent = None if out is None else [int(part) for part in out.split(",") if part]
     try:
-        found = game_projection(competition, source_game_id, handicap=handicap, total=total)
+        found = game_projection(competition, source_game_id, handicap=handicap, total=total, out=absent)
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:
         raise HTTPException(status_code=404, detail=f"No {competition} game with id {source_game_id}.")
     p = found.projection
-    images = pictures(team_ids=[found.home_id, found.away_id])
+    images = pictures(team_ids=[found.home_id, found.away_id],
+                      player_ids=[m.player_id for rows in found.missing.values() for m in rows])
+    shifts = absence_shifts(p)
 
     def team(side, rating):
         tid = found.home_id if side == "home" else found.away_id
         return ProjectionTeam(team=Named(id=tid, name=found.names[tid], image=images.team(tid)),
                               offence=round(rating.offence, 1), defence=round(rating.defence, 1),
                               possessions=round(rating.possessions, 1), games=rating.games,
-                              edges=[e.text for e in found.edges[side]])
+                              edges=[e.text for e in found.edges[side]],
+                              missing=[ProjectionMissing(player=Named(id=m.player_id, name=m.name,
+                                                                      image=images.player(m.player_id)),
+                                                         status=m.status, points=m.points, presence=m.presence,
+                                                         value=m.value, note=m.note, own=m.own,
+                                                         opponent=m.opponent)
+                                       for m in found.missing.get(side, [])],
+                              absence_points=round(shifts[side], 1))
 
     def sd(value):
         return None if value is None else round(value, 1)
@@ -661,7 +676,8 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
         offers=[ProjectionOffer(bookmaker=BOOKMAKER_NAMES.get(o.bookmaker, o.bookmaker), fetched_at=o.fetched_at,
                                 source_url=o.source_url, lines=[PricedLineResponse(**vars(line)) for line in lines])
                 for o, lines in found.offers],
-        factors=found.factors, context=found.context, method=found.method, track_record=found.track_record)
+        factors=found.factors, context=found.context, method=found.method, track_record=found.track_record,
+        out_from=found.out_from)
 
 
 @app.get(

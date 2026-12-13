@@ -9,7 +9,13 @@ from analysis.player_projections import (CHANCE_SHRINK, COUNTED, DEFAULT_SETTING
                                          PlayerModel, PlayerProjection, PlayerSettings, _Misses, chance_over, load_player_lines, market_value, quantile,
                                          roster, season_average_pick, walk_players)
 from analysis import player_projections
+from dataclasses import replace
+
+from fastapi.testclient import TestClient
+
+from analysis import projections
 from analysis.projections import clear_cache, load_all_games
+from api.main import app
 from database.repositories import save_game_bundle
 from database.schema import create_tables
 
@@ -362,6 +368,29 @@ def test_what_if_he_is_out(league):
     nobody = game_player_picks("euroleague", "E3", out=[])
     assert nobody.out_from == "page" and nobody.missing == {"home": [], "away": []}
     assert sorted(row.name for row in nobody.players["away"]) == ["Ace", "Mover"]
+
+
+def test_a_missing_scorer_moves_the_team_projection(league, monkeypatch):
+    # From 0 points up, so the test league's modest scorers count (the real line is for top scorers).
+    monkeypatch.setitem(projections.LEAGUE_SETTINGS, "euroleague", replace(
+        projections.LEAGUE_SETTINGS["euroleague"], absence_from=0, absence_own=0.5, absence_opponent=0.25))
+    clear_cache()
+    client = TestClient(app)
+    plain = client.get("/previews/euroleague/E3/projection").json()  # played: no report, nobody missing
+    out = client.get(f"/previews/euroleague/E3/projection?out={league['Ace']}").json()
+    assert plain["out_from"] == "report" and plain["away"]["missing"] == [] and plain["away"]["absence_points"] == 0
+    assert out["out_from"] == "page"
+    (ace,) = out["away"]["missing"]
+    assert ace["player"]["name"] == "Ace" and ace["presence"] == 1 and ace["note"] is None
+    assert ace["points"] > 5 and ace["value"] == pytest.approx(ace["points"], abs=0.06)
+    # Alpha (away) scores half his points less, Beta a quarter of them more.
+    assert out["away"]["absence_points"] == pytest.approx(-0.5 * ace["points"], abs=0.1)
+    assert out["home"]["absence_points"] == pytest.approx(0.25 * ace["points"], abs=0.1)
+    before, after = plain["periods"][0], out["periods"][0]
+    assert after["away"] == pytest.approx(before["away"] - 0.5 * ace["points"], abs=0.1)
+    assert after["margin"] == pytest.approx(before["margin"] + 0.75 * ace["points"], abs=0.15)
+    assert any("Missing players" in m for m in out["method"])
+    clear_cache()
 
 
 def test_roster_leaves_out_players_who_moved(league):

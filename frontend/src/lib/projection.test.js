@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { leans, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance } from './projection.js'
+import {
+  absenceRows, leans, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance,
+} from './projection.js'
 
 const line = (period, kind, side, value, price, probability) => ({
   period, kind, side, line: value, price, probability, text: `${side} ${value ?? ''}`.trim(), implied: 1 / price, likely: false,
@@ -82,5 +84,37 @@ describe('trackText', () => {
     expect(trackText({ season: '2026-27', games: 42, winner_pct: 81, margin: 10.01, base_margin: 10.28, all_lines: { bets: 346 } }))
       .toBe('Tested on the 2026-27 games so far (42): the team it favoured won 81%; the margin missed by 10.0 points on average (season averages alone: 10.3).')
     expect(trackText(null)).toBe('')
+    const out = { games: 17, margin: 9.61, margin_without: 10.46 }
+    expect(trackText({ season: '2026-27', games: 130, margin: 9.9, base_margin: 10.28, absence_games: out }))
+      .toBe('Tested on the 2026-27 games so far (130): the margin missed by 9.9 points on average (season averages '
+        + 'alone: 10.3); in the 17 with a top scorer out, 9.6 (10.5 without counting the absences; a small sample).')
+    expect(trackText({ season: '2026-27', games: 5, absence_games: { games: 0 } })).toBe('Tested on the 2026-27 games so far (5).')
+  })
+})
+
+describe('absenceRows', () => {
+  const team = (id, name, missing = [], points = 0) => ({ team: { id, name }, missing, absence_points: points })
+  const star = { player: { id: 7, name: 'Star' }, status: 'out', points: 17.2, presence: 0.8, value: 4.2, own: -3.4, opponent: 1.1, note: null }
+  const bench = { player: { id: 8, name: 'Bench' }, status: null, points: 6.1, presence: 1, value: 0, own: 0, opponent: 0, note: 'under 12' }
+  const game = { period: 'game', home: 80, away: 76, margin: 4, total: 156 }
+
+  it('lists each team\'s missing, what each one moves, and the score without them', () => {
+    const p = { home: team(1, 'Home', [star, bench], -3.4), away: team(2, 'Away', [], 1.1), periods: [game] }
+    const rows = absenceRows(p, ['away', 'home'])
+    expect(rows.teams.map((t) => t.side)).toEqual(['away', 'home'])
+    expect(rows.any && rows.counted).toBe(true)
+    const [s, b] = rows.teams[1].chips
+    expect([s.text, s.counts, b.text, b.counts, b.title]).toEqual(['−3.4', true, 'no change', false, 'under 12'])
+    expect(s.title).toBe('17.2 points projected if he played (he played 80% of its recent games): Home −3.4, Away +1.1.')
+    expect(rows.without.home).toBeCloseTo(83.4)
+    expect(rows.without.away).toBeCloseTo(74.9)
+    expect(rows.without.margin).toBeCloseTo(8.5)
+    expect(rows.without.total).toBeCloseTo(158.3)
+  })
+
+  it('nobody missing, or nobody who counts: no score without them', () => {
+    const p = { home: team(1, 'Home', [bench]), away: team(2, 'Away'), periods: [game] }
+    expect(absenceRows(p, ['home', 'away'])).toMatchObject({ any: true, counted: false, without: null })
+    expect(absenceRows(null, ['home', 'away'])).toEqual({ any: false, counted: false, teams: [], without: null })
   })
 })

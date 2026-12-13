@@ -437,6 +437,16 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   - the latest injury report (never guessed from missed games).
 
   These are reasons to read next to a line, not weights in the model.
+- **Missing players** (`analysis/projections.with_absences`): the injury report's "out" before tip-off,
+  or the Player picks' "what if he's out" (`?out=ids`, shared by both views). Each one counts by his
+  projected points above 12 (the player model's, times how often he played lately): his team scores
+  0.8 x that less and the opponent 0.25 x it more. So a 17-point scorer out takes about 4 points off his
+  team and adds about 1 to the opponent. In the backtest (a team's regulars who didn't play counted as
+  missing), other players' absences barely moved scores: their minutes went to teammates who scored
+  about as much. Picked on 2024-26 (`--tune-absences`): in the 177 games with a top scorer out the
+  margin missed by 10.6 instead of 10.75. On 2026-27's 33 such games it was 10.1 either way (better in
+  the Euroleague, worse in the EuroCup and GBL), and the total 16.1 instead of 16.4. A small effect so
+  far, shown with each line's reasons and on the page with the score without the absences.
 - **Backtest** (`python -m eval.backtest_projections`, `--tune` to re-pick the settings on older
   seasons): every game projected from the games before it. In every league and season the 75%
   lines hit 75-78% of the time, so the probabilities are honest. The model misses a team's points
