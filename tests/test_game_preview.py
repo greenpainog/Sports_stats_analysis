@@ -80,11 +80,22 @@ def test_fixture_and_both_records(league):
     assert (home.wins, home.losses, home.home, home.away, home.last_10, home.streak) == (
         2, 1, (2, 0), (0, 1), (2, 1), "W1")
     assert (away.wins, away.losses, away.streak) == (0, 1, "L1")
-    assert [(g.opponent_id, g.team_score, g.opponent_score) for g in home.last_games] == [
-        (league["Gamma"], 85, 80), (league["Gamma"], 75, 90), (league["Beta"], 80, 70)]
+    assert [(g.competition, g.venue, g.opponent_id, g.team_score, g.opponent_score) for g in home.season_games] == [
+        ("euroleague", "home", league["Gamma"], 85, 80), ("euroleague", "away", league["Gamma"], 75, 90),
+        ("greek_league", "home", league["Beta"], 95, 60), ("euroleague", "home", league["Beta"], 80, 70)]
     assert len(p.standings) == 1 and [r.team_id for r in p.standings[0].teams][:1] == [home.standing.team_id]
     assert p.team_count == 3 and p.team_names[league["Gamma"]] == "Gamma"
     assert next(s for s in home.stats if s.stat == "points").value == 80
+
+
+def test_stats_at_home_and_away(league):
+    p = game_preview("euroleague", "E2026-9", now=NOW)
+    points = lambda lines: next((s.value, s.rank, s.opponent) for s in lines if s.stat == "points")
+    assert (p.home.venue_games, p.away.venue_games) == ({"home": 2, "away": 1}, {"home": 0, "away": 1})
+    assert points(p.home.stats) == (80, 2, 80)  # Euroleague only: 80, 75, 85; Gamma 85
+    assert points(p.home.venue_stats["home"]) == (82.5, 2, 75)  # 80 and 85; Gamma scored 90 at home
+    assert points(p.home.venue_stats["away"]) == (75, 2, 90)  # Gamma scored 80 at Alpha, Beta 70
+    assert p.away.venue_stats["home"] == []
 
 
 def test_leaders_need_half_the_games(league):
@@ -130,5 +141,11 @@ def test_endpoint(league):
     ace = next(pl for pl in body["home"]["players"] if pl["player"]["name"] == "Ace")
     assert ace["versus"]["games"] == 2
     assert [m["competition"] for m in body["head_to_head"]] == ["greek_league", "euroleague"]
+    assert [g["competition"] for g in body["home"]["season_games"]] == [
+        "euroleague", "euroleague", "greek_league", "euroleague"]
+    assert body["home"]["season_games"][0]["opponent"]["name"] == "Gamma"
+    assert body["home"]["venue_stats"]["away"]["games"] == 1
+    assert body["home"]["venue_stats"]["home"]["stats"][0] == {
+        "stat": "points", "value": 82.5, "rank": 2, "opponent": 75, "opponent_rank": 1}
     assert client.get("/previews/euroleague/E2026-99").status_code == 404
     assert client.get("/previews/nba/E2026-9").status_code == 422

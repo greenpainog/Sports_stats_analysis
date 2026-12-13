@@ -785,6 +785,8 @@ class BoxTeam(BaseModel):
     coach: Optional[str]
     players: list[BoxPlayer] = Field(description="Starters first, then by minutes played.")
     totals: dict[str, Optional[float]] = Field(description="The team's own totals for the game.")
+    advanced: dict[str, float] = Field(default_factory=dict, description=(
+        "The game's possessions, pace, ratings (per 100 possessions), eFG%, TS%, rebound shares..."))
 
 
 class BoxPeriod(BaseModel):
@@ -1033,6 +1035,29 @@ class Injury(BaseModel):
     source_url: str = Field(description="The report's article.")
 
 
+class SeasonGameRow(BaseModel):
+    game_id: int
+    start_time: str
+    competition: Competition
+    phase: Optional[Phase]
+    round_number: Optional[int]
+    venue: Venue
+    opponent: Named
+    team_score: int
+    opponent_score: int
+
+
+class VenueSplit(BaseModel):
+    games: int = Field(description="Games at this venue this season, in this league.")
+    stats: list[TeamStatLine] = Field(description=(
+        "Per game over those games only, ranked among every team's games at that venue (1 = best)."))
+
+
+class VenueSplits(BaseModel):
+    home: VenueSplit
+    away: VenueSplit
+
+
 class PreviewTeam(BaseModel):
     team: Named
     record: TeamRecord
@@ -1040,8 +1065,10 @@ class PreviewTeam(BaseModel):
     last_10_losses: int
     streak: Optional[str] = Field(description="e.g. 'W3' (every phase); null before its first game.")
     standing: Optional[StandingRow] = Field(description="Its row in the regular-season table.")
-    last_games: list[TeamGameRow] = Field(description="Its last 5 games in this league and season, newest first.")
+    season_games: list[SeasonGameRow] = Field(description=(
+        "Every game it played this season, in any league (Euroleague and Greek league...), newest first."))
     stats: list[TeamStatLine] = Field(description="Per game, with league ranks (1 = best).")
+    venue_stats: VenueSplits = Field(description="The same stats over its home games and its away games only.")
     leaders: list[PreviewLeader] = Field(description=(
         "Best per-game points, rebounds, assists and PIR among players with at least half of the team's games."))
     players: list[PreviewPlayer] = Field(description="Everyone who played for it this season, most points first.")

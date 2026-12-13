@@ -155,11 +155,15 @@ def _ranked(rows, stat, team_id, lower_is_better):
     return mine, better + 1
 
 
-def _team_stats(team_id, competition, season):
-    """(teams ranked, [StatLine]) or (0, []) when the league has no played games that season."""
+def _team_stats(team_id, competition, season, venue=None):
+    """(teams ranked, [StatLine]) or (0, []) when the league has no played games that season.
+
+    venue: 'home' or 'away' for the team's games there only, ranked among every team's
+    games at that venue; None for all its games.
+    """
     try:
-        own = team_rankings(season=season, competition=competition)
-        allowed = team_rankings(season=season, competition=competition, side="opponent")
+        own = team_rankings(season=season, competition=competition, venue=venue)
+        allowed = team_rankings(season=season, competition=competition, side="opponent", venue=venue)
     except QueryError:
         return 0, []
     if own.row(team_id) is None:
