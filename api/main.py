@@ -107,6 +107,10 @@ from api.models import (
     ProjectionSuggestion,
     ProjectionTeam,
     SeasonGameRow,
+    StepUpLine,
+    StepUpTeam,
+    StepUpTeammate,
+    StepUpView,
     TeamGameRow,
     VenueSplit,
     VenueSplits,
@@ -117,7 +121,9 @@ from api.models import (
     TeamSeason,
     TeamStatLine,
     TeamUpcomingGame,
+    WithoutPlayerResponse,
 )
+from analysis.absences import without_player
 from analysis.boxscore import box_score
 from analysis.game_preview import game_preview
 from analysis.game_projection import game_projection
@@ -539,6 +545,57 @@ def team(
                             bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)))
                  for p in found.players],
         history=[TeamSeason(**vars(h)) for h in found.history])
+
+
+@app.get(
+    "/teams/{team_id}/without/{player_id}",
+    response_model=WithoutPlayerResponse,
+    responses={404: {"model": ErrorResponse, "description": "No team or player with that id"},
+               400: {"model": ErrorResponse, "description": "He never played for that team, or not that season"}},
+)
+def team_without(
+    team_id: int,
+    player_id: int,
+    season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
+                               description="A season he played for the team, e.g. 2025-26; his latest if left out."),
+    competition: Literal["all", "euroleague", "eurocup", "greek_league"] = Query(
+        "all", description="Which league's games count; every league by default."),
+):
+    """Who steps up when this player is out: each teammate with him and without him.
+
+    `missed`: the team's games he didn't play (every league, from the box scores), each teammate's
+    per-game numbers in them next to the games both played. `on_floor`: the games he played, split by
+    whether he was on the floor (Euroleague and EuroCup play-by-play only), each teammate's numbers
+    per 40 minutes on the floor. Shot share is the teammate's part of the team's field-goal attempts
+    in that time. Small samples are flagged, never left out. A missed game says nothing about injuries.
+    """
+    try:
+        found = without_player(team_id, player_id, season, competition)
+    except QueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No team {team_id} or player {player_id}.")
+    views = (found.missed, found.on_floor)
+    images = pictures(team_ids=[team_id], player_ids=[player_id, *{t.player_id for v in views for t in v.teammates}])
+
+    def line(value):
+        return None if value is None else StepUpLine(**vars(value))
+
+    def view(value):
+        return StepUpView(
+            games=value.games, note=value.note,
+            team_with=StepUpTeam(**vars(value.team_with)) if value.team_with else None,
+            team_without=StepUpTeam(**vars(value.team_without)) if value.team_without else None,
+            teammates=[StepUpTeammate(player=Named(id=t.player_id, name=t.name, image=images.player(t.player_id)),
+                                      position=t.position, with_him=line(t.with_him),
+                                      without_him=line(t.without_him), small_sample=t.small_sample)
+                       for t in value.teammates])
+
+    return WithoutPlayerResponse(
+        team=Named(id=team_id, name=found.team_name, image=images.team(team_id)),
+        player=Named(id=player_id, name=found.player_name, image=images.player(player_id)),
+        season=found.season, competition=found.competition, seasons=found.seasons, leagues=found.leagues,
+        absent=line(found.absent), missed=view(found.missed), on_floor=view(found.on_floor))
 
 @app.get(
     "/previews/{competition}/{source_game_id}/projection",

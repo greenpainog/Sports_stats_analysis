@@ -126,6 +126,21 @@ export async function getPreview(competition, sourceGameId, signal) {
 }
 
 /**
+ * Who steps up when a player is out (GET /teams/{id}/without/{player_id}): each teammate with him and
+ * without him, in the games he missed and in the minutes he sat.
+ * options: { season, competition } ('all' or one league). Returns { data } or { error }.
+ */
+export async function getWithoutPlayer(teamId, playerId, { season, competition } = {}, signal) {
+  const params = {}
+  if (season) params.season = season
+  if (competition) params.competition = competition
+  const path = `/teams/${encodeURIComponent(teamId)}/without/${encodeURIComponent(playerId)}`
+  const { status, data } = await get(path, params, signal)
+  if (status !== 200 || !data?.missed) return { error: failure(status, data) }
+  return { data }
+}
+
+/**
  * One game's projection (GET /previews/{competition}/{id}/projection), made from the games before tip-off.
  * lines: optional { handicap, total }, a bookmaker's lines to check (handicap for the home team).
  * Returns { projection }, { projection: null } when there is no such game, or { error } (also when there

@@ -1004,6 +1004,63 @@ class TeamPageResponse(BaseModel):
     history: list[TeamSeason] = Field(description="Each loaded season in this league, newest first.")
 
 
+# --- Who steps up without a player ----------------------------------------------------
+
+
+class StepUpLine(BaseModel):
+    """One player's numbers with the absent player, or without him."""
+    games: int
+    minutes: float = Field(description="Games he missed: per game. Minutes he sat: in all.")
+    values: dict[str, float] = Field(description=(
+        "Games he missed: per game. Minutes he sat: per 40 minutes on the floor. points, fg2_made, "
+        "fg2_attempted, fg3_made, fg3_attempted, ft_made, ft_attempted, total_rebounds, assists, steals, "
+        "blocks, turnovers, fg_attempted (2PA + 3PA)."))
+    shot_share: Optional[float] = Field(description="% of the team's field-goal attempts in that time.")
+
+
+class StepUpTeam(BaseModel):
+    """The team with him or without him. Games he missed: record and points per game.
+    Minutes he sat: minutes, points in that time and ratings per 100 possessions."""
+    games: int
+    minutes: Optional[float] = None
+    wins: Optional[int] = None
+    losses: Optional[int] = None
+    points_for: Optional[float] = None
+    points_against: Optional[float] = None
+    off_rating: Optional[float] = None
+    def_rating: Optional[float] = None
+    net_rating: Optional[float] = None
+
+
+class StepUpTeammate(BaseModel):
+    player: Named
+    position: Optional[str]
+    with_him: Optional[StepUpLine] = Field(description="Null: never played (or on the floor) with him in these games.")
+    without_him: StepUpLine
+    small_sample: bool = Field(description="Fewer than 3 games, or under 40 minutes, with him or without him.")
+
+
+class StepUpView(BaseModel):
+    games: int = Field(description="Games he missed, or games he played that have sound play-by-play.")
+    teammates: list[StepUpTeammate] = Field(description="Most extra shots without him first, small samples last.")
+    team_with: Optional[StepUpTeam]
+    team_without: Optional[StepUpTeam]
+    note: Optional[str] = Field(description="Why the view is empty or partial.")
+
+
+class WithoutPlayerResponse(BaseModel):
+    team: Named
+    player: Named
+    season: str
+    competition: Literal["all", "euroleague", "eurocup", "greek_league"]
+    seasons: list[str] = Field(description="Every season he played for the team, newest first.")
+    leagues: list[Competition] = Field(description="The team's leagues this season where he played for it.")
+    absent: Optional[StepUpLine] = Field(description="His own numbers per game in the games he played.")
+    missed: StepUpView = Field(description="The games he missed, from the box scores (every league).")
+    on_floor: StepUpView = Field(description="The minutes he sat in the games he played, from the play-by-play "
+                                             "(Euroleague and EuroCup only).")
+
+
 # --- One game's preview -------------------------------------------------------------
 
 
