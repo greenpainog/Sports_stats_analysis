@@ -492,6 +492,11 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
   position; the less he has played lately, the less moves. Each number keeps what it would be if
   everyone played. On earlier seasons, handing out all his minutes, or his shots on top, did worse:
   whoever comes in for him is usually already on the roster with minutes of his own.
+- **Blowout risk:** when the team model expects a lopsided game (either way), starters tend to sit
+  the end of it. So 2% of each player's minutes above 18 come off for every point of the expected
+  margin above 5 (at most half); his output per minute stays. On the backtest, starters in games
+  expected to go 12+ had been projected 2.4 minutes too many, now 0.3 (0.5 on 2026-27). The bench
+  stays as it is: giving it more minutes did worse. Each team card says so, and each pick it moves.
 - **Chances:** a count curve (negative binomial) whose spread is fitted to the model's past misses in
   each league, pulled toward 50-50 where the backtest said so.
 - **Picks:** the side of the half point next to his season average (near where a bookmaker sets his
@@ -499,8 +504,8 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
   lists as out or doubtful get none.
 - **Backtest** (`python -m eval.backtest_player_projections`, `--tune` to re-pick the settings on the
   older seasons): every player-game projected from the games before it. On 2026-27 the picks came in
-  67.4% of the time (6,457 picks) where the model said 66.1%; those it gave 70%+ came in 77%. The
-  newest season's record comes with every game (`track_record`).
+  67.2% of the time (6,583 picks) where the model said 66.1%. The newest season's record comes with
+  every game (`track_record`).
 
 ## Bookmakers' odds (on your PC only)
 

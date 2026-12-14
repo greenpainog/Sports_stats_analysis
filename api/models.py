@@ -1333,6 +1333,8 @@ class PlayerPicksRow(BaseModel):
         "questionable, probable, available or listed."))
     everyone_minutes: Optional[float] = Field(None, description=(
         "Projected minutes if nobody was missing; null when the missing players don't move them."))
+    blowout_minutes: Optional[float] = Field(None, description=(
+        "The minutes blowout risk takes off his projection (already out of `minutes`); null when none."))
 
 
 class MissingPlayerResponse(BaseModel):
@@ -1357,6 +1359,12 @@ class OpponentAllowsResponse(BaseModel):
     items: list[AllowedResponse]
 
 
+class BlowoutRisk(BaseModel):
+    margin: float = Field(description="The team's expected margin by the team model (negative: it's expected to lose), "
+                                      "before who's missing.")
+    share: float = Field(description="The share of each player's minutes above 18 that comes off.")
+
+
 class PlayerPicksTeam(BaseModel):
     team: Named
     players: list[PlayerPicksRow] = Field(description="Who played for the team this season, is still with it and "
@@ -1366,6 +1374,8 @@ class PlayerPicksTeam(BaseModel):
     opponent_allows: Optional[OpponentAllowsResponse] = Field(None, description=(
         "The defence this team's players face: what the opponent allows each position, next to what they "
         "usually get (null before it has played)."))
+    blowout: Optional[BlowoutRisk] = Field(None, description=(
+        "Blowout risk, when the team model expects a lopsided game; null when nothing moves."))
 
 
 class PlayerPickResponse(BaseModel):

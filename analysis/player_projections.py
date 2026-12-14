@@ -42,6 +42,12 @@ The model (the "minutes x output" plan, with absences and the opponent):
    what guards, forwards or centers got against it, with `position_prior` of the team's record against
    everyone mixed in. His output per possession x that factor, `opponent_weight` of it. His own games
    against the opponent (`h2h_weight`) didn't help in the backtest: the page lists them as a reason.
+7. Blowout risk (PlayerModel.blowout_share): when the team model expects a lopsided game, starters tend to sit
+   the end of it. So a share of each player's minutes above `blowout_pivot` comes off: `blowout_weight` per
+   point of the expected margin above `blowout_from`, at most `blowout_cap`; the underdog's share is
+   `blowout_underdog` of that. His output per possession stays: fewer minutes, fewer points. Reserves stay as
+   they are: raising their minutes did worse (those who get the garbage time are often players the model
+   doesn't project at all).
 
 Projections are for a player who plays: bookmakers void a player's line when he doesn't.
 The backtest (eval/backtest_player_projections.py) says how they did.
@@ -100,16 +106,16 @@ RANGE = (0.1, 0.9)  # the range shown: 10th to 90th percentile
 # --tune` on the seasons before 2026-27 (the lowest log loss of the over at the player's season average).
 CHANCE_SHRINK = {
     "points": 0.8, "rebounds": 0.95, "assists": 0.9, "threes": 1.0, "threes_attempted": 1.0, "twos": 1.0,
-    "twos_attempted": 0.95, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.9, "blocks": 0.95,
-    "turnovers": 1.0, "pra": 0.85, "points_rebounds": 0.85, "points_assists": 0.8, "rebounds_assists": 1.0,
+    "twos_attempted": 0.9, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.9, "blocks": 0.95,
+    "turnovers": 1.0, "pra": 0.85, "points_rebounds": 0.8, "points_assists": 0.8, "rebounds_assists": 1.0,
 }
 
 # Picks (the page's "where the stats lean", analysis/game_player_picks.py), judged at the half point next to his
 # season average (every league), near where a bookmaker usually sets his line. A pick needs the projection to move
 # PICK_MIN_MOVE spreads from that average its way (else it's only the curve's shape: "under 1.5 threes" for a 1.04
-# shooter) and PICK_FROM or more. On the backtest (--tune seasons 2024-26, test 2026-27) those came in 65.8% and
-# 67.4%, where the model said 65.3% and 66.1% (with absences and the opponent: more picks, each said more
-# honestly; before the opponent 66.5% and 68.7%, said 64.8% and 65.7%).
+# shooter) and PICK_FROM or more. On the backtest (--tune seasons 2024-26, test 2026-27) those came in 65.7% and
+# 67.2%, where the model said 65.4% and 66.1% (with blowout risk; before it 65.8% and 67.4%, said 65.3% and 66.1%,
+# on fewer picks; before the opponent 66.5% and 68.7%, said 64.8% and 65.7%).
 PICK_MARKETS = ("points", "rebounds", "assists", "threes", "pra", "points_rebounds", "points_assists",
                 "rebounds_assists")
 PICK_FROM = 0.60
@@ -164,6 +170,16 @@ class PlayerSettings:
     # 100-300: off.
     h2h_weight: float = 0.0
     h2h_prior: float = 100.0  # expected counts of the opponent factor mixed into his games against them
+    # Blowout risk (point 7 of the module's notes). Picked on the older seasons, held on 2026-27 (2026-12-13): the
+    # average miss over the season-average baseline went 0.9782 -> 0.9767 on the older seasons and 0.9699 -> 0.9691
+    # on 2026-27; starters (25+ minutes) in games expected to go 12+ either way were projected 2.4 minutes too many,
+    # now 0.3 (0.5 on 2026-27). Weight 0.01 or 0.03, from 0, 3 or 8 points and pivots of 15-21 did worse or no
+    # better; a cap of 0.25 and the underdog's share at 0.5-0.75 changed nothing worth keeping.
+    blowout_from: float = 5.0  # points of expected margin before anything moves
+    blowout_weight: float = 0.02  # share of his minutes above blowout_pivot, per point of margin above blowout_from
+    blowout_pivot: float = 18.0  # minutes: the share of his minutes above this comes off
+    blowout_cap: float = 0.5
+    blowout_underdog: float = 1.0  # the underdog's share, x the favourite's
 
 
 DEFAULT_SETTINGS = PlayerSettings()
@@ -258,6 +274,9 @@ class PlayerProjection:
     # The opponent: {"team_id", "factors": {stat: x}, "games": its games seen, "h2h_games": his games against
     # it this season, "without": {market: the projection without the opponent}}; None when off or unknown.
     opponent: dict | None = None
+    # Blowout risk: {"margin": his team's expected margin, "share": of his minutes above blowout_pivot, "minutes":
+    # the minutes taken off (negative)}; None when nothing comes off (not lopsided, or he plays blowout_pivot or less).
+    blowout: dict | None = None
 
     def chance(self, market, line, side="over", shrink=None):
         """The model's chance that `side` of `line` wins, or None when the spread isn't known yet.
@@ -442,11 +461,20 @@ class PlayerModel:
                 if player_id not in playing and played / entry[0] >= MIN_PRESENCE
                 and self.last_team.get(player_id) == team_id]
 
+    def blowout_share(self, expected_margin):
+        """The share of each player's minutes above blowout_pivot that comes off (point 7 of the module's notes),
+        from his team's expected margin (negative: the underdog); 0 when it isn't expected to be lopsided."""
+        s = self.settings
+        if expected_margin is None or s.blowout_weight <= 0:
+            return 0.0
+        share = min(s.blowout_cap, s.blowout_weight * max(0.0, abs(expected_margin) - s.blowout_from))
+        return share * (s.blowout_underdog if expected_margin < 0 else 1.0)
+
     def project_team(self, team_id, competition, season, player_ids, absent_ids=(), expected_possessions=None,
-                     opponent_id=None):
+                     opponent_id=None, expected_margin=None):
         """({player_id: PlayerProjection}, [Absence]): `player_ids` playing for the team against `opponent_id`
-        while `absent_ids` miss the game (points 5 and 6 of the module's notes). Players with nothing to go on
-        are left out."""
+        while `absent_ids` miss the game, with the team expected to win by `expected_margin` (negative: to lose;
+        points 5 to 7 of the module's notes). Players with nothing to go on are left out."""
         s = self.settings
         bases = {}
         for player_id in player_ids:
@@ -461,7 +489,8 @@ class PlayerModel:
                 on_floor = gone.minutes / 40 * gone.pace
                 points = market_value("points", {stat: gone.rates[stat] * on_floor for stat in COUNTED})
                 absences.append((Absence(player_id, presence, gone.minutes, presence * gone.minutes, points), gone))
-        if not absences or not bases:
+        share = self.blowout_share(expected_margin)
+        if (not absences and share <= 0) or not bases:
             return {player_id: self._finish(b) for player_id, b in bases.items()}, [a for a, _ in absences]
 
         minutes = {player_id: b.minutes for player_id, b in bases.items()}
@@ -475,8 +504,8 @@ class PlayerModel:
                 added = s.absence_minutes * absence.missing * weight / total
                 minutes[player_id] += min(added, max(0.0, MAX_MINUTES - minutes[player_id]))
 
-        factors = {}
-        for stat in COUNTED:
+        factors = {stat: 1.0 for stat in COUNTED}
+        for stat in (COUNTED if absences else ()):
             if stat in MADE_FOLLOWS:
                 continue
             left = sum(a.presence * g.rates[stat] * g.minutes / 40 * g.pace for a, g in absences)
@@ -490,8 +519,13 @@ class PlayerModel:
         projections = {}
         for player_id, b in bases.items():
             rates = {stat: b.rates[stat] * factors[stat] for stat in COUNTED}
-            moved = {"minutes": minutes[player_id] - b.minutes, "factors": factors, "absent": absent}
-            projections[player_id] = self._finish(b, minutes[player_id], rates, moved)
+            moved = {"minutes": minutes[player_id] - b.minutes, "factors": factors, "absent": absent} if absences else None
+            blowout = None
+            if share > 0 and minutes[player_id] > s.blowout_pivot:
+                change = -share * (minutes[player_id] - s.blowout_pivot)
+                blowout = {"margin": expected_margin, "share": share, "minutes": change}
+                minutes[player_id] += change
+            projections[player_id] = self._finish(b, minutes[player_id], rates, moved, blowout)
         return projections, [a for a, _ in absences]
 
     def _base(self, player_id, team_id, competition, season, expected_possessions=None, opponent_id=None):
@@ -579,8 +613,9 @@ class PlayerModel:
         return {"team_id": opponent_id, "factors": factors, "games": games,
                 "h2h_games": int(self.h2h.get((player_id, opponent_id, season), [0])[0])}
 
-    def _finish(self, start, minutes=None, rates=None, absence=None):
-        """The PlayerProjection from a _Base, with the minutes and output per possession absences moved, if any."""
+    def _finish(self, start, minutes=None, rates=None, absence=None, blowout=None):
+        """The PlayerProjection from a _Base, with the minutes and output per possession absences (and blowout risk)
+        moved, if any."""
         s = self.settings
         competition, minutes_var = start.competition, start.minutes_var
         minutes = start.minutes if minutes is None else minutes
@@ -618,7 +653,7 @@ class PlayerModel:
             None if minutes_scale is None else math.sqrt(minutes_scale * minutes_var), start.pace, on_floor,
             sum(played.values()), played.get(competition, 0), means, variances, s,
             {"minutes_var": minutes_var, **{m: parts[m] for m in MARKETS}}, absence,
-            start.own_rates or start.rates, opponent)
+            start.own_rates or start.rates, opponent, blowout)
 
     # --- learning from a played game ---
 
@@ -763,9 +798,9 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
     """Every league's games in date order: each player who played is projected just before his game is added.
 
     Yields (competition, game, line, projection). Each team's regulars who didn't play count as missing
-    (as if the injury report was right). `expected`: {game_id: the team model's expected possessions};
-    when given, the team walk is skipped (the backtest reuses it across settings), and when empty it is
-    filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk. `absences`: a
+    (as if the injury report was right). `expected`: {game_id: (the team model's expected possessions, the
+    home team's expected margin)}; when given, the team walk is skipped (the backtest reuses it across
+    settings), and when empty it is filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk. `absences`: a
     dict to fill with {(game_id, team_id): [Absence]}, the missing as the model counted them (the team
     model's backtest uses it).
     """
@@ -776,8 +811,8 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
     team_walk = walk_all(games_by_competition, team_settings, before) if fill else _plain_walk(games_by_competition, before)
     for competition, _team_model, game, team_projection in team_walk:
         if team_projection is not None:
-            expected[game.game_id] = team_projection.possessions
-        pace = expected.get(game.game_id)
+            expected[game.game_id] = (team_projection.possessions, team_projection.means[("game", "margin")])
+        pace, margin = expected.get(game.game_id, (None, None))
         teams = {}
         for line in lines.get(game.game_id, []):
             teams.setdefault(line.team_id, []).append(line)
@@ -787,8 +822,9 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
         for team_id, team_lines in teams.items():
             playing = [line.player_id for line in team_lines]
             absent = model.missing_regulars(team_id, competition, game.season, everyone)
+            own_margin = None if margin is None else (margin if team_id == game.home_id else -margin)
             projections, found = model.project_team(team_id, competition, game.season, playing, absent, pace,
-                                                    other.get(team_id))
+                                                    other.get(team_id), own_margin)
             if absences is not None:
                 absences[(game.game_id, team_id)] = found
             projected += [(line, projections.get(line.player_id)) for line in team_lines]
@@ -856,12 +892,16 @@ class TeamProjection:
     everyone: dict  # player_id -> PlayerProjection as if nobody was missing (the page's comparison)
     missing: list  # [(player_id, name, Absence or None)]: on the roster and missing; None: the model moves nothing
     allows: tuple | None = None  # the opponent's ({position: {market: x}}, games): PlayerModel.allowed_markets
+    # Blowout risk: {"margin": the team's expected margin, "share": PlayerModel.blowout_share}; None when the game
+    # isn't expected to be lopsided enough for anything to move.
+    blowout: dict | None = None
 
 
 def game_player_projections(competition, season, home_id, away_id, start_time, expected_possessions,
-                            settings=DEFAULT_SETTINGS, absent=()):
+                            settings=DEFAULT_SETTINGS, absent=(), expected_margin=None):
     """{'home': TeamProjection, 'away': TeamProjection}: both rosters before tip-off. absent: the player ids
-    missing the game (the injury report's "out", or the page's choice); each counts for his own team."""
+    missing the game (the injury report's "out", or the page's choice); each counts for his own team.
+    expected_margin: the home team's, by the team model (blowout risk)."""
     if competition not in COMPETITIONS:
         raise ValueError(f"unknown competition {competition}")
     model = player_model_before(start_time, settings)
@@ -874,15 +914,18 @@ def game_player_projections(competition, season, home_id, away_id, start_time, e
             playing = [player_id for player_id in names if player_id not in absent]
             gone = [player_id for player_id in names if player_id in absent]
             opponent_id = away_id if side == "home" else home_id
+            margin = None if expected_margin is None else (expected_margin if side == "home" else -expected_margin)
             projections, absences = model.project_team(team_id, competition, season, playing, gone,
-                                                       expected_possessions, opponent_id)
-            everyone = projections if not absences else \
-                model.project_team(team_id, competition, season, playing, (), expected_possessions, opponent_id)[0]
+                                                       expected_possessions, opponent_id, margin)
+            everyone = projections if not absences else model.project_team(
+                team_id, competition, season, playing, (), expected_possessions, opponent_id, margin)[0]
             counted = {a.player_id: a for a in absences}
             players = sorted(((names[p], projection) for p, projection in projections.items()),
                              key=lambda item: -item[1].minutes)
+            share = model.blowout_share(margin)
             sides[side] = TeamProjection(players, everyone, [(p, names[p], counted.get(p)) for p in gone],
-                                         model.allowed_markets(opponent_id, competition, season, ALLOWS_MARKETS))
+                                         model.allowed_markets(opponent_id, competition, season, ALLOWS_MARKETS),
+                                         {"margin": margin, "share": share} if share > 0 else None)
     finally:
         conn.close()
     return sides

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  allowsChips, averageLine, counts, direction, lineChances, marketRows, picksTrackText, tableRows, toggleOut,
+  allowsChips, averageLine, blowoutText, counts, direction, lineChances, marketRows, picksTrackText, tableRows,
+  toggleOut,
 } from './playerpicks.js'
 
 describe('lineChances', () => {
@@ -81,6 +82,16 @@ describe('rows', () => {
     expect(row.moved).toBe('+3.1')
     expect(row.movedTitle).toBe('24.3 minutes if everyone played')
     expect(row.cells.pra.title).toBe('pra: projection 14.3 (80%: 1–9) · season 11.0 · 13.1 if everyone played')
+  })
+
+  it('shows what blowout risk took off', () => {
+    expect(tableRows(team)[0].minutesTitle).toBe('24.3 projected minutes')
+    const lopsided = { players: [{ ...team.players[0], minutes: 22.1, blowout_minutes: 2.2 }] }
+    expect(tableRows(lopsided)[0].minutesTitle).toBe('22.1 projected minutes; 2.2 off for blowout risk')
+    expect(blowoutText(null, 'Aris')).toBeNull()
+    expect(blowoutText({ margin: -19.46, share: 0.291 }, 'Promitheas')).toBe(
+      'The team model has Promitheas losing by 19.5: starters sit the end of lopsided games, so 29% of each '
+      + 'player\'s minutes above 18 come off.')
   })
 
   it('shows what the opponent\'s defence moved', () => {

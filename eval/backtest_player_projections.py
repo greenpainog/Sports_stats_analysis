@@ -43,6 +43,9 @@ SHRINKS = tuple(round(0.5 + 0.05 * i, 2) for i in range(11))  # 0.5 ... 1.0
 OUTPUT = Path(__file__).resolve().parent.parent / "data" / "projections" / "player_backtest.json"
 # Each knob's candidates for --tune (one knob at a time, twice round).
 CANDIDATES = {
+    "blowout_weight": (0, 0.01, 0.02, 0.03),
+    "blowout_from": (0, 3, 5, 8),
+    "blowout_pivot": (15, 18, 21),
     "minutes_half_life": (4, 6, 8, 12, 20),
     "rate_half_life": (10, 20, 30, 50, 80),
     "other_league_minutes": (0.1, 0.3, 0.6, 1.0),
