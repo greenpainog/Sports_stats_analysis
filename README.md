@@ -378,18 +378,16 @@ streak, home team first. The tabs are:
   number marked. A **Per game / Allowed** switch shows what each team does, or what its
   opponents do against it (points allowed, fouls drawn by opponents, ...).
 
-The injury report is **per Basketnews**: each team has an **Injury report** button that opens its
-table of Basketnews's EuroLeague injury report (`...html#panathinaikos`) in a small window, in one
-click. Basketnews blocks scripts and doesn't allow its pages
-inside other sites, so the app never fetches or embeds it. Optionally, to list each team's injured
-players on the preview too (with minutes and points, and marked on the rosters), drag **Send to
-GreenStats** (under "Also list them here") to your bookmarks bar once, then click it on the report.
-It sends the article's text (or only what you selected) to the app's `/injuries/import` page,
-which closes itself, and the preview updates. Each line is matched to the league's players, by
-full name or by surname under a team heading, and its words give the status: out, doubtful,
-questionable (also "game-time decision", "day-to-day"), probable or available; with none the
-player is "on report". Each team's list says "per Basketnews" with the time and a link to the
-article. A report replaces the list of every team it mentions; **Clear** empties one team's list.
+The injury report is **per Basketnews**. The injury script (`scripts/injuries.py`, the owner's
+own, run on their PC) saves Basketnews's EuroLeague injury report as `scripts/injuries.json`;
+`python -m ingestion.injury_report` loads that file (the daily update does too; `--upload` also
+sends the database to Azure). Each line is matched to our players: by the report's team, then
+full name or surname, players of the club's other leagues and known alternate names ("Mouhammadou
+Jaiteh" is Mam Jaiteh). The preview lists each team's players with the report's own status
+(Out, Doubtful, Uncertain, Game-time...), position, round and comment, their minutes and points,
+and a **New** badge for a line's first 24 hours; players with no game here yet are listed by name.
+A report replaces the last one. Each team also has an **Injury report** button that opens its
+table of the report (`...html#panathinaikos`) in a small window.
 Missed games (DNPs) are never read as injuries.
 
 Team logos and player photos are off by default: teams show their initials. They are for local

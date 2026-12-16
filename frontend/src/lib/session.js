@@ -32,7 +32,7 @@ export async function signOutNow() {
   apply(await signOut())
 }
 
-/** The injury import and clearing the report: on a PC, or signed in on the public site. */
+/** Owner-only actions (anything that writes): on a PC, or signed in on the public site. */
 export const canImport = computed(() => session.loaded && (!session.public || session.signedIn))
 /** Odds live on the owner's PC only, never on the public site. */
 export const oddsHere = computed(() => session.loaded && !session.public)

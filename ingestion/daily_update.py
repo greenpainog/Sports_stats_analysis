@@ -21,6 +21,8 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    bios come from their esake player pages, one per player, team and season,
    each downloaded once (ingestion/esake_bios.py): a normal day fetches only the
    pages of players new to a team.
+   Then the Basketnews injury report the injury script last saved
+   (scripts/injuries.json, ingestion/injury_report.py; nothing is fetched).
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -39,7 +41,7 @@ from pathlib import Path
 
 from database import db
 from database.schema import create_tables
-from ingestion import azure_upload, bios, esake, esake_bios, euroleague, fixtures, images, shots
+from ingestion import azure_upload, bios, esake, esake_bios, euroleague, fixtures, images, injury_report, shots
 
 PROJECT_ROOT = db.PROJECT_ROOT
 LOCK_FILE = PROJECT_ROOT / "data" / "update.lock"
@@ -176,7 +178,8 @@ def run(today=None):
              ("Play-by-play", update_play_by_play, ()),
              ("Greek league", update_greek_league, (season_name,)),
              ("Fixtures", update_fixture_lists, (season_start, season_name)),
-             ("Pictures", update_pictures, (season_start,)))
+             ("Pictures", update_pictures, (season_start,)),
+             ("Injury report", update_injury_report, ()))
     for name, step, args in steps:
         if name == "Greek league":
             time.sleep(euroleague.SECONDS_BETWEEN_REQUESTS)  # each loader times only its own requests
@@ -206,6 +209,12 @@ def update_pictures(season_start):
     for idplayer, error in greek["failed"]:
         log.error("  FAILED esake player page %s: %s", idplayer, error)
     return len(greek["failed"])
+
+
+def update_injury_report():
+    """Load the injury report the injury script saved (if any); failures (0: there's no game to miss)."""
+    injury_report.load_file()
+    return 0
 
 
 def update_azure():

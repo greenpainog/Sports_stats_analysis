@@ -11,7 +11,7 @@ import secrets
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
@@ -50,11 +50,8 @@ from api.models import (
     AskResponse,
     SessionResponse,
     SignInRequest,
-    AmbiguousLine,
     ClearInjuriesResponse,
     Injury,
-    InjuryReportRequest,
-    InjuryReportResponse,
     BoxPeriod,
     BoxPlayer,
     BoxScoreResponse,
@@ -76,6 +73,7 @@ from api.models import (
     QuerySpec,
     RankingSpec,
     RankingsResponse,
+    ReportOnlyInjury,
     ResolveResponse,
     ScheduleGame,
     ScheduleTeam,
@@ -140,7 +138,8 @@ from analysis.game_player_picks import game_player_picks
 from analysis.game_projection import absence_shifts, game_projection
 from analysis.player_projections import player_model_before
 from analysis.projections import cached_models_before
-from analysis.injuries import SOURCE_NAMES, clear_team, store_report
+from analysis.injuries import SOURCE_NAMES, clear_team
+from analysis.injury_report import team_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
@@ -159,7 +158,7 @@ from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 # The public site (Azure, where SPORTS_API_KEY is set): anyone may read, so every GET is open
 # (the pages, the stats behind them, /health, /docs). Everything else needs the key: search
 # (/ask and /agent call OpenAI, which costs money per question), the stat POST endpoints, and
-# anything that writes (injury import, odds). The key comes in an X-API-Key header (scripts, /docs:
+# anything that writes (clearing injuries, odds). The key comes in an X-API-Key header (scripts, /docs:
 # click "Authorize") or, in the browser, as the cookie POST /session sets after the owner types it
 # once. Without SPORTS_API_KEY (on a PC) nothing is checked.
 API_KEY_SETTING = "SPORTS_API_KEY"
@@ -786,7 +785,16 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
     def named(tid):
         return Named(id=tid, name=names.get(tid, "?"), image=images.team(tid))
 
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = get_connection()
+    try:
+        report = {s.team_id: team_report(conn, s.team_id, now) for s in sides}
+    finally:
+        conn.close()
+
     def team(side):
+        lines = report[side.team_id]
+        details = {line.player_id: line for line in lines if line.player_id is not None}
         return PreviewTeam(
             team=named(side.team_id),
             record=TeamRecord(wins=side.wins, losses=side.losses, home_wins=side.home[0], home_losses=side.home[1],
@@ -807,7 +815,11 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
                                    bio=PlayerBio(**p.bio), averages=PlayerAverages(**vars(p.averages)),
                                    versus=PlayerAverages(**vars(p.versus)) if p.versus else None)
                      for p in side.players],
-            injuries=[_injury(i, images) for i in side.injuries])
+            injuries=[_injury(i, images, details.get(i.player_id)) for i in side.injuries],
+            report_only=[ReportOnlyInjury(name=line.name, position=line.position, status=line.status,
+                                          status_text=line.status_text, round=line.round, comment=line.comment,
+                                          new=line.new)
+                         for line in lines if line.player_id is None])
 
     return GamePreviewResponse(
         competition=found.competition, season=found.season, source_game_id=found.source_game_id,
@@ -822,36 +834,16 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
                       for m in found.head_to_head])
 
 
-def _injury(found, images=None):
+def _injury(found, images=None, line=None):
+    """One stored injury; line: his analysis.injury_report.ReportLine, for the report's own details."""
     image = images.player(found.player_id) if images else None
+    details = {}
+    if line is not None:
+        details = dict(position=line.position, status_text=line.status_text, round=line.round,
+                       comment=line.comment, new=line.new)
     return Injury(player=Named(id=found.player_id, name=found.name, image=image), team_id=found.team_id,
                   status=found.status, note=found.note, reported_at=found.reported_at,
-                  source=SOURCE_NAMES.get(found.source, found.source), source_url=found.source_url)
-
-
-@app.post("/injuries", response_model=InjuryReportResponse)
-def store_injuries(request: InjuryReportRequest):
-    """Store the injuries in a Basketnews report the user sent with the "Send to GreenStats" bookmark.
-
-    The app never fetches Basketnews: the user's own browser opens the article and the bookmark
-    hands over its text and address (`source_url`, which must be on basketnews.com). Each line is matched to this league's players (this season and last): by full name, or by
-    surname within the team named on the line or above it ("Olympiacos:"). The status comes from
-    the line's words ("out", "doubtful", "questionable", "probable", "available"); with none, the
-    player is 'listed'. The report replaces the stored list of every team it mentions. Shown on
-    GET /previews, "per Basketnews".
-    """
-    result = store_report(request.competition, request.season, request.text, request.source_url)
-    conn = get_connection()
-    try:
-        marks = ",".join("?" * len(result.team_ids))
-        names = dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({marks})", result.team_ids).fetchall())
-    finally:
-        conn.close()
-    return InjuryReportResponse(
-        injuries=[_injury(i) for i in result.injuries],
-        teams=[Named(id=tid, name=names.get(tid, "?")) for tid in result.team_ids],
-        ambiguous=[AmbiguousLine(line=line, names=names_) for line, names_ in result.ambiguous],
-        unmatched=result.unmatched)
+                  source=SOURCE_NAMES.get(found.source, found.source), source_url=found.source_url, **details)
 
 
 @app.delete("/injuries/teams/{team_id}", response_model=ClearInjuriesResponse)

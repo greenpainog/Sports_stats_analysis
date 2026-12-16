@@ -15,9 +15,12 @@ bookmark, which hands the article's text and address to the app (the frontend's
   word anywhere the player is 'listed': on the report, status unknown.
 
 Candidates are the players of this league in this season or the one before,
-each at the team of his latest game here. A new report
-replaces the stored injuries of every team it mentions, so a player who is no
-longer on that team's list is no longer shown as injured.
+plus recent players from other leagues for teams named by the report. Known
+Basketnews spelling aliases can include an older player record. When the report
+names a team, that team is stored for the injury, even if the player's latest
+game here was for another team. A new report replaces the stored injuries of
+every team it mentions, so a player who is no longer on that team's list is no
+longer shown as injured.
 """
 import re
 from dataclasses import dataclass, field
@@ -38,6 +41,7 @@ MAX_NOTE = 200  # characters of the report's line kept as the note
 MIN_SURNAME = 3  # shorter surnames ("Ho") are only found with the first name
 MIN_TEAM_ALIAS = 4  # shorter team names ("PAO") only count at the start of a line
 HEADING_EXTRA_WORDS = 1  # "Out:", "Questionable players": a status and at most this many other words
+REPORT_NAME_ALIASES = {"mam jaiteh": ("mouhammadou jaiteh",)}
 
 # Checked in this order: the first status with a phrase on the line wins. The
 # specific "out" phrases come first ("not available" is not "available"), and
@@ -80,6 +84,7 @@ class _Player:
     team_id: int
     full: list  # normalized full names ('sasha vezenkov', and 'vezenkov sasha')
     surname: str  # normalized, '' when too short to use alone
+    team_ids: set = field(default_factory=set)  # recent teams across leagues
 
 
 def _contains(text, phrase):
@@ -135,16 +140,64 @@ def _candidates(conn, code, season):
            JOIN competitions c ON c.id = s.competition_id JOIN players p ON p.id = a.player_id
            WHERE c.source_competition_id = ? AND s.name IN (?, ?)
            GROUP BY a.player_id""", (code, season, _previous_season(season))).fetchall()
-    players = []
-    for player_id, name, team_id, _ in rows:
-        parts = normalize_name(name).split()
-        full = [" ".join(parts)]
-        if len(parts) >= 2:
-            full.append(" ".join(parts[1:] + parts[:1]))  # 'VEZENKOV, Sasha' style
-        variants = player_name_variants(name)
-        surname = normalize_name(variants[2]) if len(variants) > 2 else ""
-        players.append(_Player(player_id, name, team_id, full, surname if len(surname) >= MIN_SURNAME else ""))
-    return players
+    return [_make_candidate(player_id, name, team_id) for player_id, name, team_id, _ in rows]
+
+
+def _make_candidate(player_id, name, team_id):
+    parts = normalize_name(name).split()
+    full = [" ".join(parts)]
+    if len(parts) >= 2:
+        full.append(" ".join(parts[1:] + parts[:1]))  # 'VEZENKOV, Sasha' style
+    variants = player_name_variants(name)
+    surname = normalize_name(variants[2]) if len(variants) > 2 else ""
+    return _Player(player_id, name, team_id, full, surname if len(surname) >= MIN_SURNAME else "", {team_id})
+
+
+def _report_candidates(conn, code, season, text):
+    """Use this league's players plus recent players from other named report teams."""
+    players = {p.player_id: p for p in _candidates(conn, code, season)}
+    all_team_ids = {row[0] for row in conn.execute("SELECT id FROM teams").fetchall()}
+    all_aliases = _team_aliases(conn, all_team_ids)
+
+    report_team_ids = set()
+    for raw in text.splitlines():
+        norm = normalize_name(" ".join(raw.split()))
+        if norm:
+            team_id, starts = _line_team(norm, all_aliases)
+            if team_id is not None and starts:
+                report_team_ids.add(team_id)
+
+    for other_code in COMPETITIONS.values():
+        if other_code == code:
+            continue
+        other_season = latest_season(conn, other_code)
+        if other_season is None:
+            continue
+        for candidate in _candidates(conn, other_code, other_season):
+            if candidate.team_id not in report_team_ids:
+                continue
+            existing = players.get(candidate.player_id)
+            if existing:
+                existing.team_ids.add(candidate.team_id)
+            else:
+                players[candidate.player_id] = candidate
+
+    normalized_text = f" {normalize_name(text)} "
+    for canonical_name, report_names in REPORT_NAME_ALIASES.items():
+        if not any(_contains(normalized_text, normalize_name(name)) for name in report_names):
+            continue
+        row = conn.execute(
+            """SELECT a.player_id, p.name, a.team_id, MAX(g.start_time)
+               FROM game_appearances a JOIN games g ON g.id = a.game_id
+               JOIN players p ON p.id = a.player_id
+               WHERE lower(p.name) = ? GROUP BY a.player_id
+               ORDER BY MAX(g.start_time) DESC LIMIT 1""",
+            (canonical_name,),
+        ).fetchone()
+        if row and row[0] not in players:
+            players[row[0]] = _make_candidate(row[0], row[1], row[2])
+
+    return list(players.values()), report_team_ids
 
 
 def _team_aliases(conn, team_ids):
@@ -178,8 +231,12 @@ def parse_report(text, players, aliases):
     """
     found, ambiguous, unmatched, teams = {}, [], [], set()
     context_team, context_status = None, None
+    by_full = {}
     by_surname = {}
     for p in players:
+        names = [*p.full, *REPORT_NAME_ALIASES.get(normalize_name(p.name), ())]
+        for name in names:
+            by_full.setdefault(name, []).append(p)
         if p.surname:
             by_surname.setdefault(p.surname, []).append(p)
 
@@ -191,28 +248,43 @@ def parse_report(text, players, aliases):
         line_team, starts = _line_team(norm, aliases)
         if starts:
             context_team, context_status = line_team, None
-        team = line_team or context_team
+        team = line_team if starts or context_team is None else context_team
         if line_team:
             teams.add(line_team)
 
         rest = f" {norm} "
         matched = []
-        for p in players:  # full names first; take them out so their surname isn't read again
-            for name in p.full:
-                if _contains(rest, name):
-                    matched.append(p)
-                    rest = rest.replace(f" {name} ", " # ")
-                    break
+        matched_ids = set()
+        # Full names first. Prefer a player already assigned to the report's team;
+        # if the only known player is assigned to an old team, keep that player ID
+        # but use the report team for this injury record.
+        for name, owners in sorted(by_full.items(), key=lambda item: -len(item[0])):
+            if not _contains(rest, name):
+                continue
+            owners = list({p.player_id: p for p in owners}.values())
+            team_owners = [p for p in owners if team in p.team_ids] if team is not None else []
+            if team_owners:
+                owners = team_owners
+            if len(owners) == 1:
+                player = owners[0]
+                matched.append((player, team or player.team_id))
+                matched_ids.add(player.player_id)
+            elif len(owners) > 1:
+                ambiguous.append((line, sorted({p.name for p in owners})))
+            rest = rest.replace(f" {name} ", " # ")
         for surname, owners in by_surname.items():
             if not _contains(rest, surname):
                 continue
-            owners = [p for p in owners if p not in matched]
-            if team is not None:
-                owners = [p for p in owners if p.team_id == team]
+            owners = [p for p in owners if p.player_id not in matched_ids]
+            team_owners = [p for p in owners if team in p.team_ids] if team is not None else []
+            if team_owners:
+                owners = team_owners
             if len(owners) == 1:
-                matched.append(owners[0])
+                player = owners[0]
+                matched.append((player, team or player.team_id))
+                matched_ids.add(player.player_id)
             elif len(owners) > 1:
-                ambiguous.append((line, sorted(p.name for p in owners)))
+                ambiguous.append((line, sorted({p.name for p in owners})))
 
         status = status_of(norm)
         if not matched:
@@ -221,9 +293,9 @@ def parse_report(text, players, aliases):
             elif not line_team:
                 unmatched.append(line)
             continue
-        for p in matched:
-            found[p.player_id] = (p, p.team_id, status or context_status or "listed", line[:MAX_NOTE])
-            teams.add(p.team_id)
+        for p, matched_team_id in matched:
+            found[p.player_id] = (p, matched_team_id, status or context_status or "listed", line[:MAX_NOTE])
+            teams.add(matched_team_id)
     return list(found.values()), ambiguous, unmatched, teams
 
 
@@ -249,8 +321,11 @@ def store_report(competition, season, text, source_url, now=None):
         season = season or latest_season(conn, COMPETITIONS[competition])
         if season is None:
             raise QueryError(f"No {competition} games are loaded yet.")
-        players = _candidates(conn, COMPETITIONS[competition], season)
-        aliases = _team_aliases(conn, {p.team_id for p in players})
+        players, report_team_ids = _report_candidates(conn, COMPETITIONS[competition], season, text)
+        candidate_team_ids = set(report_team_ids)
+        for player in players:
+            candidate_team_ids.update(player.team_ids or {player.team_id})
+        aliases = _team_aliases(conn, candidate_team_ids)
         found, ambiguous, unmatched, teams = parse_report(text, players, aliases)
         result = ReportResult(team_ids=sorted(teams), ambiguous=ambiguous, unmatched=unmatched)
         with conn:

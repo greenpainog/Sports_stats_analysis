@@ -1,4 +1,4 @@
-"""Basketnews injury reports (analysis/injuries.py, POST /injuries, DELETE /injuries/teams/{id}).
+"""Basketnews injury reports (analysis/injuries.py, DELETE /injuries/teams/{id}).
 
 Hand-made Euroleague: Alpha (Ace Hunter, Cal Rivers) beat Beta (Bo Hunter) in
 2026-27; Dan Old played for Beta in 2025-26. Eli Grey plays only in the Greek
@@ -158,18 +158,12 @@ def test_source_and_default_season(league):
 
 def test_endpoints(league):
     client = TestClient(app)
-    body = client.post("/injuries", json={"competition": "euroleague", "source_url": URL,
-                                          "text": "Beta\nHunter - questionable\nwho knows"}).json()
-    assert [(i["player"]["name"], i["status"], i["team_id"]) for i in body["injuries"]] == [
-        ("Bo Hunter", "questionable", league["Beta"])]
-    assert body["teams"] == [{"id": league["Beta"], "name": "Beta", "image": None}]
-    assert (body["ambiguous"], body["unmatched"]) == ([], ["who knows"])
-    assert (body["injuries"][0]["source"], body["injuries"][0]["source_url"]) == ("Basketnews", URL)
+    store_report("euroleague", None, "Beta\nHunter - questionable\nwho knows", URL)
     preview = client.get("/previews/euroleague/E2026-9").json()
-    assert [(i["player"]["name"], i["source"]) for i in preview["away"]["injuries"]] == [("Bo Hunter", "Basketnews")]
-    assert preview["home"]["injuries"] == []
+    assert [(i["player"]["name"], i["status"], i["source"], i["source_url"]) for i in preview["away"]["injuries"]] == [
+        ("Bo Hunter", "questionable", "Basketnews", URL)]
+    assert preview["home"]["injuries"] == [] and preview["away"]["report_only"] == []
     assert client.delete(f"/injuries/teams/{league['Beta']}").json() == {"removed": 1}
-    assert client.post("/injuries", json={"competition": "euroleague", "source_url": URL, "text": ""}
-                       ).status_code == 422
-    assert client.post("/injuries", json={"competition": "euroleague", "text": "Ace Hunter out",
-                                          "source_url": "https://example.com/x"}).status_code == 400
+    # The paste endpoint is gone: the report now comes from the injury script's file (tests/test_injury_report.py).
+    assert client.post("/injuries", json={"competition": "euroleague", "source_url": URL,
+                                          "text": "Ace Hunter out"}).status_code == 404
