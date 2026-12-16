@@ -81,7 +81,7 @@ class NextGame:
 class PlayerPage:
     player_id: int
     name: str
-    team_id: int | None  # the team of his latest game
+    team_id: int | None  # his team now: current_team (his registered club, or his latest game's team)
     bio: Bio
     season: str | None  # the season of `games`
     seasons: list  # SeasonRow per league and season, newest first
@@ -172,6 +172,20 @@ def _next_game(conn, team_id, now):
     return code, start, bool(confirmed), home_id, away_id, source_id
 
 
+def current_team(conn, player_id, latest_team_id, latest_time):
+    """His team now: the club he is registered with (players.club_team_id) when that started after his
+    latest game, else his latest game's team. A player who moved but hasn't played for his new club
+    yet has only old games; the Euroleague people lists already have him at the new one."""
+    present = {row[1] for row in conn.execute("PRAGMA table_info(players)")}
+    if not {"club_team_id", "club_since"} <= present:  # a database from before these columns
+        return latest_team_id
+    club, since = conn.execute("SELECT club_team_id, club_since FROM players WHERE id = ?",
+                               (player_id,)).fetchone() or (None, None)
+    if club is not None and since and (latest_time is None or since > latest_time[:10]):
+        return club
+    return latest_team_id
+
+
 def player_page(player_id, season=None, now=None):
     """The PlayerPage of one player, or None if there is no such player.
 
@@ -189,9 +203,12 @@ def player_page(player_id, season=None, now=None):
             return None
         name, position, jersey, height, weight, born, birth_country, country = found
         log = _game_log(conn, player_id)
-        team_id = log[0].team_id if log else None
+        team_id = current_team(conn, player_id, log[0].team_id if log else None,
+                               log[0].start_time if log else None)
         upcoming = _next_game(conn, team_id, now) if team_id is not None else None
         team_ids = {g.team_id for g in log} | {g.opponent_id for g in log}
+        if team_id is not None:
+            team_ids.add(team_id)  # a registered club he hasn't played for or against yet
         if upcoming:
             team_ids |= {upcoming[3], upcoming[4]}
         marks = ", ".join("?" for _ in team_ids)

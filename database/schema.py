@@ -49,6 +49,10 @@ PLAYERS_ADDED_COLUMNS = {
     # Bio, from the Euroleague people lists (ingestion/bios.py); empty for Greek-only players.
     "position": "TEXT", "jersey": "TEXT", "height_cm": "INTEGER", "weight_kg": "INTEGER",
     "birth_date": "TEXT", "birth_country": "TEXT",
+    # The club he is registered with, from the same lists (ingestion/bios.fill_clubs): his newest active
+    # entry, and the day it started. It is his team when it started after his latest game (a player who
+    # moved but hasn't played for his new club yet); empty for Greek-only players.
+    "club_team_id": "INTEGER", "club_since": "TEXT",
 }
 
 

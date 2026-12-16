@@ -138,6 +138,51 @@ def test_bio_from_the_people_list(monkeypatch):
     assert (bio.birth_date, bio.age, bio.country) == ("2000-12-10", 25, "Greece")  # 26 tomorrow
 
 
+def _fill_clubs(monkeypatch, entries):
+    monkeypatch.setattr(bios, "people", lambda competition, season, download=False: entries)
+    conn = db.get_connection()
+    try:
+        return bios.fill_clubs(conn)
+    finally:
+        conn.close()
+
+
+def _club(code, since, active=True):
+    return {"type": "J", "active": active, "startDate": f"{since}T08:00:00", "person": {"code": "7"},
+            "club": {"code": code}}
+
+
+def test_a_move_before_his_first_game_for_the_new_club(monkeypatch):
+    # Registered with Beta since November; his latest game (October) was for Alpha: Beta is his team now,
+    # and its next game is his.
+    assert _fill_clubs(monkeypatch, [_club("ALPHA", "2026-07-01", active=False), _club("BETA", "2026-11-04")]) == 1
+    page = player_page(_player_id(), now=NOW)
+    assert page.team_names[page.team_id] == "Beta"
+    assert TestClient(app).get(f"/players/{_player_id()}").json()["team"]["name"] == "Beta"
+
+
+def test_a_registration_older_than_his_latest_game_changes_nothing(monkeypatch):
+    _fill_clubs(monkeypatch, [_club("BETA", "2026-09-01")])  # his latest game, 2 October, came after it
+    page = player_page(_player_id(), now=NOW)
+    assert page.team_names[page.team_id] == "Alpha"
+
+
+def test_a_new_club_he_never_met_still_has_its_name(monkeypatch):
+    conn = db.get_connection()
+    with conn:
+        conn.execute("INSERT INTO teams (name, source, source_team_id) VALUES ('Omega', 'euroleague', 'OMEGA')")
+    conn.close()
+    _fill_clubs(monkeypatch, [_club("OMEGA", "2026-11-04")])
+    page = player_page(_player_id(), now=NOW)
+    assert page.team_names[page.team_id] == "Omega" and page.next_game is None
+
+
+def test_a_club_not_in_the_database_is_skipped(monkeypatch):
+    assert _fill_clubs(monkeypatch, [_club("NOWHERE", "2026-11-04")]) == 0
+    page = player_page(_player_id(), now=NOW)
+    assert page.team_names[page.team_id] == "Alpha"
+
+
 def test_api():
     client = TestClient(app)
     body = client.get(f"/players/{_player_id()}").json()
