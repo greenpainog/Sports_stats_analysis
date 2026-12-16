@@ -194,6 +194,7 @@ def update_pictures(season_start):
     try:
         teams, players = images.fill_pictures(conn, download=True, refresh_season=season_start)
         with_bio = bios.fill_bios(conn)  # from the people lists just refreshed
+        bios.fill_clubs(conn)  # and the club each player is registered with now
         greek = esake_bios.fill_esake_bios(conn)  # new Greek-only players' pages
     finally:
         conn.close()
