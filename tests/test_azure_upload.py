@@ -125,6 +125,23 @@ def test_new_data_is_uploaded(league):
     assert run(league) == "uploaded"
 
 
+def test_a_new_injury_report_or_club_is_uploaded(league):
+    # Neither adds a game: the injury report and the registered clubs count on their own.
+    from database.schema import INJURY_REPORT_TABLE_SQL, create_tables
+    create_tables()
+    assert run(league) == "uploaded"
+    with sqlite3.connect(db.DATABASE_FILE) as conn:
+        conn.execute(INJURY_REPORT_TABLE_SQL)
+        conn.execute("""INSERT INTO injury_report (competition, team_id, name, status, reported_at, source, source_url)
+                        VALUES ('euroleague', 1, 'Some One', 'out', '2026-12-16T18:00:00Z', 'basketnews', 'x')""")
+    assert run(league) == "uploaded"
+    assert run(league) == "skipped"
+    with sqlite3.connect(db.DATABASE_FILE) as conn:
+        conn.execute("UPDATE players SET club_team_id = 1, club_since = '2026-11-04' "
+                     "WHERE id = (SELECT MIN(id) FROM players)")
+    assert run(league) == "uploaded"
+
+
 def test_a_failed_upload_is_retried_next_time(league):
     with pytest.raises(RuntimeError):
         run(league, client_for=FakeContainer(fail=True))

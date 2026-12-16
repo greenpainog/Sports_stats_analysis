@@ -74,10 +74,30 @@ def load_settings(env_file=db.PROJECT_ROOT / ".env"):
     return Settings(blob_url, app_id.rstrip("/"))
 
 
+# Tables that change without any new game: the injury report (ingestion/injury_report.py) and the club
+# each player is registered with (ingestion/bios.fill_clubs). Table -> the columns that identify its content.
+CONTENT_TABLES = {
+    "injuries": ("injuries", "player_id, team_id, status, note, reported_at"),
+    "injury_report": ("injury_report", "team_id, player_id, name, status, status_text, round, comment, new_until, "
+                                       "reported_at"),
+    "clubs": ("players", "id, club_team_id, club_since"),
+}
+
+
+def _content_hash(connection, table, columns):
+    """A short hash of those columns of the table, in a fixed order; None if the table or a column isn't there."""
+    present = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}  # fixed names only
+    if not present or not {c.strip() for c in columns.split(",")} <= present:
+        return None
+    rows = connection.execute(f"SELECT {columns} FROM {table} ORDER BY {columns}").fetchall()
+    return hashlib.sha256(repr(rows).encode()).hexdigest()[:16]
+
+
 def data_fingerprint(path=None):
     """What identifies the data's content: game count, newest game, play-by-play events, stats rows,
-    the fixtures (a moved game changes them without changing any of the others), and how many
-    games have a standings group (filled in later for games loaded before groups were kept)."""
+    the fixtures (a moved game changes them without changing any of the others), how many
+    games have a standings group (filled in later for games loaded before groups were kept), and
+    the CONTENT_TABLES (a new injury report or club changes no game)."""
     connection = sqlite3.connect(f"file:{Path(path or db.DATABASE_FILE).as_posix()}?mode=ro", uri=True)
     try:
         games, newest = connection.execute("SELECT COUNT(*), MAX(start_time) FROM games").fetchone()
@@ -85,6 +105,8 @@ def data_fingerprint(path=None):
         grouped = connection.execute("SELECT COUNT(group_name) FROM games").fetchone()[0] if has_groups else None
         events = connection.execute("SELECT COUNT(*) FROM pbp_events").fetchone()[0]
         stats = connection.execute("SELECT COUNT(*) FROM game_stats").fetchone()[0]
+        content = {key: _content_hash(connection, table, columns)
+                   for key, (table, columns) in CONTENT_TABLES.items()}
         has_fixtures = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fixtures'").fetchone()
         schedule = hashlib.sha256(repr(connection.execute(
@@ -93,7 +115,7 @@ def data_fingerprint(path=None):
     finally:
         connection.close()
     return {"games": games, "newest_game": newest, "pbp_events": events, "stat_rows": stats, "fixtures": schedule,
-            "grouped_games": grouped}
+            "grouped_games": grouped, **content}
 
 
 def backtest_fingerprints(folder=None):
