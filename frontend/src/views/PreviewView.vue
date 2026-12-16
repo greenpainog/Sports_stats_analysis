@@ -9,7 +9,7 @@
      (lib/injuries.js).
      Lineups tab: both teams, one after the other: leaders and roster, with a Season / Career vs <opponent>
      switch for both, and each team's "Who steps up" without a player (components/StepUpCard.vue;
-     ?without=<player id>&side=<home|away> picks him, as the injury report's links do).
+     ?without=<player id>&side=<home|away> picks him).
      History tab: every game each team played this season, in every league it plays in (a
      filter per league, the record in each), and the head-to-head below.
      Statistics tab: every team stat for both teams side by side, by group, with a Per game /
@@ -175,20 +175,13 @@ function setTab(value) {
   router.replace({ query: { ...route.query, tab: value === 'preview' ? undefined : value, without: undefined,
     side: undefined, view: undefined, out: undefined }, hash: '' })
 }
-// "Who steps up" in the Lineups tab, starting with this player on his team's card (the injury report's links).
+// "Who steps up" in the Lineups tab, starting with the address's player on his team's card.
 const stepUpPlayer = computed(() => Number(route.query.without) || null)
 const stepUpSide = computed(() => (['home', 'away'].includes(route.query.side) ? route.query.side
   : OLD_TABS[route.query.tab] === 'lineups' ? route.query.tab : null))
 let stopKeeping = () => {}
-async function stepUp(side, playerId) {
-  // The #step-up-<side> makes the router scroll to that team's card (main.js); keepInView holds it there
-  // while the cards above it load their tables.
-  await router.replace({ query: { ...route.query, tab: 'lineups', without: playerId, side }, hash: `#step-up-${side}` })
-  await nextTick()
-  stopKeeping()
-  stopKeeping = keepInView(document.getElementById(`step-up-${side}`))
-}
-// Opened at such an address: the card only exists once the preview has loaded, so scroll then.
+// Opened at an address like ?tab=lineups&without=<id>&side=home#step-up-home: the card only exists once
+// the preview has loaded, so scroll to it then; keepInView holds it there while the cards above it load.
 watch(() => tab.value === 'lineups' && Boolean(preview.value), async (ready) => {
   const target = /^#step-up-(home|away)$/.test(route.hash) ? route.hash.slice(1) : null
   if (!ready || !target) return
@@ -298,7 +291,6 @@ function openPlayer(id) {
                           <span v-if="r.isNew" class="new-badge" title="New on the report in the last 24 hours">New</span>
                           <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
                           <span v-if="r.position" class="muted small">{{ r.position }}</span>
-                          <button type="button" class="link-button small step-link" @click="stepUp(t.side, r.player.id)">Who steps up</button>
                         </span>
                         <span class="muted small">{{ r.usage }}<template v-if="r.round"> · {{ r.round }}</template></span>
                         <span v-if="r.note" class="muted small report-line">{{ r.note }}</span>
@@ -646,7 +638,6 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .updated { margin: 6px 0 0; }
 .link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
 .link-button:hover { text-decoration: underline; }
-.step-link { margin-left: auto; flex: none; }
 .status {
   flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; border: 1px solid currentColor;
   text-transform: uppercase; letter-spacing: 0.03em; line-height: 18px;
