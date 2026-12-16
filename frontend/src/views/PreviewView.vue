@@ -2,9 +2,11 @@
      Header: both teams with record, last 10 and streak; the tip-off (or final score) between.
      Preview tab: season leaders and team stats (the better number marked) on the left; the table
      with both teams marked, each team's last 5, the game's facts and the head-to-head on the right.
-     Under the team stats, the injury report, per Basketnews: a button per team opens that team's
-     table of their report in a small window. Optionally the "Send to GreenStats" bookmark sends it back, to list each team's injured
-     players here (lib/injuries.js).
+     Under the team stats, the injury report, per Basketnews: each team's players on the latest report
+     (loaded from the injury script's saved file, ingestion/injury_report.py) with the report's status,
+     position, round, comment and a "New" badge for a line's first 24 hours; players with no game here yet
+     are listed by name. A button per team opens that team's table of the report in a small window
+     (lib/injuries.js).
      Lineups tab: both teams, one after the other: leaders and roster, with a Season / Career vs <opponent>
      switch for both, and each team's "Who steps up" without a player (components/StepUpCard.vue;
      ?without=<player id>&side=<home|away> picks him, as the injury report's links do).
@@ -34,14 +36,11 @@ import StepUpCard from '../components/StepUpCard.vue'
 import TriToggle from '../components/TriToggle.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
-import { clearInjuries, getPreview } from '../lib/api.js'
-import { canImport } from '../lib/session.js'
-import {
-  CONTEXT_KEY, REPORT_URLS, RESULT_KEY, bookmarklet, popupFeatures, reportUrl, teamReportUrl,
-} from '../lib/injuries.js'
+import { getPreview } from '../lib/api.js'
+import { REPORT_URLS, popupFeatures, reportUrl, teamReportUrl } from '../lib/injuries.js'
 import {
   INJURY_STATUS, gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
-  previewRoster, reportSource, seasonHistory, teamStatRows,
+  previewRoster, reportOnlyRows, reportSource, seasonHistory, teamStatRows,
 } from '../lib/preview.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { keepInView } from '../lib/anchor.js'
@@ -149,28 +148,20 @@ const lineups = computed(() => (preview.value && tab.value === 'lineups' ? order
   }
 }) : []))
 
-// The injury report: each team's stored list (per Basketnews), and the Update flow.
+// The injury report: each team's players on the latest Basketnews report (per Basketnews).
 const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
-  rows: injuryRows(preview.value[side]), source: reportSource(preview.value[side]),
+  rows: injuryRows(preview.value[side]), others: reportOnlyRows(preview.value[side]),
+  source: reportSource(preview.value[side]),
   reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name) })) : []))
 const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
 const hasReport = computed(() => Boolean(preview.value && REPORT_URLS[preview.value.competition]))
-const anyStored = computed(() => injuries.value.some((t) => t.rows.length))
-const bookmark = bookmarklet(window.location.origin)
-const lastImport = ref(null) // { summary, ambiguous, unmatched } from the import tab
-const injuryError = ref(null)
+const anyStored = computed(() => injuries.value.some((t) => t.rows.length || t.others.length))
 
-/** Load the preview again without the loading note (after an update or a clear). */
-async function refresh() {
-  const result = await getPreview(props.league, props.id)
-  if (result.preview) preview.value = result.preview
-}
 /**
  * One team's part of the Basketnews report, in a small window (the same one for both buttons).
  * Without popups (or with a modifier key) the link opens as usual.
  */
 function openReport(event, url) {
-  startUpdate()
   if (event.ctrlKey || event.metaKey || event.shiftKey) return
   const popup = window.open(url, 'basketnews-injuries', popupFeatures(window))
   if (popup) {
@@ -178,30 +169,6 @@ function openReport(event, url) {
     popup.opener = null // Basketnews's page gets no handle on ours
     popup.focus()
   }
-}
-/** Before opening Basketnews: which league and season the report is for, and the way back. */
-function startUpdate() {
-  localStorage.setItem(CONTEXT_KEY, JSON.stringify({
-    competition: preview.value.competition, season: preview.value.season, back: route.fullPath,
-  }))
-}
-// The import tab (another tab of this app) leaves its result in localStorage: reload then.
-function onStorage(event) {
-  if (event.key !== RESULT_KEY || !event.newValue) return
-  try {
-    lastImport.value = JSON.parse(event.newValue)
-  } catch {
-    lastImport.value = null
-  }
-  refresh()
-}
-window.addEventListener('storage', onStorage)
-onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
-async function clearTeam(team) {
-  injuryError.value = null
-  const { error: failed } = await clearInjuries(team.id)
-  if (failed) injuryError.value = failed
-  else await refresh()
 }
 
 function setTab(value) {
@@ -323,21 +290,32 @@ function openPlayer(id) {
                   <a v-if="t.reportUrl" :href="t.reportUrl" target="basketnews-injuries" rel="noopener" class="show-report"
                      @click="openReport($event, t.reportUrl)">Injury report <span aria-hidden="true">↗</span></a>
                   <template v-if="anyStored">
-                    <p v-if="!t.rows.length" class="muted small">Not on the report.</p>
+                    <p v-if="!t.rows.length && !t.others.length" class="muted small">Not on the report.</p>
                     <ul v-else class="injury-list">
                       <li v-for="r in t.rows" :key="r.player.id">
                         <span class="injury-line">
                           <span class="status" :class="r.status">{{ r.label }}</span>
+                          <span v-if="r.isNew" class="new-badge" title="New on the report in the last 24 hours">New</span>
                           <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
+                          <span v-if="r.position" class="muted small">{{ r.position }}</span>
                           <button type="button" class="link-button small step-link" @click="stepUp(t.side, r.player.id)">Who steps up</button>
                         </span>
-                        <span class="muted small">{{ r.usage }}</span>
-                        <span class="muted small report-line" :title="r.note">"{{ r.note }}"</span>
+                        <span class="muted small">{{ r.usage }}<template v-if="r.round"> · {{ r.round }}</template></span>
+                        <span v-if="r.note" class="muted small report-line">{{ r.note }}</span>
+                      </li>
+                      <li v-for="r in t.others" :key="`report-${r.name}`">
+                        <span class="injury-line">
+                          <span class="status" :class="r.status">{{ r.label }}</span>
+                          <span v-if="r.isNew" class="new-badge" title="New on the report in the last 24 hours">New</span>
+                          <span>{{ r.name }}</span>
+                          <span v-if="r.position" class="muted small">{{ r.position }}</span>
+                        </span>
+                        <span class="muted small">No games here yet<template v-if="r.round"> · {{ r.round }}</template></span>
+                        <span v-if="r.note" class="muted small report-line">{{ r.note }}</span>
                       </li>
                     </ul>
                     <p v-if="t.source" class="muted small updated">
                       <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
-                      <template v-if="canImport">· <button type="button" class="link-button" @click="clearTeam(t.team)">Clear</button></template>
                     </p>
                   </template>
                 </div>
@@ -345,27 +323,6 @@ function openPlayer(id) {
               <p v-if="hasReport" class="muted small">Each button opens that team's part of Basketnews's report in a small window.</p>
               <p v-else class="muted small">Basketnews has no injury report for the {{ leagueName(preview.competition) }} that we know of.
                 <a :href="reportLink" target="_blank" rel="noopener" class="source-link">Open Basketnews ↗</a></p>
-              <p v-if="injuryError" class="error small">{{ injuryError }}</p>
-              <div v-if="lastImport" class="paste-result small">
-                <p>{{ lastImport.summary }}</p>
-                <p v-for="a in lastImport.ambiguous" :key="a.line" class="muted">
-                  Not stored: "{{ a.line }}" could be {{ a.names.join(' or ') }}.
-                </p>
-                <details v-if="lastImport.unmatched.length">
-                  <summary class="muted">{{ lastImport.unmatched.length }} line{{ lastImport.unmatched.length === 1 ? '' : 's' }} with no player found</summary>
-                  <ul class="unmatched"><li v-for="(line, i) in lastImport.unmatched" :key="i" class="muted">{{ line }}</li></ul>
-                </details>
-              </div>
-              <details v-if="canImport" class="how">
-                <summary class="muted small">Also list them here, with each player's minutes and points (optional)</summary>
-                <ol class="steps small">
-                  <li>Once: drag this button to your bookmarks bar:
-                    <a :href="bookmark" class="bookmark" title="Drag me to your bookmarks bar" @click.prevent>Send to GreenStats</a>
-                  </li>
-                  <li>On the Basketnews report, click the <strong>Send to GreenStats</strong> bookmark. The players show up
-                    here, marked on the rosters too.</li>
-                </ol>
-              </details>
             </section>
           </div>
 
@@ -674,22 +631,18 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
   background: var(--accent); color: var(--surface); font-weight: 600; text-decoration: none;
 }
 .show-report:hover, .show-report:focus-visible { filter: brightness(1.08); }
-.how summary { cursor: pointer; }
-.steps { list-style: decimal; margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
-.bookmark {
-  display: inline-block; margin-left: 4px; padding: 2px 10px; border-radius: 999px; background: var(--accent);
-  color: var(--surface); font-weight: 600; text-decoration: none; cursor: grab;
-}
 .source-link { color: inherit; }
 .source-link:hover { color: var(--accent); }
-.paste-result p { margin: 0 0 4px; }
-.unmatched { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow-y: auto; }
 .injury-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .injury-col { min-width: 0; display: flex; flex-direction: column; }
 .injury-list { list-style: none; margin: 0; padding: 0; }
 .injury-list li { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-top: 1px solid var(--border); min-width: 0; }
 .injury-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.report-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-line { overflow-wrap: anywhere; }
+.new-badge {
+  flex: none; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 999px; line-height: 16px;
+  background: var(--accent); color: var(--surface); text-transform: uppercase; letter-spacing: 0.03em;
+}
 .updated { margin: 6px 0 0; }
 .link-button { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
 .link-button:hover { text-decoration: underline; }

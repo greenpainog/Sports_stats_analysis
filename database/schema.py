@@ -73,6 +73,33 @@ INJURIES_TABLE_SQL = """
 """
 
 
+# The whole Basketnews injury report as the injury script saved it (scripts/injuries.json, loaded by
+# ingestion/injury_report.py): one row per line of the report, its players found in our database or
+# not (player_id NULL: a player with no game here yet). status: our word ('out', 'doubtful',
+# 'questionable', 'probable', 'available', 'listed'); status_text: the report's own ('Game-time').
+# new_until: ISO UTC, until when the report's line counts as new. reported_at: when it was saved.
+INJURY_REPORT_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS injury_report (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition TEXT NOT NULL,
+        team_id INTEGER NOT NULL,
+        player_id INTEGER,
+        name TEXT NOT NULL,
+        position TEXT,
+        status TEXT NOT NULL,
+        status_text TEXT,
+        round TEXT,
+        comment TEXT,
+        new_until TEXT,
+        reported_at TEXT NOT NULL,
+        source TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        FOREIGN KEY (team_id) REFERENCES teams(id),
+        FOREIGN KEY (player_id) REFERENCES players(id)
+    )
+"""
+
+
 def _add_missing_columns(cursor, table, columns):
     existing = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
     for name, column_type in columns.items():
@@ -448,6 +475,7 @@ def create_tables():
         """)
 
         cursor.execute(INJURIES_TABLE_SQL)
+        cursor.execute(INJURY_REPORT_TABLE_SQL)
 
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_start_time ON games(start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_season_time ON games(season_id, start_time)")

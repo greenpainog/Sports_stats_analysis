@@ -15,3 +15,8 @@ data/update.lock
 data/azure-upload.json
 data/projections/
 data/odds/
+
+# Injury reports saved by the injury script (data, not code)
+scripts/injuries.json
+/injuries.json
+/euroleague_injuries.csv

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   better, gameInfo, headerSide, headToHead, injuryByPlayer, injuryRows, lastGameRows, seasonHistory, leaderRows,
-  previewRoster, reportSource, reportSummary, teamStatRows, titleCase,
+  previewRoster, reportOnlyRows, reportSource, teamStatRows, titleCase,
 } from './preview.js'
 
 const named = (id, name) => ({ id, name, image: null })
@@ -142,21 +142,32 @@ describe('injury report', () => {
   const injured = team(14, 'Olympiacos', {
     players: [player(30, 'Sasha Vezenkov', averages(15, 19.8), null)],
     injuries: [
-      { player: named(30, 'Sasha Vezenkov'), team_id: 14, status: 'out', note: 'Vezenkov (calf) - out',
-        reported_at: '2026-12-12T08:00:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-1.html' },
+      { player: named(30, 'Sasha Vezenkov'), team_id: 14, status: 'out', note: 'Calf strain',
+        reported_at: '2026-12-12T08:00:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-1.html',
+        position: 'PF', status_text: 'Out', round: 'Round 18', comment: 'Calf strain', new: true },
       { player: named(33, 'New Signing'), team_id: 14, status: 'listed', note: 'New Signing (knee)',
         reported_at: '2026-12-12T09:30:00Z', source: 'Basketnews', source_url: 'https://basketnews.com/news-212393-euroleague-injury-report-updated.html' },
     ],
+    report_only: [{ name: 'Georgios Bourneles', position: 'SF', status: 'questionable', status_text: 'Game-time',
+                    round: 'Round 18', comment: null, new: false }],
   })
 
-  it('shows each status with how much the team leans on him', () => {
+  it('shows each status with how much the team leans on him, and the report\'s details', () => {
     expect(injuryRows(injured)).toEqual([
-      { player: named(30, 'Sasha Vezenkov'), status: 'out', label: 'Out', note: 'Vezenkov (calf) - out',
-        usage: '20.0 min · 19.8 pts · 15 games' },
+      { player: named(30, 'Sasha Vezenkov'), status: 'out', label: 'Out', note: 'Calf strain', position: 'PF',
+        round: 'Round 18', isNew: true, usage: '20.0 min · 19.8 pts · 15 games' },
       { player: named(33, 'New Signing'), status: 'listed', label: 'On report', note: 'New Signing (knee)',
-        usage: 'No games for them this season' },
+        position: null, round: null, isNew: false, usage: 'No games for them this season' },
     ])
     expect(injuryRows(team(2, 'Panathinaikos'))).toEqual([])  // no injuries field at all
+  })
+
+  it('lists the report\'s players who have no game here yet, in its own words', () => {
+    expect(reportOnlyRows(injured)).toEqual([
+      { name: 'Georgios Bourneles', status: 'questionable', label: 'Game-time', note: '', position: 'SF',
+        round: 'Round 18', isNew: false },
+    ])
+    expect(reportOnlyRows(team(2, 'Panathinaikos'))).toEqual([])
   })
 
   it('names the source and time of the newest report', () => {
@@ -169,13 +180,5 @@ describe('injury report', () => {
   it('marks roster players by id', () => {
     expect(injuryByPlayer(injured).get(30)).toEqual({ status: 'out', label: 'Out' })
     expect(injuryByPlayer(injured).has(31)).toBe(false)
-  })
-
-  it('sums up a report', () => {
-    expect(reportSummary({ injuries: [{}, {}], teams: [named(14, 'Olympiacos'), named(2, 'Panathinaikos')] }))
-      .toBe('Updated from Basketnews: 2 players for Olympiacos and Panathinaikos.')
-    expect(reportSummary({ injuries: [], teams: [named(14, 'Olympiacos')] }))
-      .toBe('Updated from Basketnews: 0 players for Olympiacos.')
-    expect(reportSummary({ injuries: [], teams: [] })).toBe('No player or team from this league found in the report.')
   })
 })
