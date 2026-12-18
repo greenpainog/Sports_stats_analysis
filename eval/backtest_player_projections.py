@@ -15,6 +15,8 @@ who played is projected from his earlier games only, as on the day. Then:
   Tuning the absences (2026-12-13, older seasons, then held on 2026-27): handing out a missing player's
   whole minutes, or sharing his shots, rebounds and assists among his teammates, made every league
   worse; a share of his minutes, mostly to his own position, made it better (see PlayerSettings).
+  Who comes on when he sits (2026-12-18): half of those minutes by the play-by-play's replacements
+  helped a little; moving teammates' output by their numbers with him on the bench did worse.
   The opponent (2026-12-13, the same way): what a team allows next to what its opponents usually
   get, by position, helped every season; a player's own games against the opponent didn't.
 
@@ -29,7 +31,8 @@ import math
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKETS, PICK_MARKETS, load_player_lines,
+from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKETS, PICK_MARKETS, load_floor_time,
+                                         load_player_lines,
                                          market_value, season_average_pick, walk_players)
 from analysis.projections import load_all_games
 
@@ -58,6 +61,7 @@ CANDIDATES = {
     "pace_weight": (0.0, 0.5, 1.0),
     "absence_minutes": (0.0, 0.5, 1.0),
     "absence_rates": (0.0, 0.5, 1.0),
+    "absence_replacement": (0.0, 0.25, 0.5, 0.75, 1.0),
     "opponent_weight": (0.0, 0.5, 0.75, 1.0),
     "opponent_prior": (50, 150, 300),
     "position_prior": (150, 500, 1500),
@@ -143,14 +147,15 @@ class _Tally:
 
 
 def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
-    """{competition: {season: summary}} for these settings. data: (games, lines, positions, expected),
+    """{competition: {season: summary}} for these settings. data: (games, lines, positions, expected, floor),
     shared across calls (expected fills on the first). shrink: each market's pull toward 50-50
     (CHANCE_SHRINK by default). pairs: a dict to fill with {(competition, season): {market: [(chance, over)]}}."""
-    games, lines, positions, expected = data if data is not None else load_data()
+    games, lines, positions, expected, floor = data if data is not None else load_data()
     shrink = CHANCE_SHRINK if shrink is None else shrink
     tallies, affected = {}, {}
     so_far = {}  # (player_id, season) -> [games, minutes, *market totals]
-    for competition, game, line, projection in walk_players(games, lines, positions, settings, expected=expected):
+    for competition, game, line, projection in walk_players(games, lines, positions, settings, expected=expected,
+                                                                    floor=floor):
         key = (line.player_id, game.season)
         totals = so_far.get(key)
         if projection is not None and totals and totals[0] >= MIN_GAMES and totals[1] / totals[0] >= MIN_MINUTES \
@@ -179,7 +184,7 @@ def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
 def load_data():
     games = load_all_games()
     lines, positions = load_player_lines(games)
-    return games, lines, positions, {}
+    return games, lines, positions, {}, load_floor_time(games)
 
 
 def score(result, seasons):

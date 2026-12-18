@@ -29,7 +29,10 @@ The model (the "minutes x output" plan, with absences and the opponent):
    games in this league this season (decayed like minutes). After weeks out his teammates' recent games
    already show it, so little is left to move. `absence_minutes` of what he leaves goes to the teammates
    who play, more to his position (SAME_POSITION) and to players with room for more minutes (none past
-   MAX_MINUTES). Then `absence_rates` of the output his replacements' extra minutes don't cover (his shots,
+   MAX_MINUTES). `absence_replacement` of that share goes instead to the teammates who come on when he sits:
+   from this season's play-by-play for the team (any league, so a Greek league game uses the club's Euroleague
+   or EuroCup minutes), how much more of the floor time each teammate has with him on the bench than with
+   him on it. Then `absence_rates` of the output his replacements' extra minutes don't cover (his shots,
    rebounds, assists...) is shared out in proportion to what each teammate already does: every teammate's
    output per possession of that stat goes up by the same share, and made shots follow attempts, so
    shooting percentages don't change. Before tip-off the missing are the injury report's "out" (or the
@@ -156,6 +159,12 @@ class PlayerSettings:
     pace_weight: float = 1.0  # 0: his games' usual pace; 1: the team model's pace for this game
     absence_minutes: float = 0.25  # share of a missing regular's minutes handed to the teammates who play
     absence_rates: float = 0.0  # share of the output his replacements don't cover handed to them (worse at 0.25+)
+    # Who comes on when he sits (2026-12-18, older seasons, then held on 2026-27): half of his handed-out minutes
+    # by that, half by position. With a teammate missing, the average miss over the season-average baseline went
+    # 0.9773 -> 0.9765 on the older seasons and 0.9700 -> 0.9688 on 2026-27 (0.25 and 0.75 gained too; 1.0 did
+    # worse on the older seasons). Moving teammates' shots, rebounds and assists by how they did in the minutes he
+    # sat did worse at every weight and prior tried: with him on the bench they mostly face the other team's bench.
+    absence_replacement: float = 0.5
     # The opponent (point 6 of the module's notes). Priors are in expected counts (made threes, rebounds...).
     # Picked on the older seasons (2024-26), held on 2026-27 (2026-12-13): the average miss over the season-average
     # baseline went 0.9802 -> 0.9782 on the older seasons and 0.9727 -> 0.9699 on 2026-27. By position helped a
@@ -401,6 +410,9 @@ class PlayerModel:
         # *expected]}, games]}
         self.allowed = {}
         self.h2h = {}  # (player_id, opponent_id, season) -> [games, *actual, *expected]
+        # Floor time from the play-by-play (who comes on when a player sits): (team_id, season, player_id) ->
+        # [team seconds with him on the floor, with him off, {teammate: [his seconds with him on, with him off]}]
+        self.floor = {}
 
     # --- spreads, from the model's own misses ---
 
@@ -500,8 +512,14 @@ class PlayerModel:
             total = sum(weights.values())
             if total <= 0:
                 continue
-            for player_id, weight in weights.items():
-                added = s.absence_minutes * absence.missing * weight / total
+            shares = {player_id: weight / total for player_id, weight in weights.items()}
+            replacing = self.replacements(team_id, season, absence.player_id,
+                                          [p for p in bases if minutes[p] < MAX_MINUTES])
+            if replacing and s.absence_replacement > 0:
+                shares = {p: (1 - s.absence_replacement) * part + s.absence_replacement * replacing.get(p, 0.0)
+                          for p, part in shares.items()}
+            for player_id, part in shares.items():
+                added = s.absence_minutes * absence.missing * part
                 minutes[player_id] += min(added, max(0.0, MAX_MINUTES - minutes[player_id]))
 
         factors = {stat: 1.0 for stat in COUNTED}
@@ -755,6 +773,35 @@ class PlayerModel:
         for player_id in player_ids:
             played[player_id] = played.get(player_id, 0.0) + 1
 
+    def add_floor_time(self, team_id, season, stints):
+        """Record a game's stints for the team: [(seconds, the players on the floor)] (play-by-play only)."""
+        everyone = set().union(*(members for _, members in stints)) if stints else set()
+        for seconds, members in stints:
+            for player_id in everyone:
+                entry = self.floor.setdefault((team_id, season, player_id), [0.0, 0.0, {}])
+                on = player_id in members
+                entry[0 if on else 1] += seconds
+                for teammate in members:
+                    if teammate != player_id:
+                        entry[2].setdefault(teammate, [0.0, 0.0])[0 if on else 1] += seconds
+
+    def replacements(self, team_id, season, absent_id, candidates):
+        """{teammate: share} of who comes on when `absent_id` sits, among `candidates`: each one's share of the
+        floor time with him on the bench minus his share with him on the floor (none below 0), adding up to 1;
+        {} without play-by-play of both this season."""
+        entry = self.floor.get((team_id, season, absent_id))
+        if not entry or entry[0] <= 0 or entry[1] <= 0:
+            return {}
+        on, off, teammates = entry
+        lift = {}
+        for player_id in candidates:
+            with_him, without_him = teammates.get(player_id, (0.0, 0.0))
+            gain = without_him / off - with_him / on
+            if gain > 0:
+                lift[player_id] = gain
+        total = sum(lift.values())
+        return {player_id: gain / total for player_id, gain in lift.items()} if total > 0 else {}
+
 
 # --- data ---------------------------------------------------------------------
 
@@ -793,8 +840,28 @@ def load_player_lines(games_by_competition):
     return lines, positions
 
 
+def load_floor_time(games_by_competition):
+    """{(game_id, team_id): [(seconds, frozenset of the players on the floor)]}: the stints of the played games
+    given whose play-by-play substitutions add up (pbp_checks), for who comes on when a player sits."""
+    wanted = {g.game_id for games in games_by_competition.values() for g in games}
+    conn = get_connection()
+    try:
+        sound = {g for (g,) in conn.execute("SELECT game_id FROM pbp_checks WHERE problems IS NULL")} & wanted
+        stints = {stint_id: (game_id, team_id, seconds, set()) for stint_id, game_id, team_id, seconds in conn.execute(
+            "SELECT id, game_id, team_id, end_elapsed - start_elapsed FROM stints") if game_id in sound and seconds > 0}
+        for stint_id, player_id in conn.execute("SELECT stint_id, player_id FROM stint_players"):
+            if stint_id in stints:
+                stints[stint_id][3].add(player_id)
+    finally:
+        conn.close()
+    floor = {}
+    for game_id, team_id, seconds, members in stints.values():
+        floor.setdefault((game_id, team_id), []).append((seconds, frozenset(members)))
+    return floor
+
+
 def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTINGS, before=None,
-                 team_settings=None, expected=None, model=None, absences=None):
+                 team_settings=None, expected=None, model=None, absences=None, floor=None):
     """Every league's games in date order: each player who played is projected just before his game is added.
 
     Yields (competition, game, line, projection). Each team's regulars who didn't play count as missing
@@ -802,9 +869,10 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
     home team's expected margin)}; when given, the team walk is skipped (the backtest reuses it across
     settings), and when empty it is filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk. `absences`: a
     dict to fill with {(game_id, team_id): [Absence]}, the missing as the model counted them (the team
-    model's backtest uses it).
+    model's backtest uses it). `floor`: load_floor_time's stints (loaded when not given).
     """
     model = model if model is not None else PlayerModel(settings)
+    floor = load_floor_time(games_by_competition) if floor is None else floor
     model.positions = positions
     fill = expected is None or not expected
     expected = {} if expected is None else expected
@@ -834,6 +902,8 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
             model.add(line, competition, game.season, projection)
         for team_id, team_lines in teams.items():
             model.add_team_game(team_id, competition, game.season, [line.player_id for line in team_lines])
+            if (game.game_id, team_id) in floor:
+                model.add_floor_time(team_id, game.season, floor[(game.game_id, team_id)])
             if team_id in other:
                 model.add_opponent_game(other[team_id], competition, game.season,
                                         [(line, projection.own_rates) for line, projection in projected
@@ -858,8 +928,10 @@ def player_model_before(before, settings=DEFAULT_SETTINGS):
 
     def make():
         lines, positions = _cached(("player_lines", version), lambda: load_player_lines(games))
+        floor = _cached(("floor_time", version), lambda: load_floor_time(games))
         model = PlayerModel(settings)
-        for _ in walk_players(games, lines, positions, settings, before=last + "~" if last else "", model=model):
+        for _ in walk_players(games, lines, positions, settings, before=last + "~" if last else "", model=model,
+                              floor=floor):
             pass
         return model
 
