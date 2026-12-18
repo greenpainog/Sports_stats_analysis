@@ -1269,6 +1269,26 @@ class ProjectionOffer(BaseModel):
     lines: list[PricedLineResponse] = Field(description="Most likely first.")
 
 
+class MarketLineResponse(PricedLineResponse):
+    books: int = Field(description="How many bookmakers offer this line (the market line: the one most offer).")
+
+
+class MarketBookmaker(BaseModel):
+    bookmaker: str = Field(examples=["Betsson"])
+    lines: list[PricedLineResponse] = Field(description="Most likely first.")
+
+
+class ProjectionMarket(BaseModel):
+    source: str = Field(examples=["The Odds API"])
+    fetched_at: str
+    updated_at: Optional[str] = Field(description="The newest change at any of the bookmakers.")
+    books: int = Field(description="How many bookmakers priced the game.")
+    lines: list[MarketLineResponse] = Field(description=(
+        "Both sides of each market at the market line: the winner's median prices, and the handicap and total "
+        "most bookmakers offer, with their median prices."))
+    bookmakers: list[MarketBookmaker]
+
+
 class OddsPageRequest(BaseModel):
     url: str = Field(max_length=1000, examples=["https://www.stoiximan.gr/apodoseis/kolossos-aris/0000/"],
                      description="The bookmaker page's address (Stoiximan, Superbet or bet365).")
@@ -1315,6 +1335,8 @@ class GameProjectionResponse(BaseModel):
         "a season-average baseline, winners right, and how often the 75% lines hit. Null until it is run."))
     out_from: Literal["report", "page"] = Field("report", description=(
         "Who said who's missing: the latest injury report's out, or the `out` list sent with the request."))
+    market: Optional[ProjectionMarket] = Field(None, description=(
+        "Bookmakers' lines from The Odds API (Euroleague only), each next to the model's chance; null without any."))
 
 
 class PlayerMarketLine(BaseModel):

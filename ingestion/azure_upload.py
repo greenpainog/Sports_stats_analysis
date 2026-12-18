@@ -81,6 +81,7 @@ CONTENT_TABLES = {
     "injury_report": ("injury_report", "team_id, player_id, name, status, status_text, round, comment, new_until, "
                                        "reported_at"),
     "clubs": ("players", "id, club_team_id, club_since"),
+    "market_lines": ("market_lines", "competition, source_game_id, bookmaker, kind, side, line, price"),
 }
 
 

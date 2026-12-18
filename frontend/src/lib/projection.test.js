@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  absenceRows, leans, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance,
+  absenceRows, leans, marketCard, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance,
 } from './projection.js'
 
 const line = (period, kind, side, value, price, probability) => ({
@@ -76,6 +76,29 @@ describe('markets', () => {
     expect(found[0].underdog).toBe(false) // the shorter price to win
     expect(found[2].underdog).toBe(false) // totals have no underdog
     expect(leans(markets([line('game', 'winner', 'home', null, 2.1, 0.55), line('game', 'winner', 'away', null, 1.75, 0.45)]))[0].underdog).toBe(true)
+  })
+})
+
+describe('marketCard', () => {
+  it('leans on the market lines with how many bookmakers offer each, and each bookmaker in one line', () => {
+    const market = {
+      source: 'The Odds API', fetched_at: '2026-12-18T20:44:31Z', updated_at: null, books: 7,
+      lines: [
+        { ...line('game', 'handicap', 'home', 1.5, 1.89, 0.337), books: 2 },
+        { ...line('game', 'handicap', 'away', -1.5, 1.89, 0.663), books: 2 },
+        { ...line('game', 'winner', 'home', null, 2.05, 0.291), books: 7 },
+        { ...line('game', 'winner', 'away', null, 1.73, 0.709), books: 7 },
+      ],
+      bookmakers: [{ bookmaker: '1xBet', lines: [
+        line('game', 'handicap', 'home', 1.5, 1.87, 0.337), line('game', 'winner', 'away', null, 1.8, 0.709),
+      ] }],
+    }
+    const card = marketCard(market)
+    expect(card.books).toBe(7)
+    expect(card.leans.map((l) => [l.text, l.books])).toEqual([['away', 7], ['away -1.5', 2]])
+    expect(card.leans[0].edge).toBeGreaterThan(0)
+    expect(card.bookmakers).toEqual([{ name: '1xBet', text: 'away 1.80 · home 1.5 1.87' }])
+    expect(marketCard(null)).toBeNull()
   })
 })
 
