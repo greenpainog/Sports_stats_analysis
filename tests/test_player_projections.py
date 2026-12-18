@@ -189,6 +189,28 @@ def test_a_missing_regular_leaves_his_minutes_and_shots(monkeypatch):
     assert none == [] and plain[2].absence is None and plain[2].minutes == pytest.approx(10)
 
 
+def test_his_minutes_go_to_who_comes_on_when_he_sits(monkeypatch):
+    monkeypatch.setattr(player_projections, "SAME_POSITION", 2.0)
+    settings = PlayerSettings(**{**FLAT.__dict__, "absence_minutes": 1, "absence_rates": 0,
+                                 "absence_replacement": 0.5})
+    model = _team_without_its_guard(settings)
+    # The play-by-play: 20 minutes of guard 1 with guard 2, then 10 minutes with him on the bench, when the
+    # forward comes on. The guard's floor share is the same either way; the forward's goes from 0 to all.
+    model.add_floor_time(1, "2026-27", [(1200, frozenset({1, 2})), (600, frozenset({2, 3}))])
+    assert model.floor[(1, "2026-27", 1)][:2] == [1200, 600]
+    assert model.replacements(1, "2026-27", 1, [2, 3]) == {3: 1.0}
+    assert model.replacements(1, "2025-26", 1, [2, 3]) == {}  # no play-by-play that season
+    projections, _ = model.project_team(1, "euroleague", "2026-27", [2, 3], [1], 80)
+    # By position the guard would get 0.7 of his 30 minutes (560 of 800, as above) and the forward 0.3; half of
+    # that share goes by who came on instead: guard 0.35, forward 0.65. The forward stops at 38.
+    assert projections[2].minutes == pytest.approx(10 + 0.35 * 30)
+    assert projections[3].minutes == pytest.approx(38)
+    # Off (0): by position only, as before.
+    off = _team_without_its_guard(PlayerSettings(**{**settings.__dict__, "absence_replacement": 0}))
+    off.floor = model.floor
+    assert off.project_team(1, "euroleague", "2026-27", [2, 3], [1], 80)[0][2].minutes == pytest.approx(31)
+
+
 def test_a_lopsided_game_trims_the_starters_minutes():
     settings = PlayerSettings(**{**FLAT.__dict__, "blowout_weight": 0.02, "blowout_from": 5, "blowout_pivot": 18,
                                  "blowout_cap": 0.5, "blowout_underdog": 0.5})

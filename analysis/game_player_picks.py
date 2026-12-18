@@ -356,8 +356,13 @@ def _absences_method(settings=DEFAULT_SETTINGS):
         return text + "nothing to hand out: on earlier seasons, handing out his minutes made the projections worse."
     position = ("almost all to his own position" if SAME_POSITION >= 50
                 else f"{SAME_POSITION:g} times as much to his own position")
-    text += (f"{share:.0%} of his minutes to the teammates who play, {position} and to those with room for "
-             "minutes. Only that much: on earlier seasons the player who "
+    text += f"{share:.0%} of his minutes to the teammates who play, {position} and to those with room for minutes."
+    replaced = settings.absence_replacement
+    if replaced > 0:
+        text += (f" {replaced:.0%} of that goes instead to the teammates who come on when he sits, from this "
+                 "season's play-by-play (Greek league games use the club's Euroleague or EuroCup minutes; without "
+                 "play-by-play it all goes by position).")
+    text += (" Only that much: on earlier seasons the player who "
              "comes in for him is usually already on the roster with minutes of his own, and handing out more "
              "made the projections worse. The fewer games he has played lately, the less moves: his teammates' "
              "recent games already show it.")
