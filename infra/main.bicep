@@ -3,11 +3,12 @@
 //
 //   Log Analytics workspace  the app's logs (Container Apps sends them here)
 //   Storage account          private blob containers: the SQLite database, and /agent
-//                            conversations (deleted after 30 days)
+//                            conversations (deleted after 30 days); a table for the site's user
+//                            accounts (password hashes only, api/accounts.py)
 //   Container Registry       our Docker images
 //   Managed identity         the app's own Azure identity: it may pull images, read the
-//                            database and write conversations, nothing else. No passwords
-//                            or keys are stored.
+//                            database, write conversations and the accounts table, nothing
+//                            else. No passwords or keys are stored.
 //   Container Apps env + app runs the image, HTTPS address, scales to zero when idle
 //   Deploy identity          what GitHub Actions signs in as (OIDC, no stored password) to
 //                            push a new image and switch the app to it, nothing else
@@ -49,12 +50,14 @@ var databaseContainer = 'data'
 var databaseBlob = 'sports_analytics.db'
 var conversationsContainer = 'conversations'
 var conversationDays = 30
+var accountsTableName = 'accounts'
 
 // Built-in Azure role ids (the same in every subscription).
 var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   blobReader: '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
   blobContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+  tableContributor: '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
   acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
   containerAppsContributor: '358470bc-b998-42bd-ab17-a7e34c199c0f'
   managedIdentityOperator: 'f1a07417-d97a-45cb-824c-7a7467783830'
@@ -98,6 +101,18 @@ resource conversations 'Microsoft.Storage/storageAccounts/blobServices/container
   parent: blobService
   name: conversationsContainer
   properties: { publicAccess: 'None' }
+}
+
+resource tableService 'Microsoft.Storage/storageAccounts/tableServices@2023-05-01' = {
+  parent: storage
+  name: 'default'
+}
+
+// The site's user accounts and their sign-in sessions. Kept apart from the database, which
+// each daily upload replaces.
+resource accountsTable 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = {
+  parent: tableService
+  name: accountsTableName
 }
 
 // Old conversations delete themselves: nobody follows up a month later, and they hold questions.
@@ -161,6 +176,28 @@ resource appWritesConversations 'Microsoft.Authorization/roleAssignments@2022-04
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.blobContributor)
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
+  }
+}
+
+// The app signs people up and in: the accounts table only.
+resource appWritesAccounts 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(accountsTable.id, identity.id, roles.tableContributor)
+  scope: accountsTable
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.tableContributor)
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// The owner creates the admin account from the PC (python -m scripts.create_admin --azure).
+resource deployerManagesAccounts 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(accountsTable.id, deployerPrincipalId, roles.tableContributor)
+  scope: accountsTable
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.tableContributor)
+    principalId: deployerPrincipalId
+    principalType: 'User'
   }
 }
 
@@ -261,6 +298,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           env: [
             { name: 'SPORTS_DB_BLOB_URL', value: '${storage.properties.primaryEndpoints.blob}${databaseContainer}/${databaseBlob}' }
             { name: 'SPORTS_CONVERSATIONS_URL', value: '${storage.properties.primaryEndpoints.blob}${conversationsContainer}' }
+            { name: 'SPORTS_ACCOUNTS_URL', value: '${storage.properties.primaryEndpoints.table}${accountsTableName}' }
             { name: 'AZURE_CLIENT_ID', value: identity.properties.clientId } // which identity to sign in as
             { name: 'OPENAI_API_KEY', secretRef: 'openai-api-key' }
             { name: 'SPORTS_API_KEY', secretRef: 'app-api-key' }
@@ -283,7 +321,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
       }
     }
   }
-  dependsOn: [appPullsImages, appReadsDatabase, appWritesConversations]
+  dependsOn: [appPullsImages, appReadsDatabase, appWritesConversations, appWritesAccounts]
 }
 
 // Only this app: the deploy identity can switch its image, not touch other resources.

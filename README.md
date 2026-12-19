@@ -307,7 +307,10 @@ from the same address: `/api/...` reaches the API as through the dev server, and
   the other POST stat endpoints, and anything that writes (injury import and clearing). Scripts send the
   `X-API-Key` header. In the browser, "Owner sign-in" in the menu (or the form a search shows) takes the
   key once. The API answers with a cookie this page's code can't read, holding a value derived from the
-  key, not the key.
+  key, not the key. Signing in to the **admin account** (below) does the same.
+- **Accounts:** anyone can sign up with an email and a password (`POST /account/sign-up`, then
+  `POST /account/sign-in`). For now a user account signs in but can't search: plans with weekly or
+  monthly token allowances come next.
 - **Never online:** the bookmark's odds, which stay on your PC (The Odds API's Euroleague lines do go
   online: its terms allow it). Logos and photos are off as well, since the build has no
   `VITE_SHOW_IMAGES`.
@@ -396,6 +399,29 @@ use only and come out before any public release. To see them, add `VITE_SHOW_IMA
 `frontend/.env.local` and restart `npm run dev`. The API only stores where each picture is (the
 Euroleague's and esake's own servers, see [REFERENCE.md](docs/REFERENCE.md)), and the browser loads
 it from there; a picture that fails to load falls back to initials.
+
+### Accounts
+
+- **Passwords are hashed, never stored.** `api/accounts.py` keeps only a scrypt hash, with its own
+  random salt (N=2^17, r=8, p=1: about 0.6 s per hash). Nobody can read a password back from it.
+- **Brute force is limited.** After 5 wrong passwords in a row an account waits 15 minutes, and one
+  address may try to sign in 20 times per 15 minutes and create 5 accounts per hour.
+- **The sign-in cookie** holds a random token that the browser's scripts can't read. The store keeps
+  only the token's SHA-256, and a session lasts 30 days. "Sign out" (`DELETE /session`) ends it.
+- **Where accounts are kept:** on Azure, the `accounts` table in the storage account
+  (`SPORTS_ACCOUNTS_URL`). It survives restarts and the daily uploads, which replace the stats
+  database. On a PC, accounts go in `data/accounts.db` (git-ignored).
+- **The admin account** is yours: it searches without limit. Create it, or give it a new password,
+  from your PC. The command asks for the email and the password itself (the password isn't shown):
+
+```powershell
+python -m scripts.create_admin --azure   # the public site's accounts (signs in with az login)
+python -m scripts.create_admin           # this PC's accounts
+```
+
+The table and the app's access to it come from `infra/main.bicep`, so run `infra\deploy.ps1` once
+after this change, before `--azure` can work. Until then, sign-up on the public site answers "Accounts
+aren't switched on yet".
 
 ## Game projections (suggestions)
 
