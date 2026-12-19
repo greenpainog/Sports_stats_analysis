@@ -43,6 +43,8 @@ from api.service import (
     with_own_league,
 )
 from api.models import (
+    AccountInfo,
+    AccountRequest,
     AgentRequest,
     AgentResponse,
     AgentStep,
@@ -153,6 +155,7 @@ from analysis.teams import team_page
 from analysis.schedule import games_between
 from analysis.standings import standings as league_standings
 from agent.conversations import conversation_store
+from api import accounts
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 from database.db import get_connection
@@ -164,12 +167,16 @@ from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 # (/ask and /agent call OpenAI, which costs money per question), the stat POST endpoints, and
 # anything that writes (clearing injuries, odds). The key comes in an X-API-Key header (scripts, /docs:
 # click "Authorize") or, in the browser, as the cookie POST /session sets after the owner types it
-# once. Without SPORTS_API_KEY (on a PC) nothing is checked.
+# once. Or the browser is signed in to an admin account (api/accounts.py): the owner's email and
+# password. Accounts anyone can sign up for may sign in, but don't search until plans come.
+# Without SPORTS_API_KEY (on a PC) nothing is checked.
 API_KEY_SETTING = "SPORTS_API_KEY"
 READ_METHODS = {"GET", "HEAD"}
-OPEN_PATHS = {"/session"}  # signing in and out check the key themselves
+# Signing in and out check the key or the password themselves.
+OPEN_PATHS = {"/session", "/account/sign-up", "/account/sign-in"}
 SESSION_COOKIE = "greenstats_session"
 SESSION_DAYS = 90
+ACCOUNT_COOKIE = "greenstats_account"
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -186,12 +193,41 @@ def _signed_in(request, key, expected):
     return bool(cookie) and secrets.compare_digest(cookie.encode(), _session_token(expected).encode())
 
 
-def require_api_key(request: Request, key: str | None = Security(api_key_header)):
+_account_store = None
+_account_store_lock = threading.Lock()
+
+
+def get_accounts():
+    """Where accounts are kept (api/accounts.py), or None where they're switched off."""
+    global _account_store
+    with _account_store_lock:
+        if _account_store is None:
+            _account_store = accounts.account_store(
+                os.environ.get(accounts.ACCOUNTS_URL_SETTING), public=bool(os.environ.get(API_KEY_SETTING))) or False
+    return _account_store or None
+
+
+def _account(request, store):
+    """The account this browser is signed in to, or None."""
+    token = request.cookies.get(ACCOUNT_COOKIE)
+    if not token or store is None:
+        return None
+    return accounts.session_user(store, token)
+
+
+def require_api_key(request: Request, key: str | None = Security(api_key_header),
+                    store=Depends(get_accounts)):
     expected = os.environ.get(API_KEY_SETTING)
     if not expected or request.method in READ_METHODS or request.url.path in OPEN_PATHS:
         return
-    if not _signed_in(request, key, expected):
-        raise HTTPException(status_code=401, detail="This needs the site owner's key: sign in first.")
+    if _signed_in(request, key, expected):
+        return
+    user = _account(request, store)
+    if user and user["role"] == accounts.ADMIN:
+        return
+    if user:
+        raise HTTPException(status_code=403, detail="Your account can't search yet: plans are coming soon.")
+    raise HTTPException(status_code=401, detail="This needs the site owner's key: sign in first.")
 
 
 @asynccontextmanager
@@ -283,13 +319,20 @@ def health():
     return {"status": "ok", "latest_games": {name: start[:10] for name, start in rows if start}}
 
 
-@app.get("/session", response_model=SessionResponse)
-def session(request: Request):
-    """What this browser may do: on the public site, search and imports need the owner's key."""
+def _session_response(request, store, user=None):
     expected = os.environ.get(API_KEY_SETTING)
-    if not expected:
-        return SessionResponse(public=False, signed_in=True)
-    return SessionResponse(public=True, signed_in=_signed_in(request, None, expected))
+    user = user or _account(request, store)
+    account = AccountInfo(**accounts.public_user(user)) if user else None
+    signed_in = (not expected or _signed_in(request, None, expected)
+                 or bool(user and user["role"] == accounts.ADMIN))
+    return SessionResponse(public=bool(expected), signed_in=signed_in, accounts=store is not None, account=account)
+
+
+@app.get("/session", response_model=SessionResponse)
+def session(request: Request, store=Depends(get_accounts)):
+    """What this browser may do: on the public site, search and imports need the owner's key or
+    the owner's (admin) account."""
+    return _session_response(request, store)
 
 
 @app.post("/session", response_model=SessionResponse, responses={401: {"model": ErrorResponse}})
@@ -306,9 +349,65 @@ def sign_in(body: SignInRequest, request: Request, response: Response):
 
 
 @app.delete("/session", response_model=SessionResponse)
-def sign_out(response: Response):
+def sign_out(request: Request, response: Response, store=Depends(get_accounts)):
+    """Signs this browser out of the owner's key and of its account."""
+    if store is not None:
+        accounts.end_session(store, request.cookies.get(ACCOUNT_COOKIE))
     response.delete_cookie(SESSION_COOKIE, path="/")
-    return SessionResponse(public=bool(os.environ.get(API_KEY_SETTING)), signed_in=False)
+    response.delete_cookie(ACCOUNT_COOKIE, path="/")
+    public = bool(os.environ.get(API_KEY_SETTING))
+    return SessionResponse(public=public, signed_in=not public, accounts=store is not None)
+
+
+def _client_address(request):
+    # Behind Azure's front door the last X-Forwarded-For entry is the address it saw (earlier
+    # entries come from the client and can be made up).
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[-1].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _account_signed_in(request, response, store, user):
+    token = accounts.start_session(store, user["email"])
+    response.set_cookie(ACCOUNT_COOKIE, token, max_age=accounts.SESSION_DAYS * 86400, httponly=True,
+                        secure=request.url.scheme == "https", samesite="strict", path="/")
+    return _session_response(request, store, user)
+
+
+def _accounts_on(store):
+    if store is None:
+        raise HTTPException(status_code=503, detail="Accounts aren't switched on yet.")
+
+
+ACCOUNT_ERRORS = {code: {"model": ErrorResponse} for code in (400, 401, 409, 429, 503)}
+
+
+@app.post("/account/sign-up", response_model=SessionResponse, responses=ACCOUNT_ERRORS)
+def account_sign_up(body: AccountRequest, request: Request, response: Response, store=Depends(get_accounts)):
+    """A new account (role user) with an email and a password of at least 10 characters; signs the
+    browser in. The password is stored only as a scrypt hash."""
+    _accounts_on(store)
+    if not accounts.SIGN_UP_LIMIT.allow(_client_address(request)):
+        raise HTTPException(status_code=429, detail="Too many new accounts from here: try again later.")
+    try:
+        user = accounts.sign_up(store, body.email, body.password)
+    except accounts.AccountError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from None
+    return _account_signed_in(request, response, store, user)
+
+
+@app.post("/account/sign-in", response_model=SessionResponse, responses=ACCOUNT_ERRORS)
+def account_sign_in(body: AccountRequest, request: Request, response: Response, store=Depends(get_accounts)):
+    """Signs the browser in to an account. After 5 wrong passwords in a row the account waits 15 minutes."""
+    _accounts_on(store)
+    if not accounts.SIGN_IN_LIMIT.allow(_client_address(request)):
+        raise HTTPException(status_code=429, detail="Too many tries from here: try again in 15 minutes.")
+    try:
+        user = accounts.sign_in(store, body.email, body.password)
+    except accounts.AccountError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from None
+    return _account_signed_in(request, response, store, user)
 
 
 @app.get("/stats")

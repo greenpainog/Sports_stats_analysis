@@ -358,13 +358,26 @@ class ErrorResponse(BaseModel):
     candidates: list[Candidate] = []
 
 
+class AccountInfo(BaseModel):
+    email: str
+    role: Literal["admin", "user"] = Field(description="admin: the owner, searches without limit.")
+
+
 class SessionResponse(BaseModel):
     public: bool = Field(description="The public site: search and imports need the owner's key.")
     signed_in: bool = Field(description="This browser may search (always true on a PC without a key).")
+    accounts: bool = Field(False, description="Signing up and in with an email is switched on.")
+    account: Optional[AccountInfo] = Field(None, description="The account this browser is signed in to.")
 
 
 class SignInRequest(BaseModel):
     key: str = Field(min_length=1, max_length=200)
+
+
+class AccountRequest(BaseModel):
+    """Sign up or sign in. The lengths are checked again with friendlier messages."""
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=128)
 
 
 class AskRequest(BaseModel):

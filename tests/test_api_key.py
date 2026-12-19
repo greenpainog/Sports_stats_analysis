@@ -5,7 +5,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import database.db as db
-from api.main import API_KEY_SETTING, SESSION_COOKIE, ApiPrefix, add_web_app, app
+from api.accounts import SqliteAccounts
+from api.main import API_KEY_SETTING, SESSION_COOKIE, ApiPrefix, add_web_app, app, get_accounts
 from tests.test_stat_query import build_test_league
 
 QUERY = {"stats": ["total_rebounds"], "player": "Sam Shooter"}
@@ -16,7 +17,9 @@ def client(tmp_path_factory):
     original = db.DATABASE_FILE
     db.DATABASE_FILE = str(tmp_path_factory.mktemp("key") / "league.db")
     build_test_league()
+    app.dependency_overrides[get_accounts] = lambda: SqliteAccounts(":memory:")  # not data/accounts.db
     yield TestClient(app)
+    app.dependency_overrides.pop(get_accounts, None)
     db.DATABASE_FILE = original
 
 
@@ -50,10 +53,11 @@ def test_reads_are_open_on_the_public_site(client, monkeypatch):
 def test_signing_in_sets_a_cookie_that_works_like_the_key(monkeypatch, client):
     monkeypatch.setenv(API_KEY_SETTING, "right-key")
     browser = TestClient(app)
-    assert browser.get("/api/session").json() == {"public": True, "signed_in": False}
+    assert browser.get("/api/session").json() == {"public": True, "signed_in": False, "accounts": True,
+                                                  "account": None}
     assert browser.post("/api/session", json={"key": "wrong"}).status_code == 401
     answer = browser.post("/api/session", json={"key": "right-key"})
-    assert answer.json() == {"public": True, "signed_in": True}
+    assert answer.json()["signed_in"] is True and answer.json()["public"] is True
     cookie = answer.headers["set-cookie"]
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "right-key" not in cookie
     assert browser.get("/api/session").json()["signed_in"] is True
@@ -66,7 +70,7 @@ def test_signing_in_sets_a_cookie_that_works_like_the_key(monkeypatch, client):
 
 def test_session_on_a_pc_without_a_key(client, monkeypatch):
     monkeypatch.delenv(API_KEY_SETTING, raising=False)
-    assert client.get("/session").json() == {"public": False, "signed_in": True}
+    assert client.get("/session").json() == {"public": False, "signed_in": True, "accounts": True, "account": None}
 
 
 def test_the_web_app_files_and_pages(tmp_path):

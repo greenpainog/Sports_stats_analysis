@@ -21,6 +21,7 @@ langchain-core==1.8.4
 # signed in with its managed identity. azure-core, cryptography and msal come with them.
 azure-identity==1.27.0
 azure-storage-blob==12.31.1
+azure-data-tables==12.7.0
 
 # Tests
 pytest==9.2.0
