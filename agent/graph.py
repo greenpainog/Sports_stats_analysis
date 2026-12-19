@@ -210,6 +210,13 @@ class AgentResult:
     answer: str
     steps: list  # (tool name, args, result text, data or None)
     check: str  # "passed", "fixed" or "fallback"
+    tokens: int = 0  # the LLM's tokens for this question (an account's allowance counts them)
+
+
+def turn_tokens(messages):
+    """The tokens the model's replies in `messages` used, from their usage metadata."""
+    return sum((getattr(m, "usage_metadata", None) or {}).get("total_tokens", 0)
+               for m in messages if isinstance(m, AIMessage))
 
 
 def run(graph, question, conversation_id=None, store=None):
@@ -227,7 +234,7 @@ def run(graph, question, conversation_id=None, store=None):
         state = graph.invoke({"messages": [HumanMessage(question)], "check": ""}, config)
     # .text joins the text parts (newer models return content as a list of blocks).
     turn = this_turn(state["messages"])
-    return AgentResult(turn[-1].text, tool_steps(turn), state["check"])
+    return AgentResult(turn[-1].text, tool_steps(turn), state["check"], turn_tokens(turn))
 
 
 def _load(store, conversation_id):

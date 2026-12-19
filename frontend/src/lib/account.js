@@ -27,8 +27,23 @@ export function checkAccountForm(mode, { email = '', password = '', confirm = ''
   return null
 }
 
+const NUMBER = new Intl.NumberFormat('en-GB')
+
+/** The day a plan renews, e.g. "Mon 21 Dec" (periods start at midnight UTC). */
+export function renewDay(iso) {
+  return new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+    .replace(',', '')
+}
+
+/** "12,300 of 50,000 tokens left this week" for a plan ({ period, tokens, left, resets_at }). */
+export function planText(plan) {
+  if (!plan) return ''
+  return `${NUMBER.format(plan.left)} of ${NUMBER.format(plan.tokens)} tokens left this ${plan.period}`
+}
+
 /** What the account menu says under the email. */
 export function accountNote(account) {
   if (!account) return ''
-  return account.role === 'admin' ? 'Admin: unlimited search' : 'Search comes with plans, soon'
+  if (account.role === 'admin' || !account.plan) return 'Admin: unlimited search'
+  return `${planText(account.plan)} · renews ${renewDay(account.plan.resets_at)}`
 }

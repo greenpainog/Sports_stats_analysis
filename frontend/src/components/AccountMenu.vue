@@ -1,5 +1,6 @@
 <!-- The header's top-right corner: "Sign in" opens the pop-up (AccountPopup.vue); once signed in,
-     the account's email, with a small menu to sign out. Hidden where accounts are switched off. -->
+     the account's email, with a small menu: the tokens left this period (or, for the admin, a link to
+     the Accounts page) and Sign out. Hidden where accounts are switched off. -->
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
@@ -34,6 +35,8 @@ onBeforeUnmount(() => document.removeEventListener('click', outside))
       <div v-if="open" class="menu card" role="menu" @keydown.esc="open = false">
         <p class="who">{{ session.account.email }}</p>
         <p class="note">{{ accountNote(session.account) }}</p>
+        <RouterLink v-if="session.account.role === 'admin'" to="/admin" class="item" role="menuitem"
+                    @click="open = false">Accounts</RouterLink>
         <button type="button" class="item" role="menuitem" @click="signOut">Sign out</button>
       </div>
     </template>
@@ -69,6 +72,9 @@ onBeforeUnmount(() => document.removeEventListener('click', outside))
 .who { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .note { margin: 2px 0 10px; font-size: 13px; color: var(--muted); }
 .item {
+  display: block;
+  box-sizing: border-box;
+  text-decoration: none;
   width: 100%;
   padding: 7px 10px;
   border: 0;

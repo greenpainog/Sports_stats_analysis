@@ -7,8 +7,9 @@ from fastapi.testclient import TestClient
 
 import database.db as db
 from api import accounts
-from api.main import ACCOUNT_COOKIE, API_KEY_SETTING, app, get_accounts
+from api.main import ACCOUNT_COOKIE, API_KEY_SETTING, app, get_accounts, get_llm
 from scripts import create_admin
+from tests.test_question_parser import FakeLLM, llm_output
 from tests.test_stat_query import build_test_league
 
 QUERY = {"stats": ["total_rebounds"], "player": "Sam Shooter"}
@@ -165,6 +166,10 @@ class FakeTable:
     def delete_entity(self, partition, row):
         self.rows.pop((partition, row), None)
 
+    def query_entities(self, query_filter, parameters):
+        assert query_filter == "PartitionKey eq @p"
+        return [self.get_entity(p, r) for p, r in self.rows if p == parameters["p"]]
+
 
 def test_the_table_store_does_what_the_file_store_does():
     store = accounts.TableAccounts("unused", client=FakeTable())
@@ -179,6 +184,9 @@ def test_the_table_store_does_what_the_file_store_does():
     accounts.end_session(store, token)
     assert accounts.session_user(store, token, NOW) is None
     assert all("@" not in row for _, row in store.table.rows)  # keys are hashes, not emails
+    assert [u["email"] for u in accounts.list_accounts(store)] == ["fan@example.com"]
+    accounts.delete_account(store, "fan@example.com")
+    assert accounts.list_accounts(store) == []
 
 
 def test_the_store_depends_on_where_the_app_runs(tmp_path):
@@ -206,23 +214,127 @@ def public_site(league, store, monkeypatch):
     app.dependency_overrides.pop(get_accounts, None)
 
 
-def test_signing_up_signs_in_but_a_user_cant_search_yet(public_site):
+class CountingLLM(FakeLLM):
+    """/ask's LLM with the usage the real one adds up (llm/question_parser.py OpenAILLM.tokens)."""
+
+    def __init__(self, *outputs, tokens=1200):
+        super().__init__(*outputs)
+        self.tokens = tokens
+
+
+def ask_shooter(browser, tokens=1200):
+    app.dependency_overrides[get_llm] = lambda: CountingLLM(
+        llm_output(stats=["fg3_pct"], player="Shooter"), tokens=tokens)
+    try:
+        return browser.post("/api/ask", json={"question": "Shooter's 3 point percentage"})
+    finally:
+        app.dependency_overrides.pop(get_llm, None)
+
+
+def test_signing_up_gives_the_free_weekly_plan(public_site):
     browser = TestClient(app)
     assert browser.get("/api/session").json() == {"public": True, "signed_in": False, "accounts": True,
                                                   "account": None}
     answer = browser.post("/api/account/sign-up", json={"email": "Fan@example.com", "password": PASSWORD})
     assert answer.status_code == 200
-    assert answer.json()["account"] == {"email": "fan@example.com", "role": "user"}
-    assert answer.json()["signed_in"] is False
+    account = answer.json()["account"]
+    assert account["email"] == "fan@example.com" and account["role"] == "user"
+    assert account["plan"]["period"] == "week" and account["plan"]["left"] == accounts.FREE_PLAN["plan_tokens"]
+    assert answer.json()["signed_in"] is False  # not the owner: only search, within the plan
     cookie = answer.headers["set-cookie"]
     assert cookie.startswith(ACCOUNT_COOKIE) and "HttpOnly" in cookie and "SameSite=strict" in cookie
     assert PASSWORD not in cookie
-    assert browser.post("/query", json=QUERY).status_code == 403
+    assert browser.post("/query", json=QUERY).status_code == 403  # the other POSTs stay the owner's
     assert browser.get("/api/session").json()["account"]["email"] == "fan@example.com"
 
     browser.delete("/api/session")
     assert browser.get("/api/session").json()["account"] is None
     assert browser.post("/query", json=QUERY).status_code == 401
+
+
+def test_a_users_searches_use_up_the_allowance(public_site):
+    browser = TestClient(app)
+    browser.post("/api/account/sign-up", json={"email": "fan@example.com", "password": PASSWORD})
+    accounts.set_plan(public_site, "fan@example.com", "week", 2000)
+    assert ask_shooter(browser, tokens=1200).json()["status"] == "answered"
+    assert browser.get("/api/session").json()["account"]["plan"]["used"] == 1200
+    assert ask_shooter(browser, tokens=1200).status_code == 200  # 800 left: one more may go over
+    spent = ask_shooter(browser)
+    assert spent.status_code == 429 and "renews on Mon" in spent.json()["detail"]
+    assert browser.get("/api/session").json()["account"]["plan"]["left"] == 0
+
+
+def test_the_allowance_renews_each_period(store):
+    accounts.sign_up(store, "fan@example.com", PASSWORD)
+    accounts.set_plan(store, "fan@example.com", "week", 1000)
+    saturday = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+    accounts.charge(store, "fan@example.com", 1500, saturday)
+    with pytest.raises(accounts.AccountError, match="renews on Mon 21 Dec"):
+        accounts.check_allowance(store.get_user("fan@example.com"), saturday)
+    monday = datetime(2026, 12, 21, 0, 1, tzinfo=timezone.utc)
+    assert accounts.usage(store.get_user("fan@example.com"), monday)["left"] == 1000
+    accounts.charge(store, "fan@example.com", 10, monday)  # a call that reported almost nothing
+    assert accounts.usage(store.get_user("fan@example.com"), monday)["used"] == accounts.MIN_CHARGE
+
+    accounts.set_plan(store, "fan@example.com", "month", 5000)
+    plan = accounts.usage(store.get_user("fan@example.com"), saturday)
+    assert plan["resets_at"] == "2027-01-01T00:00:00+00:00" and plan["used"] == 0
+    assert accounts.period_end("month", datetime(2026, 11, 1, tzinfo=timezone.utc)).month == 12
+
+
+def test_admins_are_never_counted(store):
+    accounts.create_admin(store, "owner@example.com", PASSWORD)
+    accounts.charge(store, "owner@example.com", 10 ** 9)
+    owner = store.get_user("owner@example.com")
+    assert accounts.usage(owner) is None
+    accounts.check_allowance(owner)  # no error
+    assert "used_tokens" not in owner
+
+
+def test_the_agents_tokens_come_from_its_replies():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from agent.graph import turn_tokens
+
+    replies = [HumanMessage("q"), AIMessage("a", usage_metadata={"input_tokens": 900, "output_tokens": 100,
+                                                                   "total_tokens": 1000}),
+               AIMessage("b", usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}),
+               AIMessage("fallback, no call")]
+    assert turn_tokens(replies) == 1002
+
+
+def test_the_admin_endpoints_are_the_owners(public_site):
+    browser = TestClient(app)
+    browser.post("/api/account/sign-up", json={"email": "fan@example.com", "password": PASSWORD})
+    assert browser.get("/api/admin/accounts").status_code == 403  # a GET, but not open to everyone
+    assert browser.post("/api/admin/accounts/plan",
+                        json={"email": "fan@example.com", "period": "month", "tokens": 9}).status_code == 403
+    assert TestClient(app).get("/api/admin/accounts").status_code == 403
+
+    accounts.create_admin(public_site, "owner@example.com", PASSWORD)
+    owner = TestClient(app)
+    owner.post("/api/account/sign-in", json={"email": "owner@example.com", "password": PASSWORD})
+    listed = owner.get("/api/admin/accounts").json()
+    assert [a["email"] for a in listed] == ["fan@example.com", "owner@example.com"]
+    assert all("password_hash" not in a for a in listed)
+    changed = owner.post("/api/admin/accounts/plan",
+                         json={"email": "fan@example.com", "period": "month", "tokens": 200000}).json()
+    assert changed[0]["plan"]["period"] == "month" and changed[0]["plan"]["tokens"] == 200000
+    assert owner.post("/api/admin/accounts/plan",
+                      json={"email": "nobody@example.com", "period": "week", "tokens": 1}).status_code == 404
+    assert owner.post("/api/admin/accounts/password",
+                      json={"email": "fan@example.com", "password": "short"}).status_code == 400
+    assert owner.post("/api/admin/accounts/password",
+                      json={"email": "fan@example.com", "password": "a brand new one"}).status_code == 200
+    assert accounts.sign_in(public_site, "fan@example.com", "a brand new one")
+    assert browser.get("/api/session").json()["account"]["email"] == "fan@example.com"  # still signed in
+    left = owner.post("/api/admin/accounts/delete", json={"email": "fan@example.com"}).json()
+    assert [a["email"] for a in left] == ["owner@example.com"]
+    assert browser.get("/api/session").json()["account"] is None  # its session leads nowhere now
+
+
+def test_the_owners_key_opens_the_admin_endpoints(public_site):
+    assert TestClient(app).get("/api/admin/accounts", headers={"X-API-Key": "right-key"}).json() == []
 
 
 def test_the_admin_account_searches_like_the_owners_key(public_site):

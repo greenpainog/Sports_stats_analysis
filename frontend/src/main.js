@@ -16,6 +16,7 @@ const router = createRouter({
     { path: '/odds/import', name: 'odds-import', component: () => import('./views/OddsImportView.vue') },
     { path: '/team/:id', name: 'team', component: () => import('./views/TeamView.vue'), props: true },
     { path: '/examples', name: 'examples', component: () => import('./views/ExamplesView.vue') },
+    { path: '/admin', name: 'admin', component: () => import('./views/AdminView.vue') },
     { path: '/:rest(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue') },
   ],
   // A new page starts at the top; an address ending in #<element id> (e.g. #step-up-away) goes to that element.

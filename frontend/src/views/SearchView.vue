@@ -8,7 +8,7 @@ import ExampleList from '../components/ExampleList.vue'
 import GamesTable from '../components/GamesTable.vue'
 import SignInForm from '../components/SignInForm.vue'
 import { openAccount } from '../lib/account.js'
-import { session } from '../lib/session.js'
+import { loadSession, session } from '../lib/session.js'
 import StatTable from '../components/StatTable.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { agentCards } from '../lib/agentcards.js'
@@ -35,6 +35,7 @@ async function run(question) {
     outcome.value = { error: 'The stats API is not reachable. Is it running (uvicorn api.main:app)?' }
   }
   loading.value = false
+  if (session.account?.plan) loadSession()  // the tokens left after this search
 }
 
 watch(() => route.query.q, (q) => run(q), { immediate: true })
