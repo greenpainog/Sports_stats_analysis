@@ -358,9 +358,37 @@ class ErrorResponse(BaseModel):
     candidates: list[Candidate] = []
 
 
+class PlanInfo(BaseModel):
+    period: Literal["week", "month"] = Field(description="The allowance renews each calendar week (Monday, UTC) or month.")
+    tokens: int = Field(description="The LLM tokens allowed per period.")
+    used: int
+    left: int
+    resets_at: str
+
+
 class AccountInfo(BaseModel):
     email: str
     role: Literal["admin", "user"] = Field(description="admin: the owner, searches without limit.")
+    plan: Optional[PlanInfo] = Field(None, description="A user's allowance this period; none for an admin.")
+
+
+class AdminAccount(AccountInfo):
+    created_at: str
+
+
+class PlanRequest(BaseModel):
+    email: str = Field(max_length=254)
+    period: Literal["week", "month"]
+    tokens: int = Field(ge=0, le=100_000_000)
+
+
+class PasswordRequest(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=128)
+
+
+class EmailRequest(BaseModel):
+    email: str = Field(max_length=254)
 
 
 class SessionResponse(BaseModel):

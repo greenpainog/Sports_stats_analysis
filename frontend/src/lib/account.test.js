@@ -8,7 +8,7 @@ vi.stubGlobal('fetch', vi.fn(async (url, options) => {
 }))
 answers.calls = []
 
-const { accountNote, checkAccountForm, closeAccount, openAccount, popup } = await import('./account.js')
+const { accountNote, checkAccountForm, closeAccount, openAccount, planText, popup, renewDay } = await import('./account.js')
 const { accountWith, session } = await import('./session.js')
 
 describe('the account form', () => {
@@ -31,9 +31,12 @@ describe('the account form', () => {
     expect(popup.mode).toBeNull()
   })
 
-  it('says what each role may do', () => {
-    expect(accountNote({ role: 'admin' })).toMatch(/unlimited/)
-    expect(accountNote({ role: 'user' })).toMatch(/plans/)
+  it('says what each role may do, and a plan\'s tokens left', () => {
+    expect(accountNote({ role: 'admin', plan: null })).toMatch(/unlimited/)
+    const plan = { period: 'week', tokens: 50000, used: 37700, left: 12300, resets_at: '2026-12-21T00:00:00+00:00' }
+    expect(planText(plan)).toBe('12,300 of 50,000 tokens left this week')
+    expect(accountNote({ role: 'user', plan })).toBe('12,300 of 50,000 tokens left this week · renews Mon 21 Dec')
+    expect(renewDay('2027-01-01T00:00:00+00:00')).toBe('Fri 1 Jan')
     expect(accountNote(null)).toBe('')
   })
 })

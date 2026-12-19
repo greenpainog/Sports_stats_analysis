@@ -310,8 +310,9 @@ from the same address: `/api/...` reaches the API as through the dev server, and
   key, not the key. Signing in to the **admin account** (below) does the same.
 - **Accounts:** anyone can sign up with an email and a password: the **Sign in** button at the top
   right opens a pop-up with Sign in and Sign up (`POST /account/sign-up`, `POST /account/sign-in`).
-  Once signed in, the button shows the account's email, with Sign out. For now a user account signs in but can't search: plans with weekly or
-  monthly token allowances come next.
+  Once signed in, the button shows the account's email and its tokens left, with Sign out.
+  A user account searches (`/ask`, `/agent`) within its plan; everything else that isn't a read stays
+  the owner's.
 - **Never online:** the bookmark's odds, which stay on your PC (The Odds API's Euroleague lines do go
   online: its terms allow it). Logos and photos are off as well, since the build has no
   `VITE_SHOW_IMAGES`.
@@ -412,6 +413,12 @@ it from there; a picture that fails to load falls back to initials.
 - **Where accounts are kept:** on Azure, the `accounts` table in the storage account
   (`SPORTS_ACCOUNTS_URL`). It survives restarts and the daily uploads, which replace the stats
   database. On a PC, accounts go in `data/accounts.db` (git-ignored).
+- **Plans:** each user has an allowance of the LLM's tokens per calendar week (from Monday, UTC) or
+  month. Each search adds the tokens its LLM calls used (at least 500); once the allowance is spent,
+  search answers 429 until it renews. New accounts get 50,000 tokens a week, free. Admins aren't counted.
+- **The admin page** (`/admin`, "Accounts" in the admin's menu): every account with its plan and this
+  period's use. Change a plan, set a new password (there's no reset by email: tell the person
+  yourself), or delete an account. The API checks it's the owner, even for the list.
 - **The admin account** is yours: it searches without limit. Create it, or give it a new password,
   from your PC. The command asks for the email and the password itself (the password isn't shown):
 

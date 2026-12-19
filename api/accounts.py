@@ -16,8 +16,10 @@ Not set on the public site: accounts are switched off. Never a file inside the c
 wiped on every restart.
 
 Roles: "admin" (the owner, created on the PC with `python -m scripts.create_admin`; searches
-without limit) and "user" (anyone who signs up). Plans and their token allowances come in a later
-change; until then a user account may sign in but not search.
+without limit) and "user" (anyone who signs up). A user's plan is an allowance of the LLM's tokens
+per calendar week (from Monday, UTC) or month: each search adds what its LLM calls used, and once the
+allowance is spent, search waits for the next period. New accounts get FREE_PLAN; the admin page
+changes a plan, sets a new password or deletes an account.
 """
 import base64
 import hashlib
@@ -41,6 +43,13 @@ MIN_PASSWORD, MAX_PASSWORD = 10, 128
 MAX_EMAIL = 254
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SESSION_DAYS = 30
+
+WEEK, MONTH = "week", "month"
+PERIODS = (WEEK, MONTH)
+FREE_PLAN = {"plan_period": WEEK, "plan_tokens": 50_000}
+MAX_PLAN_TOKENS = 100_000_000
+# A search whose LLM reported no usage still counts this much, so nothing is free by accident.
+MIN_CHARGE = 500
 MAX_FAILURES = 5  # wrong passwords in a row before the account waits LOCK_MINUTES
 LOCK_MINUTES = 15
 
@@ -163,6 +172,12 @@ class _Store:
     def delete_session(self, token):
         self._delete("session", _token_key(token))
 
+    def list_users(self):
+        return self._list("user")
+
+    def delete_user(self, email):
+        self._delete("user", _user_key(email))
+
 
 class SqliteAccounts(_Store):
     """A SQLite file on a PC (or ':memory:' in tests)."""
@@ -211,6 +226,11 @@ class SqliteAccounts(_Store):
         with self._lock:
             self._conn.execute("DELETE FROM entities WHERE partition = ? AND row = ?", (partition, row))
             self._conn.commit()
+
+    def _list(self, partition):
+        with self._lock:
+            rows = self._conn.execute("SELECT data FROM entities WHERE partition = ?", (partition,)).fetchall()
+        return [json.loads(data) for (data,) in rows]
 
 
 class TableAccounts(_Store):
@@ -262,6 +282,10 @@ class TableAccounts(_Store):
     def _delete(self, partition, row):
         self.table.delete_entity(partition, row)  # no error if it's already gone
 
+    def _list(self, partition):
+        found = self.table.query_entities("PartitionKey eq @p", parameters={"p": partition})
+        return [self._plain(entity) for entity in found]
+
 
 def account_store(table_url=None, public=False, local_file=LOCAL_FILE):
     """The table when SPORTS_ACCOUNTS_URL is set; on a PC the local file; on the public site
@@ -277,8 +301,93 @@ def _now(now):
     return now or datetime.now(timezone.utc)
 
 
-def public_user(user):
-    return {"email": user["email"], "role": user["role"]}
+def public_user(user, now=None):
+    return {"email": user["email"], "role": user["role"], "plan": usage(user, now)}
+
+
+# --- Plans and token allowances ----------------------------------------------------------
+
+def period_start(period, now=None):
+    """Monday 00:00 UTC of this week, or the 1st of this month."""
+    now = _now(now).astimezone(timezone.utc)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return day.replace(day=1) if period == MONTH else day - timedelta(days=day.weekday())
+
+
+def period_end(period, start):
+    if period == MONTH:
+        return start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+    return start + timedelta(days=7)
+
+
+def usage(user, now=None):
+    """{period, tokens, used, left, resets_at} for a user's plan this period; None for an admin (no limit)."""
+    if user.get("role") == ADMIN:
+        return None
+    period = user.get("plan_period") or FREE_PLAN["plan_period"]
+    tokens = int(user.get("plan_tokens", FREE_PLAN["plan_tokens"]))
+    start = period_start(period, now)
+    used = int(user.get("used_tokens") or 0) if user.get("period_start") == _iso(start) else 0
+    return {"period": period, "tokens": tokens, "used": used, "left": max(tokens - used, 0),
+            "resets_at": _iso(period_end(period, start))}
+
+
+def check_allowance(user, now=None):
+    """Raise when a user's allowance for this period is spent (an admin always may)."""
+    plan = usage(user, now)
+    if plan is not None and plan["left"] <= 0:
+        when = datetime.fromisoformat(plan["resets_at"]).strftime("%a %d %b")
+        raise AccountError(429, f"You've used this {plan['period']}'s search allowance. It renews on {when}.")
+
+
+_charging = threading.Lock()
+
+
+def charge(store, email, tokens, now=None):
+    """Add a search's tokens to a user's use this period (at least MIN_CHARGE). Admins aren't counted."""
+    with _charging:
+        user = store.get_user(email)
+        plan = usage(user, now) if user else None
+        if plan is None:
+            return
+        start = period_start(plan["period"], now)
+        store.update_user(email, used_tokens=plan["used"] + max(int(tokens or 0), MIN_CHARGE),
+                          period_start=_iso(start))
+
+
+def _existing(store, email):
+    user = store.get_user(email)
+    if user is None:
+        raise AccountError(404, "No account with that email.")
+    return user
+
+
+def set_plan(store, email, period, tokens):
+    _existing(store, email)
+    if period not in PERIODS:
+        raise AccountError(400, "The plan's period is week or month.")
+    if not 0 <= int(tokens) <= MAX_PLAN_TOKENS:
+        raise AccountError(400, f"The allowance is 0 to {MAX_PLAN_TOKENS:,} tokens.")
+    store.update_user(email, plan_period=period, plan_tokens=int(tokens))
+
+
+def set_password(store, email, password):
+    """The admin's reset (there's no email reset): a new password, and any lock lifted."""
+    _existing(store, email)
+    check_password(password)
+    store.update_user(email, password_hash=hash_password(password), failed_attempts=0, locked_until="")
+
+
+def delete_account(store, email):
+    """Removes the account (its sessions then lead nowhere and sign nobody in)."""
+    _existing(store, email)
+    store.delete_user(email)
+
+
+def list_accounts(store, now=None):
+    """Every account, oldest first, without password hashes."""
+    users = sorted(store.list_users(), key=lambda u: u.get("created_at", ""))
+    return [{**public_user(u, now), "created_at": u.get("created_at", "")} for u in users]
 
 
 def sign_up(store, email, password, now=None):
@@ -286,7 +395,8 @@ def sign_up(store, email, password, now=None):
     check_email(email)
     check_password(password)
     user = {"email": email, "password_hash": hash_password(password), "role": USER,
-            "created_at": _iso(_now(now)), "failed_attempts": 0, "locked_until": ""}
+            "created_at": _iso(_now(now)), "failed_attempts": 0, "locked_until": "", **FREE_PLAN,
+            "used_tokens": 0, "period_start": ""}
     try:
         store.add_user(user)
     except AccountExists:
