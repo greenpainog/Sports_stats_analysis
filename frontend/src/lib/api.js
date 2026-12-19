@@ -203,8 +203,9 @@ export async function sendOddsPage(url, text, signal) {
 
 
 /**
- * What this browser may do (GET /session): { public, signed_in }. On the public site search and imports
- * need the owner's key; on a PC without a key everything is allowed. Null when the API can't be reached.
+ * What this browser may do (GET /session): { public, signed_in, accounts, account }. On the public site
+ * search and imports need the owner's key or the admin account; on a PC without a key everything is
+ * allowed. Null when the API can't be reached.
  */
 export async function getSession(signal) {
   const { status, data } = await get('/session', {}, signal)
@@ -216,6 +217,14 @@ export async function signIn(key) {
   const { status, data } = await post('/session', { key })
   if (status !== 200) return { error: failure(status, data) }
   return { session: data }
+}
+
+/** Sign up or sign in with an email and a password ('sign-up' or 'sign-in'). Returns { session } or { error }. */
+export async function accountRequest(action, email, password) {
+  const { status, data } = await post(`/account/${action}`, { email, password })
+  if (status === 200) return { session: data }
+  if (status === 422) return { error: 'Check the email and the password.' }
+  return { error: failure(status, data) }
 }
 
 export async function signOut() {

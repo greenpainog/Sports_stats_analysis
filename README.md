@@ -308,8 +308,9 @@ from the same address: `/api/...` reaches the API as through the dev server, and
   `X-API-Key` header. In the browser, "Owner sign-in" in the menu (or the form a search shows) takes the
   key once. The API answers with a cookie this page's code can't read, holding a value derived from the
   key, not the key. Signing in to the **admin account** (below) does the same.
-- **Accounts:** anyone can sign up with an email and a password (`POST /account/sign-up`, then
-  `POST /account/sign-in`). For now a user account signs in but can't search: plans with weekly or
+- **Accounts:** anyone can sign up with an email and a password: the **Sign in** button at the top
+  right opens a pop-up with Sign in and Sign up (`POST /account/sign-up`, `POST /account/sign-in`).
+  Once signed in, the button shows the account's email, with Sign out. For now a user account signs in but can't search: plans with weekly or
   monthly token allowances come next.
 - **Never online:** the bookmark's odds, which stay on your PC (The Odds API's Euroleague lines do go
   online: its terms allow it). Logos and photos are off as well, since the build has no

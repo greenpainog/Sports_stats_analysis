@@ -7,6 +7,8 @@ import AnswerBox from '../components/AnswerBox.vue'
 import ExampleList from '../components/ExampleList.vue'
 import GamesTable from '../components/GamesTable.vue'
 import SignInForm from '../components/SignInForm.vue'
+import { openAccount } from '../lib/account.js'
+import { session } from '../lib/session.js'
 import StatTable from '../components/StatTable.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { agentCards } from '../lib/agentcards.js'
@@ -84,7 +86,9 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
     <template v-else-if="box">
       <AnswerBox :text="box.text" :notes="box.notes" :html="box.html" :source="box.source" />
       <section v-if="outcome?.signIn" class="card owner">
-        <SignInForm @signed-in="run(route.query.q)" />
+        <button v-if="session.accounts" type="button" class="sign-in-button"
+                @click="openAccount('sign-in', () => run(route.query.q))">Sign in to search</button>
+        <SignInForm v-else @signed-in="run(route.query.q)" />
       </section>
 
       <section v-if="ask?.status === 'needs_clarification' && ask.candidates.length" class="card picks">
@@ -133,6 +137,10 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
 
 <style scoped>
 .results { display: flex; flex-direction: column; gap: 18px; }
+.sign-in-button {
+  padding: 8px 20px; border: 0; border-radius: 999px; background: var(--accent); color: var(--surface);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
 .loading { display: flex; align-items: center; gap: 6px; padding: 28px; }
 .loading .muted { margin-left: 10px; }
 .dot {
