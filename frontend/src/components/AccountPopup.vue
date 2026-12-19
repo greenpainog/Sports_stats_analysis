@@ -86,8 +86,8 @@ async function submit() {
       </form>
 
       <p v-if="signingUp" class="privacy">
-        We keep your email and a one-way hash of your password (never the password itself), only to sign
-        you in and count your searches. Nothing is shared or sold. To have your account deleted, ask the
+        New accounts get a free weekly search allowance. We keep your email and a one-way hash of your
+        password (never the password itself), only to sign you in and count your searches. Nothing is shared or sold. To have your account deleted, ask the
         site owner.
       </p>
 

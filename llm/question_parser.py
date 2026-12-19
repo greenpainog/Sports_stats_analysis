@@ -295,6 +295,7 @@ class OpenAILLM:
         self.model = model or os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
         self.reasoning_effort = reasoning_effort
         self.client = OpenAI()
+        self.tokens = 0  # used by this object's calls so far (an account's allowance counts them)
 
     def __call__(self, instructions, messages):
         response = self.client.responses.parse(
@@ -304,6 +305,7 @@ class OpenAILLM:
             text_format=LLMQuerySpec,
             reasoning={"effort": self.reasoning_effort},
         )
+        self.tokens += getattr(response.usage, "total_tokens", 0) or 0
         if response.output_parsed is None:  # e.g. the model refused
             raise ValueError("The model returned no structured output.")
         return response.output_parsed

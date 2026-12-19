@@ -6,6 +6,7 @@ then open http://127.0.0.1:8000/docs for interactive documentation.
 """
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import threading
@@ -45,6 +46,10 @@ from api.service import (
 from api.models import (
     AccountInfo,
     AccountRequest,
+    AdminAccount,
+    EmailRequest,
+    PasswordRequest,
+    PlanRequest,
     AgentRequest,
     AgentResponse,
     AgentStep,
@@ -168,7 +173,8 @@ from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 # anything that writes (clearing injuries, odds). The key comes in an X-API-Key header (scripts, /docs:
 # click "Authorize") or, in the browser, as the cookie POST /session sets after the owner types it
 # once. Or the browser is signed in to an admin account (api/accounts.py): the owner's email and
-# password. Accounts anyone can sign up for may sign in, but don't search until plans come.
+# password. Accounts anyone can sign up for may search (/ask, /agent) while their plan's allowance
+# lasts; each search adds its LLM tokens to it. Nothing else that isn't a read.
 # Without SPORTS_API_KEY (on a PC) nothing is checked.
 API_KEY_SETTING = "SPORTS_API_KEY"
 READ_METHODS = {"GET", "HEAD"}
@@ -177,6 +183,7 @@ OPEN_PATHS = {"/session", "/account/sign-up", "/account/sign-in"}
 SESSION_COOKIE = "greenstats_session"
 SESSION_DAYS = 90
 ACCOUNT_COOKIE = "greenstats_account"
+SEARCH_PATHS = {"/ask", "/agent"}
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -225,9 +232,36 @@ def require_api_key(request: Request, key: str | None = Security(api_key_header)
     user = _account(request, store)
     if user and user["role"] == accounts.ADMIN:
         return
+    if user and request.url.path in SEARCH_PATHS:
+        try:
+            accounts.check_allowance(user)
+        except accounts.AccountError as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from None
+        request.state.charge_to = user["email"]  # the search adds its tokens to this account
+        return
     if user:
-        raise HTTPException(status_code=403, detail="Your account can't search yet: plans are coming soon.")
+        raise HTTPException(status_code=403, detail="Only the site owner can do that.")
     raise HTTPException(status_code=401, detail="This needs the site owner's key: sign in first.")
+
+
+def _charge(request, store, tokens):
+    """Count a search's tokens against the signed-in user's allowance (never fails the answer)."""
+    email = getattr(request.state, "charge_to", None)
+    if email and store is not None:
+        try:
+            accounts.charge(store, email, tokens)
+        except Exception:  # noqa: BLE001 - the answer is already paid for; don't lose it
+            logging.getLogger(__name__).warning("Could not count a search's tokens", exc_info=True)
+
+
+def require_admin(request: Request, key: str | None = Security(api_key_header), store=Depends(get_accounts)):
+    """The owner: the key (header or cookie), an admin account, or anyone on a PC without a key."""
+    expected = os.environ.get(API_KEY_SETTING)
+    if not expected or _signed_in(request, key, expected):
+        return
+    user = _account(request, store)
+    if not (user and user["role"] == accounts.ADMIN):
+        raise HTTPException(status_code=403, detail="Only the site owner can do that.")
 
 
 @asynccontextmanager
@@ -395,6 +429,51 @@ def account_sign_up(body: AccountRequest, request: Request, response: Response, 
     except accounts.AccountError as error:
         raise HTTPException(status_code=error.status, detail=str(error)) from None
     return _account_signed_in(request, response, store, user)
+
+
+# --- The admin page: every account, its plan and use; new password; delete ----------------
+# GETs are open to everyone on the public site, so these check for the owner themselves.
+
+ADMIN_ERRORS = {code: {"model": ErrorResponse} for code in (400, 403, 404, 503)}
+
+
+def _admin_call(store, action, *args):
+    _accounts_on(store)
+    try:
+        return action(store, *args)
+    except accounts.AccountError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from None
+
+
+@app.get("/admin/accounts", response_model=list[AdminAccount], responses=ADMIN_ERRORS,
+         dependencies=[Depends(require_admin)])
+def admin_accounts(store=Depends(get_accounts)):
+    """Every account, oldest first: role, plan and this period's use (never a password hash)."""
+    return _admin_call(store, accounts.list_accounts)
+
+
+@app.post("/admin/accounts/plan", response_model=list[AdminAccount], responses=ADMIN_ERRORS,
+          dependencies=[Depends(require_admin)])
+def admin_set_plan(body: PlanRequest, store=Depends(get_accounts)):
+    """A user's allowance: tokens per week or per month."""
+    _admin_call(store, accounts.set_plan, body.email, body.period, body.tokens)
+    return accounts.list_accounts(store)
+
+
+@app.post("/admin/accounts/password", response_model=list[AdminAccount], responses=ADMIN_ERRORS,
+          dependencies=[Depends(require_admin)])
+def admin_set_password(body: PasswordRequest, store=Depends(get_accounts)):
+    """A new password for an account (there's no reset by email): tell its owner yourself."""
+    _admin_call(store, accounts.set_password, body.email, body.password)
+    return accounts.list_accounts(store)
+
+
+@app.post("/admin/accounts/delete", response_model=list[AdminAccount], responses=ADMIN_ERRORS,
+          dependencies=[Depends(require_admin)])
+def admin_delete(body: EmailRequest, store=Depends(get_accounts)):
+    """Delete an account (e.g. when its owner asks)."""
+    _admin_call(store, accounts.delete_account, body.email)
+    return accounts.list_accounts(store)
 
 
 @app.post("/account/sign-in", response_model=SessionResponse, responses=ACCOUNT_ERRORS)
@@ -1042,7 +1121,7 @@ def get_llm():
 
 
 @app.post("/ask", response_model=AskResponse, responses={503: {"model": AskResponse}})
-def ask(request: AskRequest, llm=Depends(get_llm)):
+def ask(request: AskRequest, http_request: Request, llm=Depends(get_llm), store=Depends(get_accounts)):
     """Answer a plain-language question.
 
     The LLM turns the question into a QuerySpec (or, for "who leads" and "where
@@ -1051,6 +1130,8 @@ def ask(request: AskRequest, llm=Depends(get_llm)):
     """
     question = request.question
     parsed = parse_question(question, llm=llm)
+    if parsed.status != "error":  # the LLM answered: its tokens count against a user's allowance
+        _charge(http_request, store, getattr(llm, "tokens", 0))
     if parsed.status == "error":
         body = AskResponse(question=question, status="error",
                            message="The question service is unavailable right now. Try POST /query instead.")
@@ -1127,7 +1208,8 @@ def get_agent():
 
 
 @app.post("/agent", response_model=AgentResponse, responses={503: {"model": AgentResponse}})
-def agent(request: AgentRequest, graph=Depends(get_agent), conversations=Depends(get_conversations)):
+def agent(request: AgentRequest, http_request: Request, graph=Depends(get_agent),
+          conversations=Depends(get_conversations), store=Depends(get_accounts)):
     """Answer a question that may need several lookups (multi-step agent).
 
     The LLM plans tool calls (the same validated queries as the other
@@ -1144,6 +1226,7 @@ def agent(request: AgentRequest, graph=Depends(get_agent), conversations=Depends
         body = AgentResponse(question=request.question, conversation_id=conversation_id, status="error",
                              answer=f"The agent's LLM is unavailable right now ({type(exc).__name__}). Try /ask.")
         return JSONResponse(status_code=503, content=body.model_dump())
+    _charge(http_request, store, result.tokens)
     return AgentResponse(
         question=request.question, conversation_id=conversation_id, status="answered", answer=result.answer, check=result.check,
         steps=[AgentStep(tool=name, args=_without_nulls(args), result=text, data=data)

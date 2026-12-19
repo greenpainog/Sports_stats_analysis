@@ -227,6 +227,20 @@ export async function accountRequest(action, email, password) {
   return { error: failure(status, data) }
 }
 
+/** The admin page: every account (GET /admin/accounts). Returns { accounts } or { error }. */
+export async function getAccounts(signal) {
+  const { status, data } = await get('/admin/accounts', {}, signal)
+  return status === 200 ? { accounts: data } : { error: failure(status, data) }
+}
+
+/** An admin change: 'plan', 'password' or 'delete'. Returns { accounts } (the new list) or { error }. */
+export async function changeAccount(action, body) {
+  const { status, data } = await post(`/admin/accounts/${action}`, body)
+  if (status === 200) return { accounts: data }
+  if (status === 422) return { error: 'Check the values.' }
+  return { error: failure(status, data) }
+}
+
 export async function signOut() {
   const response = await fetch('/api/session', { method: 'DELETE' })
   return response.ok ? response.json() : null
