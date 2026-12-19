@@ -19,6 +19,7 @@ from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_factors import game_factors
 from analysis.game_player_picks import who_is_missing
 from analysis.game_preview import _find_game, _meetings
+from analysis.market_lines import market_lines_for
 from analysis.odds import offers_for, price_lines
 from analysis.player_projections import REGULAR_MINUTES, game_player_projections
 from analysis.projections import (CONFIDENCE, PERIOD_NAMES, SHORT_REST_HOURS, TOTAL_CORRECTION_GAMES, absence_value,
@@ -92,6 +93,7 @@ class GameProjection:
     factors: dict = field(default_factory=dict)  # 'home'/'away' -> sentences (analysis/game_factors.py)
     missing: dict = field(default_factory=dict)  # 'home'/'away' -> [Missing]
     out_from: str = "report"  # who said who's missing: 'report' (the injury report) or 'page' ("what if")
+    market: object = None  # (MarketLines, consensus [(PricedLine, books)], [(bookmaker, [PricedLine])]) or None
 
 
 def _method(projection):
@@ -407,6 +409,7 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
         ids |= {home_id, away_id}
         all_names = dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({','.join('?' * len(ids))})",
                                       sorted(ids)).fetchall())
+        lines = market_lines_for(competition, source_game_id, conn)
     finally:
         conn.close()
     checks = [c for c in (check_line(projection, names, "handicap", handicap) if handicap is not None else None,
@@ -419,4 +422,17 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
                            for offer in offers_for(competition, source_game_id)],
                           {side: f.sentences for side, f in game_factors(
                               COMPETITIONS[competition], season, home_id, away_id, game["start_time"]).items()},
-                          missing, out_from)
+                          missing, out_from, _market(lines, projection, names, confidence))
+
+
+def _market(lines, projection, names, confidence):
+    """The Odds API's lines priced against the model: market lines with their book counts, then each bookmaker."""
+    if lines is None:
+        return None
+    consensus = price_lines(projection, names, [p for p, _ in lines.consensus], confidence)
+    books = {(p.kind, p.side): n for p, n in lines.consensus}
+    order = {(p.kind, p.side): i for i, (p, _) in enumerate(lines.consensus)}
+    consensus = sorted(((line, books[(line.kind, line.side)]) for line in consensus),
+                       key=lambda item: order[(item[0].kind, item[0].side)])
+    return (lines, consensus,
+            [(name, price_lines(projection, names, prices, confidence)) for name, prices in lines.bookmakers])

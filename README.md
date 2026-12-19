@@ -308,7 +308,8 @@ from the same address: `/api/...` reaches the API as through the dev server, and
   `X-API-Key` header. In the browser, "Owner sign-in" in the menu (or the form a search shows) takes the
   key once. The API answers with a cookie this page's code can't read, holding a value derived from the
   key, not the key.
-- **Never online:** odds, which stay on your PC. Logos and photos are off as well, since the build has no
+- **Never online:** the bookmark's odds, which stay on your PC (The Odds API's Euroleague lines do go
+  online: its terms allow it). Logos and photos are off as well, since the build has no
   `VITE_SHOW_IMAGES`.
 
 A projection replays every game of every league, which takes seconds. The replay is cached until
@@ -504,6 +505,21 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
   older seasons): every player-game projected from the games before it. On 2026-27 the picks came in
   67.2% of the time (6,583 picks) where the model said 66.1%. The newest season's record comes with
   every game (`track_record`).
+
+## Market lines (The Odds API, public)
+
+`python -m ingestion.odds_api` fetches the Euroleague's game lines (winner, handicap, total) from
+[The Odds API](https://the-odds-api.com), whose terms allow showing its data on a website and storing it
+(not reselling it as a data feed). The key is `ODDS_API_KEY` in `.env`. One run is one call with the
+European bookmakers, 3 of the free plan's 500 credits a month; the scheduled task "GreenStats Odds API
+lines" runs it at 10:00 and 17:00 with `--upload`. The answer is saved under `data/raw/oddsapi/`, each
+game is matched to ours by the team names and start time, and its lines replace the game's earlier ones
+in the `market_lines` table. A game already under way is skipped, so its last pre-game lines stay.
+`--file <saved answer>` stores a saved answer again.
+
+The projection's `market` holds them: the market line of each market (the winner's median prices; the
+handicap and total the most bookmakers offer, at their median price) and each bookmaker's own lines,
+all with the model's chance. The Odds API has no Euroleague player props, no EuroCup and no Greek league.
 
 ## Bookmakers' odds (on your PC only)
 

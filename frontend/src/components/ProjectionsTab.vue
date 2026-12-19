@@ -4,6 +4,7 @@
      marked (underdog or not). Next to them, the reasons to weigh that the model doesn't: this week's
      picture for each team (rest, league form, rotation, Greek players' minutes, injuries) and form
      and venue. Odds come from the "Odds to GreenStats" bookmark and stay on this PC (lib/odds.js).
+     The Euroleague's market lines (Market lines card) come from The Odds API, whose terms allow showing them.
      Who's missing: the injury report's out, or the Player picks' "what if he's out" (?out=ids, shared with
      that view): a missing top scorer takes points off his team and adds a few to the opponent. -->
 <script setup>
@@ -14,7 +15,7 @@ import { getProjection } from '../lib/api.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { oddsHere } from '../lib/session.js'
 import {
-  PERIOD_LABELS, absenceRows, leans, markets, percent, range80, readAt, signed, trackText, winChance,
+  PERIOD_LABELS, absenceRows, leans, marketCard, markets, percent, range80, readAt, signed, trackText, winChance,
 } from '../lib/projection.js'
 
 const props = defineProps({
@@ -95,6 +96,7 @@ const offers = computed(() => (p.value ? p.value.offers.map((o) => {
   const list = markets(o.lines, names.value)
   return { ...o, markets: list.filter((m) => m.modelled), unpriced: list.filter((m) => !m.modelled), leans: leans(list) }
 }) : []))
+const market = computed(() => (p.value ? marketCard(p.value.market, names.value) : null))
 const track = computed(() => trackText(p.value?.track_record))
 const absences = computed(() => absenceRows(p.value, props.order))
 const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }))
@@ -200,6 +202,42 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
       </div>
 
       <div class="column">
+        <section v-if="market" class="card block odds">
+          <h2>Market lines <span class="muted small">{{ market.books }} bookmaker{{ market.books === 1 ? '' : 's' }} ·
+            read {{ readAt(market.fetchedAt) }}</span></h2>
+          <div class="scroll">
+            <table>
+              <thead><tr><th class="left">THE STATS FAVOUR</th><th>PRICE</th>
+                <th title="The model's chance">STATS</th><th title="The bookmakers' chance, their margin taken out">BOOK</th></tr></thead>
+              <tbody>
+                <tr v-for="l in market.leans" :key="l.key">
+                  <td class="left lean">
+                    <span class="strong">{{ l.text }} <span v-if="l.underdog" class="tag">underdog</span></span>
+                    <span class="muted small">{{ l.title }}<template v-if="l.books"> · {{ l.books }}
+                      bookmaker{{ l.books === 1 ? '' : 's' }}</template></span>
+                  </td>
+                  <td>{{ l.price.toFixed(2) }}</td>
+                  <td :class="{ up: l.edge > 0 }">{{ percent(l.probability) }}</td>
+                  <td class="muted">{{ percent(l.fair) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="foot muted small">The market line is the handicap and total the most bookmakers offer, at their
+            median price (the winner: each team's median price). Green: the stats give that side more than the
+            bookmakers do.</p>
+          <details class="market">
+            <summary>Each bookmaker <span class="muted small">{{ market.bookmakers.length }}</span></summary>
+            <ul class="plain small books">
+              <li v-for="b in market.bookmakers" :key="b.name">
+                <span class="strong">{{ b.name }}:</span> <span class="muted">{{ b.text }}</span>
+              </li>
+            </ul>
+          </details>
+          <p class="foot muted small">Lines: {{ market.source }}. 21+ · Gambling can be addictive: play responsibly ·
+            ΕΟΠΑΕ helpline 1114.</p>
+        </section>
+
         <section v-for="o in offers" :key="o.source_url + o.fetched_at" class="card block odds">
           <h2>{{ o.bookmaker }} odds <span class="muted small">read {{ readAt(o.fetched_at) }} ·
             <a :href="o.source_url" target="_blank" rel="noopener noreferrer" class="source-link">page ↗</a></span></h2>
@@ -287,6 +325,7 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
 </template>
 
 <style scoped>
+.books li { margin: 4px 0; }
 .note { padding: 18px; margin: 0; }
 .error { color: var(--loss); }
 .small { font-size: 13px; font-weight: 400; }

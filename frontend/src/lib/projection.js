@@ -136,6 +136,30 @@ export function leans(marketList) {
   })
 }
 
+/**
+ * The Odds API's lines for the Market lines card. market: the projection's `market` (null: none).
+ * Returns null, or { books, fetchedAt, source, leans, bookmakers } where leans are as leans() gives them
+ * for the market lines, each with `books` (how many bookmakers offer that line), and bookmakers is
+ * [{ name, text }]: each bookmaker's lines in one line of text ("Panathinaikos −1.5 1.87 · Over 160.5 1.90").
+ */
+export function marketCard(market, names = {}) {
+  if (!market) return null
+  const books = new Map(market.lines.map((l) => [l.kind, l.books]))
+  const list = markets(market.lines, names)
+  return {
+    books: market.books,
+    fetchedAt: market.fetched_at,
+    source: market.source,
+    leans: leans(list).map((l) => ({ ...l, books: books.get(list.find((m) => m.key === l.key)?.kind) ?? null })),
+    bookmakers: market.bookmakers.map((b) => ({
+      name: b.bookmaker,
+      text: [...b.lines]
+        .sort((x, y) => KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || SIDES.indexOf(x.side) - SIDES.indexOf(y.side))
+        .map((l) => `${l.text} ${l.price.toFixed(2)}`).join(' · '),
+    })),
+  }
+}
+
 /** The backtest in one sentence, or '' when there is none. */
 export function trackText(record) {
   if (!record?.games) return ''

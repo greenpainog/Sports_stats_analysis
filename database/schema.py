@@ -104,6 +104,26 @@ INJURY_REPORT_TABLE_SQL = """
 """
 
 
+# Bookmakers' game lines from The Odds API (ingestion/odds_api.py), whose terms allow showing them
+# publicly. Each fetch replaces a game's rows. side: 'home'/'away' (winner, handicap) or 'over'/'under'
+# (total), for OUR home and away team. line: handicap added to that side's score, or the total; NULL
+# for the winner. updated_at: when the bookmaker last changed it (the API's last_update).
+MARKET_LINES_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS market_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition TEXT NOT NULL,
+        source_game_id TEXT NOT NULL,
+        bookmaker TEXT NOT NULL,
+        bookmaker_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        side TEXT NOT NULL,
+        line REAL,
+        price REAL NOT NULL,
+        updated_at TEXT,
+        fetched_at TEXT NOT NULL
+    )
+"""
+
 def _add_missing_columns(cursor, table, columns):
     existing = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
     for name, column_type in columns.items():
@@ -480,6 +500,8 @@ def create_tables():
 
         cursor.execute(INJURIES_TABLE_SQL)
         cursor.execute(INJURY_REPORT_TABLE_SQL)
+        cursor.execute(MARKET_LINES_TABLE_SQL)
+        cursor.execute("CREATE INDEX IF NOT EXISTS ix_market_lines_game ON market_lines(competition, source_game_id)")
 
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_start_time ON games(start_time)")
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_season_time ON games(season_id, start_time)")
