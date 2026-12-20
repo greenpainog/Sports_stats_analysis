@@ -76,7 +76,7 @@ GitHub signs in with OpenID Connect, so no password or key is stored in GitHub:
 
 ## Keeping the data current
 
-The daily update (`ingestion/daily_update.py`, 10:00 on the work PC) ends by sending the
+The daily update (`ingestion/daily_update.py`, 16:45 on the work PC; no updates run between 07:00 and 16:30) ends by sending the
 database to Azure when the data changed (`ingestion/azure_upload.py`):
 
 1. It takes a SQLite snapshot of the database, checks it and uploads it over the blob.

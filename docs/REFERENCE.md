@@ -601,8 +601,8 @@ Azure upload's fingerprint includes the fixtures, so a moved game is uploaded to
 the PC's `.env` has the Azure settings, it then uploads the database to Azure and restarts the app
 (see [AZURE.md](AZURE.md#keeping-the-data-current)). Before that it refreshes the logo and photo links (see
 **Logos and photos**). Exit code 1 means some games failed, 2 that
-another run was in progress, 3 that the local update worked but Azure wasn't updated. To run it every day at 10:00 (or as soon as
-the PC is on), run `.\scripts\register_daily_update.ps1` once in PowerShell. The Greek playoffs and
+another run was in progress, 3 that the local update worked but Azure wasn't updated. To run it every day at 16:45 (no updates run
+between 07:00 and 16:30, and a run missed while the PC was off is not caught up), run `.\scripts\register_daily_update.ps1` once in PowerShell. The Greek playoffs and
 a new season's esake championship id still need adding by hand.
 
 Raw responses are saved under `data/raw/`, each page is fetched once, and requests are at
