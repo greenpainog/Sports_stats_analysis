@@ -546,7 +546,7 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
 [The Odds API](https://the-odds-api.com), whose terms allow showing its data on a website and storing it
 (not reselling it as a data feed). The key is `ODDS_API_KEY` in `.env`. One run is one call with the
 European bookmakers, 3 of the free plan's 500 credits a month; the scheduled task "GreenStats Odds API
-lines" runs it at 10:00 and 17:00 with `--upload`. The answer is saved under `data/raw/oddsapi/`, each
+lines" runs it at 17:00 and 21:00 with `--upload` (no updates run between 07:00 and 16:30). The answer is saved under `data/raw/oddsapi/`, each
 game is matched to ours by the team names and start time, and its lines replace the game's earlier ones
 in the `market_lines` table. A game already under way is skipped, so its last pre-game lines stay.
 `--file <saved answer>` stores a saved answer again.
