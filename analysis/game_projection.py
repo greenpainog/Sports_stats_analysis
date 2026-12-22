@@ -118,6 +118,11 @@ def _method(projection):
          f"league's average total miss over its last {TOTAL_CORRECTION_GAMES} games is added "
          f"({projection.total_shift:+.1f} points here). In the backtest this evened out Overs and Unders."
          if s.total_correction else "Totals come from the ratings alone."),
+        (f"Totals also use the Four Factors (shooting, turnovers, offensive rebounds, free throws): each team's "
+         f"points per 100 rebuilt from them, with shooting pulled {s.shoot_prior:g}x harder toward the league "
+         f"average (it is the noisiest), make up {s.factor_total_weight:.0%} of the total. In the backtest this "
+         "cut the total's miss in every league; the margin stays on points, which the factors made worse."
+         if s.factor_total_weight else "Totals don't use the Four Factors."),
         _absence_method(s),
         "Halves and quarters use the league's share of points in them.",
         "Each side of a bookmaker's line gets its chance from how far off the model was in the league's earlier "

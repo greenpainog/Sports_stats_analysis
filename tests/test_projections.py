@@ -14,8 +14,9 @@ from fastapi.testclient import TestClient
 import analysis.projections as projections
 import database.db as db
 from analysis.player_projections import Absence
-from analysis.projections import (Model, Played, Settings, _above, half_point_above, half_point_below,
-                                  model_before, suggest, walk, with_absences)
+from analysis.advanced import possessions
+from analysis.projections import (Model, Played, Settings, _above, _factor_parts, factor_points, half_point_above,
+                                  half_point_below, model_before, suggest, walk, with_absences)
 from api.main import app
 from database.repositories import save_game_bundle
 from database.schema import create_tables
@@ -275,3 +276,52 @@ def test_a_bookmaker_line_gets_both_sides(league):
     assert any("meetings" in line for line in body["context"])
     assert set(body["factors"]) == {"home", "away"} and body["factors"]["home"][0].startswith("Lower: ")
     assert any("don't move the numbers" in m for m in body["method"])
+
+
+# --- The Four Factors ----------------------------------------------------------
+
+def _box(points_from_threes=0):
+    """A team's box score; points_from_threes turns two-point makes into made threes (a hot shooting night)."""
+    threes = 8 + points_from_threes
+    return {"fg2_made": 22 - points_from_threes, "fg2_attempted": 44, "fg3_made": threes, "fg3_attempted": 26,
+            "ft_made": 15, "ft_attempted": 20, "offensive_rebounds": 10, "defensive_rebounds": 30, "turnovers": 12}
+
+
+def test_the_four_factors_rebuild_points_per_100():
+    own = _box()
+    misses = 44 + 26 - 22 - 8
+    opp = dict(_box(), defensive_rebounds=misses - own["offensive_rebounds"])  # every miss rebounded
+    own_poss = 70 - 10 + 12 + 0.44 * 20
+    parts = _factor_parts(own, opp, own_poss)
+    f = {name: n / d for name, (n, d) in parts.items()}
+    points = 2 * 22 + 3 * 8 + 15
+    assert factor_points(f) == pytest.approx(100 * points / own_poss)
+
+
+def _boxed_games(hot_team="Strong", hot=6):
+    """Every team's box is the same except `hot_team`, which turns `hot` twos into threes each game."""
+    games = []
+    for i, (day, home, away, _h, _a) in enumerate(_schedule()[:60]):
+        boxes = []
+        for team in (home, away):
+            boxes.append(_box(hot if team == hot_team else 0))
+        h = sum(boxes[0][k] * m for k, m in (("fg2_made", 2), ("fg3_made", 3), ("ft_made", 1)))
+        a = sum(boxes[1][k] * m for k, m in (("fg2_made", 2), ("fg3_made", 3), ("ft_made", 1)))
+        games.append(Played(i, "2025-26", f"2025-01-01T{day:05d}", home, away, False, h, a,
+                            possessions(boxes[0], boxes[1]), {}, tuple(boxes)))
+    return games
+
+
+def test_the_four_factors_move_the_total_not_the_margin():
+    settings = Settings(half_life=12, previous_season_weight=0.5, prior_games=3, total_correction=0)
+    plain = Model(replace(settings, factor_total_weight=0))
+    total_only = Model(replace(settings, factor_total_weight=1.0, shoot_prior=8))
+    for game in _boxed_games():
+        plain.add(game)
+        total_only.add(game)
+    a = plain.project("euroleague", "2025-26", "Strong", "Weak")
+    b = total_only.project("euroleague", "2025-26", "Strong", "Weak")
+    assert b.means[("game", "margin")] == pytest.approx(a.means[("game", "margin")])
+    # Strong's hot shooting is pulled toward the league's (8 x the usual prior games): a lower total.
+    assert b.means[("game", "total")] < a.means[("game", "total")] - 0.5
+
