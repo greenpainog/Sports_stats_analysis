@@ -268,7 +268,7 @@ class QuerySpec(Filters):
             seen.add(key)
             label = side.label or ", ".join(f"{k}={v}" for k, v in own.items())
             try:
-                sides.append((label, QuerySpec(**{**base, **own})))
+                sides.append((label, type(self)(**{**base, **own})))
             except ValueError as exc:
                 raise ValueError(f"Compare side '{label}' is invalid: {exc}") from exc
         if len({label for label, _ in sides}) != len(sides):
@@ -285,6 +285,24 @@ class QuerySpec(Filters):
                     "(e.g. last_n) only in the side that needs it.")
             merged[key] = label
         return sides
+
+
+class AgentQuerySpec(QuerySpec):
+    """A QuerySpec with what only the agent asks for: the opponents' numbers and the games one by one."""
+
+    opponent_stats: Optional[list[StatName]] = Field(
+        None, min_length=1, max_length=8,
+        description=("For a team: what its OPPONENTS did in the same games, e.g. ['fg3_made'] for the threes it "
+                     "allowed. Reported next to the team's own stats, as opp_<stat>. Box-score stats only."))
+    show_games: bool = Field(
+        False, description="Also list every matching game (date, opponent, score and each stat). Use it when the user "
+                           "asks for the games themselves: 'show those games', 'game by game', 'in each game'.")
+
+    @model_validator(mode="after")
+    def check_opponent_stats(self):
+        if self.opponent_stats and self.team is None:
+            raise ValueError("opponent_stats need a team.")
+        return self
 
 
 class GameRow(BaseModel):
