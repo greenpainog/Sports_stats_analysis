@@ -128,3 +128,17 @@ def test_opponent_stats_and_games_work_for_each_compare_side():
 def test_opponent_stats_that_make_no_sense_are_refused(extra, problem):
     text = run_tool("query_stats", {"stats": ["total_rebounds"], "opponent_stats": ["total_rebounds"], **extra})
     assert text.startswith("Error") and problem in text
+
+
+def test_a_teams_turnovers_are_marked_as_its_own():
+    from api.models import AgentQuerySpec
+    from agent import tools
+
+    # The small league has no turnovers stored, so only the answer around them is faked.
+    text = run_tool("query_stats", {"team": "Alpha", "stats": ["total_rebounds"]})
+    assert "OWN" not in text
+    result = tools.answer_spec_for_question(AgentQuerySpec(team="Alpha", stats=["total_rebounds"]), True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tools, "answer_spec_for_question", lambda spec, named: result)
+        text = run_tool("query_stats", {"team": "Alpha", "stats": ["turnovers"]})
+    assert "Alpha's OWN" in text and "forced_turnovers" in text

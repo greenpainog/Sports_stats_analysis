@@ -166,6 +166,9 @@ def query_stats(spec: AgentQuerySpec, season_named=True) -> ToolOutput:
                          "filters (the same stats in both calls).")
     answer = answer_spec_for_question(spec, season_named)
     out = _output("query", answer)
+    if spec.team and "turnovers" in spec.stats:  # the LLM has given these as forced turnovers
+        out.text += (f"\n  note: turnovers are {spec.team}'s OWN, not the ones it forced (for those: team_rankings "
+                     "with forced_turnovers).")
     if not spec.show_games:
         return out
     out.data["show_games"] = True  # the page draws the games table
