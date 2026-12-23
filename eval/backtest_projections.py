@@ -3,6 +3,7 @@
     python -m eval.backtest_projections            # every league, the report + data/projections/backtest.json
     python -m eval.backtest_projections --tune     # also try other settings (picked on older seasons only)
     python -m eval.backtest_projections --tune-absences   # the missing-player weights, picked the same way
+    python -m eval.backtest_projections --tune-factors    # the Four Factors blend, picked the same way
 
 Every played game is projected from the games before it only, as if it were the
 day of the game (analysis/projections.walk). Then the result is compared:
@@ -212,6 +213,33 @@ def tune_absences(games_by_competition, absences):
     return best[0], best[1], table
 
 
+# (factor_total_weight, factor_margin_weight, shoot_prior, defence_shoot_prior)
+FACTOR_GRID = [(0.0, 0.0, 1, 1)] + [(wt, wm, shoot, defence) for wt, wm, shoot, defence in itertools.product(
+    (0.5, 0.75, 1.0), (0.0, 0.25, 0.5), (2, 4, 8), (1, 2, 4))]
+
+
+def tune_factors(games_by_competition, absences, grid=FACTOR_GRID):
+    """The Four Factors blend (shared by every league) with the smallest margin + total miss on every league's
+    seasons but the newest. Returns (miss, {competition: Settings}, table); each table row also has every
+    league's newest-season margin and total."""
+    table, best = [], None
+    for total_weight, margin_weight, shoot, defence in grid:
+        settings = {c: replace(LEAGUE_SETTINGS[c], factor_total_weight=total_weight,
+                               factor_margin_weight=margin_weight, shoot_prior=shoot, defence_shoot_prior=defence)
+                    for c in games_by_competition}
+        results = backtest_all(games_by_competition, settings, lines=False, absences=absences)
+        miss, new_miss = _older_miss(results)
+        margin, new_margin = _older_miss(results, ("margin",))
+        total, new_total = _older_miss(results, ("total",))
+        leagues = {c: (seasons[max(seasons)]["margin"], seasons[max(seasons)]["total"])
+                   for c, seasons in results.items() if seasons}
+        table.append((total_weight, margin_weight, shoot, defence, round(miss, 3), round(new_miss, 3), round(margin, 3),
+                      round(new_margin, 3), round(total, 3), round(new_total, 3), leagues))
+        if best is None or miss < best[0] - 1e-9:
+            best = (miss, settings)
+    return best[0], best[1], table
+
+
 def tune(competition, games):
     """The settings with the smallest team-points miss on every season but the newest."""
     best = None
@@ -254,6 +282,8 @@ def main():
                         help="try form, venue-form and rest weights, picked on older seasons")
     parser.add_argument("--tune-absences", action="store_true",
                         help="try the missing-player weights, picked on older seasons")
+    parser.add_argument("--tune-factors", action="store_true",
+                        help="try the Four Factors blend, picked on older seasons")
     parser.add_argument("--no-absences", action="store_true", help="score the ratings alone, nobody missing")
     args = parser.parse_args()
     games = load_all_games()
@@ -280,6 +310,17 @@ def main():
         best = next(iter(settings.values()))
         print(f"best on older seasons: from {best.absence_from}, own {best.absence_own}, "
               f"opponent {best.absence_opponent} (margin + total miss {miss:.3f})")
+    if args.tune_factors:
+        miss, settings, table = tune_factors(games, absences)
+        print("total margin shoot def | margin + total, older | newest | margin older | newest | total older "
+              "| newest | newest season per league (margin, total)")
+        for row in sorted(table, key=lambda r: r[4]):
+            print(f"{row[0]:>5} {row[1]:>6} {row[2]:>5} {row[3]:>3} | {row[4]:>8} | {row[5]:>8} | {row[6]:>8} "
+                  f"| {row[7]:>8} | {row[8]:>8} | {row[9]:>8} | {row[10]}")
+        best = next(iter(settings.values()))
+        print(f"best on older seasons: total weight {best.factor_total_weight}, margin weight "
+              f"{best.factor_margin_weight}, shooting prior x{best.shoot_prior}, "
+              f"allowed shooting x{best.defence_shoot_prior} (margin + total miss {miss:.3f})")
     seasons = backtest_all(games, settings, absences=absences)
     results = {c: {"settings": asdict(settings[c]), "seasons": seasons[c]} for c in COMPETITIONS}
     print(report(results))

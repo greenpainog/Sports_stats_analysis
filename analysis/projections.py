@@ -40,6 +40,9 @@ import database.db as db
 from database.db import get_connection
 
 POSSESSION_STATS = ("points", "fg2_attempted", "fg3_attempted", "offensive_rebounds", "turnovers", "ft_attempted")
+# The rest of the box score the Four Factors need (Settings.factor_total_weight).
+FACTOR_STATS = ("fg2_made", "fg3_made", "ft_made", "defensive_rebounds")
+BOX_STATS = POSSESSION_STATS + FACTOR_STATS
 QUARTERS = ("q1", "q2", "q3", "q4")
 HALVES = {"first_half": ("q1", "q2"), "second_half": ("q3", "q4")}
 PERIODS = ("game", "first_half", "second_half") + QUARTERS
@@ -88,6 +91,19 @@ class Settings:
     absence_from: float = 12.0
     absence_own: float = 0.8
     absence_opponent: float = 0.25
+    # The Four Factors (Dean Oliver): points per 100 rebuilt from shooting, turnovers, offensive rebounds and free
+    # throws (Model.factor_offence), blended into the points-based ratings: factor_total_weight for the total,
+    # factor_margin_weight for the margin (0: points alone). Each factor gets prior_games of league-average play
+    # mixed in; shooting shoot_prior times as many (shooting is the noisiest), and the shooting a team allows
+    # defence_shoot_prior times more again.
+    # Picked by `python -m eval.backtest_projections --tune-factors` on the seasons before 2026-27 (2026-12-22):
+    # the total miss 13.667 -> 13.594 on the older seasons and 15.014 -> 14.807 on 2026-27, better in every
+    # league (Greek league 13.39 -> 12.75). Factors in the margin made 2026-27's margin worse in every league
+    # (a 0.25 weight won the older seasons by 0.001 only), so the margin stays on points.
+    factor_total_weight: float = 0.75
+    factor_margin_weight: float = 0.0
+    shoot_prior: float = 8.0
+    defence_shoot_prior: float = 2.0
 
 
 DEFAULT_SETTINGS = Settings()
@@ -114,6 +130,7 @@ class Played:
     away_points: float
     possessions: float
     periods: dict  # period -> (home points, away points), when the quarters are loaded
+    boxes: tuple | None = None  # (home box, away box): {stat: value}, for the Four Factors
 
 
 def load_games(competition):
@@ -134,9 +151,9 @@ def load_games(competition):
                 FROM game_stats gs JOIN games g ON g.id = gs.game_id JOIN seasons s ON s.id = g.season_id
                 JOIN competitions c ON c.id = s.competition_id
                 WHERE c.source_competition_id = ? AND gs.entity_type = 'team'
-                  AND ((gs.period = 'match' AND gs.stat_name IN ({','.join('?' * len(POSSESSION_STATS))}))
+                  AND ((gs.period = 'match' AND gs.stat_name IN ({','.join('?' * len(BOX_STATS))}))
                        OR (gs.stat_name = 'points' AND gs.period IN ('q1', 'q2', 'q3', 'q4')))""",
-            (code, *POSSESSION_STATS)).fetchall()
+            (code, *BOX_STATS)).fetchall()
     finally:
         conn.close()
     box, quarters = {}, {}
@@ -159,8 +176,9 @@ def load_games(competition):
             periods = {q: (hq[q], aq[q]) for q in QUARTERS}
             for half, (first, second) in HALVES.items():
                 periods[half] = (hq[first] + hq[second], aq[first] + aq[second])
+        boxes = (home, away) if all(s in home and s in away for s in FACTOR_STATS) else None
         played.append(Played(game_id, season, start, home_id, away_id, bool(neutral),
-                             home_score, away_score, poss, periods))
+                             home_score, away_score, poss, periods, boxes))
     return played
 
 
@@ -174,6 +192,7 @@ class League:
     home_edge: float  # home minus away, points per 100 possessions (shrunk toward 0 when few games)
     shares: dict  # period -> share of a team's points
     games: int
+    factors: dict = field(default_factory=dict)  # factor -> (numerator, denominator) per team-game (_factor_parts)
 
 
 @dataclass
@@ -425,6 +444,40 @@ class Form:
         return TeamForm(recent, recent_miss, venue, at_venue, venue_miss, rest, adjustment)
 
 
+# --- The Four Factors ----------------------------------------------------------
+
+# factor -> what it divides: a team's own box (own), its opponent's (opp), the game's possessions (poss).
+FACTORS = ("efg", "fg", "tov", "orb", "fta", "ftp")
+SHOOTING = ("efg", "fg", "ftp")
+
+
+def _factor_parts(own, opp, poss):
+    """{factor: (numerator, denominator)} for one team's game: added up over games, then divided."""
+    fgm, fga = own["fg2_made"] + own["fg3_made"], own["fg2_attempted"] + own["fg3_attempted"]
+    return {"efg": (fgm + 0.5 * own["fg3_made"], fga),  # effective field goal %: a three counts 1.5
+            "fg": (fgm, fga),  # plain field goal %: how many shots are missed (rebound chances)
+            "tov": (own["turnovers"], poss),  # turnovers per possession
+            "orb": (own["offensive_rebounds"], own["offensive_rebounds"] + opp["defensive_rebounds"]),
+            "fta": (own["ft_attempted"], fga),  # free throws per shot
+            "ftp": (own["ft_made"], own["ft_attempted"])}  # free throw %: the shooter's, the defence barely matters
+
+
+def factor_points(f):
+    """Points per 100 possessions from the factors.
+
+    Points = 2 x eFG x FGA + FT% x FTA, and possessions = FGA - offensive rebounds + turnovers + 0.44 x FTA with
+    offensive rebounds = ORB% x missed shots and turnovers = TOV% x possessions, so
+    FGA per possession = (1 - TOV%) / (1 - ORB% x (1 - FG%) + 0.44 x FTA per shot).
+    """
+    shots = (1 - f["tov"]) / (1 - f["orb"] * (1 - f["fg"]) + 0.44 * f["fta"])
+    return 100 * (2 * f["efg"] + f["ftp"] * f["fta"]) * shots
+
+
+def _ratio(parts, prior, k):
+    num, den = parts
+    return (num + k * prior[0]) / (den + k * prior[1]) if den + k * prior[1] else 0.0
+
+
 # --- The walk through a league's games ---------------------------------------
 
 class Model:
@@ -434,6 +487,7 @@ class Model:
         self.settings = settings
         self.form = form if form is not None else Form()  # shared across leagues by walk_all
         self.history = {}  # team_id -> [(season, possessions, points for, points against)]
+        self.factor_history = {}  # team_id -> [(season, own factor parts, the opponent's factor parts)]
         self.recent = deque(maxlen=LEAGUE_WINDOW // 2)  # Played, for the league averages
         self.residuals = {}  # (period, part) -> deque of actual - projected
         self.total_misses = deque(maxlen=TOTAL_CORRECTION_GAMES)  # actual total - total before the correction
@@ -454,7 +508,17 @@ class Model:
             full = sum(g.home_points + g.away_points for g in with_periods)
             for period in PERIODS[1:]:
                 shares[period] = sum(sum(g.periods[period]) for g in with_periods) / full
-        return League(points, poss, rating, edge, shares, len(games))
+        factors = {}
+        boxed = [g for g in games if g.boxes]
+        if boxed:
+            for name in FACTORS:
+                num = den = 0.0
+                for g in boxed:
+                    for own, opp in ((g.boxes[0], g.boxes[1]), (g.boxes[1], g.boxes[0])):
+                        n, d = _factor_parts(own, opp, g.possessions)[name]
+                        num, den = num + n, den + d
+                factors[name] = (num / (2 * len(boxed)), den / (2 * len(boxed)))
+        return League(points, poss, rating, edge, shares, len(games), factors)
 
     def rating(self, team_id, season, league):
         s = self.settings
@@ -474,6 +538,40 @@ class Model:
                       100 * (against_w + prior_points) / (poss_w + prior_poss),
                       (poss_w + prior_poss) / (weight_sum + k), this, earlier)
 
+    def factor_rating(self, team_id, season, league):
+        """(offence, defence): each factor this team made and allowed, weighted like rating(), or None."""
+        s = self.settings
+        games = self.factor_history.get(team_id)
+        if not games or not league.factors:
+            return None
+        sums = {side: {name: [0.0, 0.0] for name in FACTORS} for side in ("own", "opp")}
+        for age, (game_season, own, opp) in enumerate(reversed(games)):
+            w = 0.5 ** (age / s.half_life) * (1 if game_season == season else s.previous_season_weight)
+            for side, parts in (("own", own), ("opp", opp)):
+                for name, (n, d) in parts.items():
+                    sums[side][name][0] += w * n
+                    sums[side][name][1] += w * d
+        result = []
+        for side in ("own", "opp"):
+            values = {}
+            for name in FACTORS:
+                k = s.prior_games * (s.shoot_prior if name in SHOOTING else 1)
+                if side == "opp" and name in SHOOTING:
+                    k *= s.defence_shoot_prior
+                values[name] = _ratio(sums[side][name], league.factors[name], k)
+            result.append(values)
+        return tuple(result)
+
+    def factor_offence(self, attack, defend, league):
+        """Points per 100 for `attack`'s factor ratings against `defend`'s, on the league's scale (or None)."""
+        if attack is None or defend is None:
+            return None
+        average = {name: num / den for name, (num, den) in league.factors.items()}
+        matchup = {name: attack[0][name] + defend[1][name] - average[name] for name in FACTORS}
+        matchup["ftp"] = attack[0]["ftp"]  # free throws: the shooter's
+        # Measured against the league's own factors, so the formula's approximations cancel out.
+        return factor_points(matchup) - factor_points(average) + league.rating
+
     def sd(self, key):
         misses = self.residuals.get(key)
         if not misses or len(misses) < MIN_RESIDUALS:
@@ -488,8 +586,18 @@ class Model:
         home, away = self.rating(home_id, season, league), self.rating(away_id, season, league)
         poss = home.possessions * away.possessions / league.possessions
         edge = 0 if neutral else league.home_edge
-        home_points = (home.offence + away.defence - league.rating + edge / 2) * poss / 100
-        away_points = (away.offence + home.defence - league.rating - edge / 2) * poss / 100
+        home_rate = home.offence + away.defence - league.rating
+        away_rate = away.offence + home.defence - league.rating
+        wt, wm = self.settings.factor_total_weight, self.settings.factor_margin_weight
+        if wt or wm:
+            hf, af = (self.factor_rating(home_id, season, league), self.factor_rating(away_id, season, league))
+            home_factor, away_factor = self.factor_offence(hf, af, league), self.factor_offence(af, hf, league)
+            if home_factor is not None and away_factor is not None:
+                total = (1 - wt) * (home_rate + away_rate) + wt * (home_factor + away_factor)
+                margin = (1 - wm) * (home_rate - away_rate) + wm * (home_factor - away_factor)
+                home_rate, away_rate = (total + margin) / 2, (total - margin) / 2
+        home_points = (home_rate + edge / 2) * poss / 100
+        away_points = (away_rate - edge / 2) * poss / 100
         base_margin = home_points - away_points
         form = {"home": self.form.team(home_id, "neutral" if neutral else "home", season, start_time, self.settings),
                 "away": self.form.team(away_id, "neutral" if neutral else "away", season, start_time, self.settings)}
@@ -527,6 +635,11 @@ class Model:
         for team, scored, allowed in ((game.home_id, game.home_points, game.away_points),
                                       (game.away_id, game.away_points, game.home_points)):
             self.history.setdefault(team, []).append((game.season, game.possessions, scored, allowed))
+        if game.boxes:
+            home = _factor_parts(game.boxes[0], game.boxes[1], game.possessions)
+            away = _factor_parts(game.boxes[1], game.boxes[0], game.possessions)
+            self.factor_history.setdefault(game.home_id, []).append((game.season, home, away))
+            self.factor_history.setdefault(game.away_id, []).append((game.season, away, home))
         self.recent.append(game)
         # Form: the margin against the ratings alone, so form never feeds on itself.
         miss = None if projection is None else (game.home_points - game.away_points) - projection.base_margin

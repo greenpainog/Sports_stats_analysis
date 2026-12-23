@@ -490,6 +490,16 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   73.6% and the Overs 77.8%. Half of the league's average total miss over its last 100 games is now
   added to each total (it can be negative: Greek league scoring fell in 2026-27), which evened them out
   (76.8% / 75.3%) without changing the average miss. Picked on the older seasons, held on 2026-27.
+- **Four Factors in the total:** each team's points per 100 are also rebuilt from Dean Oliver's Four
+  Factors (effective FG%, turnovers per possession, offensive rebound %, free throws per shot, plus FT%),
+  each rated like the points (recent games weigh more) with shooting pulled 8x harder toward the league
+  average and the shooting a team allows 2x more again, since shooting swings most from luck. The
+  matchup combines each factor (own attack + the other team's defence - league), and the formula turns
+  them back into points (`analysis/projections.factor_points`). They make up 75% of the total; the
+  margin stays on points. Picked with `--tune-factors` on 2024-26: the total missed by 13.59 instead of
+  13.67; on 2026-27 by 14.81 instead of 15.01, better in every league (Greek league 13.39 -> 12.75).
+  Using them for the margin made 2026-27's margins worse in every league, so it doesn't. The 75% lines
+  still hit 76.5%, a little closer to the projection.
 - **Against the "whiteboard" method** (`python -m eval.compare_methods`): each team's points as the
   average of its offence x its possessions and the other team's defence x its possessions, season-to-date.
   On Euroleague 2024-25, 2025-26 and 2026-27 (rounds 4-16) ours missed team points and the margin by less
