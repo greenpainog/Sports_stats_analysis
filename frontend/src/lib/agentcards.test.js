@@ -119,3 +119,29 @@ describe('rounding like the backend', () => {
     expect(toFixed(0.375, 2)).toBe('0.38')
   })
 })
+
+describe('games one by one', () => {
+  const zvezda = (summary, extra = {}) => {
+    const step = teamQuery(94, 'Kolossos Rhodes', 'home', summary, 2)
+    return { ...step, data: { ...step.data, ...extra } }
+  }
+
+  it('shows the games table instead of the one-row table', () => {
+    const cards = agentCards([zvezda({ fg3_made: per(11.6), opp_fg3_made: per(10.8) }, { show_games: true })])
+    expect(cards).toHaveLength(1)
+    expect(cards[0]).toMatchObject({ type: 'games', title: '2026-27 · Home' })
+    expect(cards[0].result.games).toHaveLength(2)
+  })
+
+  it('never puts a team side by side with itself over the same games', () => {
+    const cards = agentCards([zvezda({ fg3_made: per(11.6) }), zvezda({ fg3_made: per(11.6) })])
+    expect(cards.map((c) => c.type)).toEqual(['table', 'table'])
+  })
+
+  it("names and judges the opponents' stats", async () => {
+    const { longLabel, shortLabel } = await import('./stats.js')
+    expect(shortLabel('opp_fg3_made')).toBe('OPP 3PM')
+    expect(longLabel('opp_fg3_made')).toBe("opponents' three-pointers made")
+    expect(betterSide('opp_fg3_made', 8, 12)).toBe('a') // allowed fewer
+  })
+})

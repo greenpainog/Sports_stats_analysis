@@ -32,7 +32,7 @@ from api.models import (
 
 
 def _run(spec: QuerySpec) -> QueryResponse:
-    result = query_stats(**spec.model_dump(exclude={"compare"}))
+    result = query_stats(**spec.model_dump(exclude={"compare", "show_games"}))
     return QueryResponse(
         subject=result.subject,
         subject_type=result.subject_type,

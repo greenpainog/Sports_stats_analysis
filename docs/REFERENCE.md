@@ -53,7 +53,7 @@ Pydantic, with one retry that sends the errors back to the model, and then runs 
 The response has `answer`, `conversation_id`, `check` and `steps` (each tool call with its
 arguments and result, nulls left out). `status` is `answered`, or `error` (503) when the OpenAI
 call fails.
-- **Tools** (`agent/tools.py`): `query_stats` (a `QuerySpec`, compare included), `team_rankings`,
+- **Tools** (`agent/tools.py`): `query_stats` (a `QuerySpec`, compare included, plus `opponent_stats`: what a team's opponents did in the same games, and `show_games`: every game on its own line, drawn as the games table), `team_rankings`,
   `matchup`, `player_rankings`, `player_profile`, `lineup_rankings`, `resolve_name` and `team_roster`. Each reuses
   the matching endpoint's Pydantic model, so a tool call is validated like a request. Problems come
   back to the LLM as text starting with `Error:`, so it can fix its call.

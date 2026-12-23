@@ -76,8 +76,15 @@ const LABELS = {
 
 const plain = (stat) => stat.replace(/_/g, ' ')
 
-export const shortLabel = (stat) => LABELS[stat]?.[0] ?? plain(stat).toUpperCase()
-export const longLabel = (stat) => LABELS[stat]?.[1] ?? plain(stat)
+// "opp_fg3_made": what a team's opponents did in the same games (the agent's opponent_stats).
+const OPPONENT = 'opp_'
+export const isOpponentStat = (stat) => stat.startsWith(OPPONENT)
+export const ownStat = (stat) => (isOpponentStat(stat) ? stat.slice(OPPONENT.length) : stat)
+
+export const shortLabel = (stat) => (isOpponentStat(stat) ? `OPP ${shortLabel(ownStat(stat))}`
+  : LABELS[stat]?.[0] ?? plain(stat).toUpperCase())
+export const longLabel = (stat) => (isOpponentStat(stat) ? `opponents' ${longLabel(ownStat(stat))}`
+  : LABELS[stat]?.[1] ?? plain(stat))
 
 /**
  * value.toFixed(decimals), except that an exact half rounds to even, as the backend's Python does

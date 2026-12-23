@@ -82,3 +82,63 @@ def test_problems_come_back_as_text_not_exceptions(name, args, expected):
 def test_every_tool_has_an_argument_model_and_a_description():
     for tool in TOOLS.values():
         assert tool.description and tool.args.model_json_schema()["type"] == "object"
+
+
+def _rebounds(team, **filters):
+    """{game_id: total rebounds} of a team's own games."""
+    result = run_tool_output("query_stats", {"team": team, "stats": ["total_rebounds"], **filters}).data["result"]
+    return {g["game_id"]: g["values"]["total_rebounds"] for g in result["games"]}
+
+
+def test_opponent_stats_are_the_other_teams_numbers_in_the_same_games():
+    out = run_tool_output("query_stats", {"team": "Alpha", "opponent": "Beta", "stats": ["total_rebounds"],
+                                          "opponent_stats": ["total_rebounds"]})
+    result = out.data["result"]
+    own, beta = _rebounds("Alpha", opponent="Beta"), _rebounds("Beta", opponent="Alpha")
+    assert own != beta and result["games"]
+    for game in result["games"]:
+        assert game["values"] == {"total_rebounds": own[game["game_id"]], "opp_total_rebounds": beta[game["game_id"]]}
+    assert result["summary"]["opp_total_rebounds"]["total"] == sum(beta.values())
+    assert "opponents total_rebounds:" in out.text
+
+
+def test_show_games_lists_every_game_newest_first():
+    args = {"team": "Alpha", "stats": ["total_rebounds"], "opponent_stats": ["total_rebounds"], "last_n": 3}
+    plain = run_tool_output("query_stats", args)
+    assert "Game by game" not in plain.text and "show_games" not in plain.data
+    out = run_tool_output("query_stats", {**args, "show_games": True})
+    rows = out.text.split("Game by game, newest first:\n")[1].splitlines()
+    assert len(rows) == 3 and out.data["show_games"] is True
+    assert [r.split()[0] for r in rows] == sorted((r.split()[0] for r in rows), reverse=True)
+    assert all("total_rebounds " in r and "opp_total_rebounds " in r for r in rows)
+
+
+def test_opponent_stats_and_games_work_for_each_compare_side():
+    text = run_tool("query_stats", {"team": "Alpha", "stats": ["total_rebounds"], "show_games": True,
+                                    "opponent_stats": ["total_rebounds"],
+                                    "compare": [{"label": "home", "venue": "home"}, {"label": "away", "venue": "away"}]})
+    assert "home. Game by game" in text and "away. Game by game" in text and "opp_total_rebounds: home" in text
+
+
+@pytest.mark.parametrize("extra, problem", [
+    ({"player": "Sam Shooter"}, "opponent_stats need a team"),
+    ({"team": "Alpha", "clutch": True, "stats": ["points"]}, "can't be asked with clutch"),
+    ({"team": "Alpha", "opponent_stats": ["win_pct"]}, "box-score stats"),
+])
+def test_opponent_stats_that_make_no_sense_are_refused(extra, problem):
+    text = run_tool("query_stats", {"stats": ["total_rebounds"], "opponent_stats": ["total_rebounds"], **extra})
+    assert text.startswith("Error") and problem in text
+
+
+def test_a_teams_turnovers_are_marked_as_its_own():
+    from api.models import AgentQuerySpec
+    from agent import tools
+
+    # The small league has no turnovers stored, so only the answer around them is faked.
+    text = run_tool("query_stats", {"team": "Alpha", "stats": ["total_rebounds"]})
+    assert "OWN" not in text
+    result = tools.answer_spec_for_question(AgentQuerySpec(team="Alpha", stats=["total_rebounds"]), True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tools, "answer_spec_for_question", lambda spec, named: result)
+        text = run_tool("query_stats", {"team": "Alpha", "stats": ["turnovers"]})
+    assert "Alpha's OWN" in text and "forced_turnovers" in text

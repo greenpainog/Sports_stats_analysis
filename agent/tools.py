@@ -26,7 +26,7 @@ from typing import Callable, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from analysis.stat_query import COMPETITIONS, QueryError
-from api.models import LineupSpec, MatchupSpec, PlayerProfileSpec, PlayerRankingSpec, QuerySpec, RankingSpec
+from api.models import AgentQuerySpec, LineupSpec, MatchupSpec, PlayerProfileSpec, PlayerRankingSpec, QuerySpec, RankingSpec
 from api.service import (
     answer_ranking_for_question,
     answer_spec_for_question,
@@ -41,6 +41,8 @@ from api.service import (
 )
 from database.aliases import normalize_name, resolve_player, resolve_team
 from database.db import get_connection
+
+MAX_GAMES_TEXT = 20  # games listed one by one in the text the LLM reads
 
 Competition = Literal["euroleague", "eurocup", "greek_league"]
 
@@ -140,14 +142,39 @@ def _other_team_in_labels(spec: QuerySpec):
     return None
 
 
-def query_stats(spec: QuerySpec, season_named=True) -> ToolOutput:
+def _games_text(result) -> str:
+    """Every game of a result on its own line, newest first, at most MAX_GAMES_TEXT."""
+    games = sorted(result.games, key=lambda g: g.start_time, reverse=True)
+    lines = ["Game by game, newest first:"]
+    for g in games[:MAX_GAMES_TEXT]:
+        where = {"home": "vs", "away": "at"}.get(g.venue, "vs (neutral)")
+        outcome = "W" if g.team_score > g.opponent_score else "L"
+        stats = ", ".join(f"{stat} {'n/a' if v is None else v if isinstance(v, str) else f'{v:g}'}"
+                          for stat, v in g.values.items())
+        lines.append(f"  {g.start_time[:10]} {where} {g.opponent}, {outcome} {g.team_score}-{g.opponent_score}: {stats}")
+    if len(games) > MAX_GAMES_TEXT:
+        lines.append(f"  ... and {len(games) - MAX_GAMES_TEXT} earlier games (the page lists them all).")
+    return "\n".join(lines)
+
+
+def query_stats(spec: AgentQuerySpec, season_named=True) -> ToolOutput:
     """One player's or team's stats with any filters (opponent, venue, last N, with/without a player, ...)."""
     wrong = _other_team_in_labels(spec)
     if wrong:
         raise QueryError(f"every compare side is {spec.team}, but the side '{wrong[0]}' is labelled with another "
                          f"team ({wrong[1]}). For two teams, call query_stats once per team with that team's "
                          "filters (the same stats in both calls).")
-    return _output("query", answer_spec_for_question(spec, season_named))
+    answer = answer_spec_for_question(spec, season_named)
+    out = _output("query", answer)
+    if spec.team and "turnovers" in spec.stats:  # the LLM has given these as forced turnovers
+        out.text += (f"\n  note: turnovers are {spec.team}'s OWN, not the ones it forced (for those: team_rankings "
+                     "with forced_turnovers).")
+    if not spec.show_games:
+        return out
+    out.data["show_games"] = True  # the page draws the games table
+    parts = ([(f"{s.label}. ", s.result) for s in answer.result.comparison] if answer.result.comparison
+             else [("", answer.result)])
+    return ToolOutput("\n".join([out.text, *(label + _games_text(r) for label, r in parts if r.games)]), out.data)
 
 
 def _ranked(kind, spec, season_named, focus_team=None):
@@ -252,7 +279,7 @@ class Tool:
 
 
 TOOLS = {tool.name: tool for tool in (
-    Tool("query_stats", QuerySpec, query_stats,
+    Tool("query_stats", AgentQuerySpec, query_stats,
          "One player's or one team's stats over matching games, with filters: opponent, venue, last_n, "
          "opponent_over_500, with/without/against a player (whole games), on_floor_with/on_floor_without "
          "(teammates on the court / on the bench at the same time: minutes, plus_minus, points_for, "
@@ -263,6 +290,7 @@ TOOLS = {tool.name: tool for tool in (
          "competition, coach (the subject's own team's coach), referee, and compare: 2-4 sides, each with a label and at least one filter that differs "
          "(e.g. [{label: 'season', season: '2026-27'}, {label: 'last 6', last_n: 6}]). Top-level "
          "filters apply to EVERY side, so never put the filter that differs (like last_n) at the top level. "
+         "opponent_stats adds what a team's opponents did in the same games; show_games lists the games one by one. "
          "The main tool."),
     Tool("team_rankings", TeamRankingsArgs, team_rankings,
          "Rank every team on stats (also advanced ones like off_rating, pace, forced_turnovers, and "

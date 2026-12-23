@@ -19,7 +19,7 @@ are applied first and `last_n` is applied last: "last 5 games against Real"
 means the 5 most recent games against Real.
 """
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from analysis import pbp_query
 from analysis.pbp_query import CLUTCH_DESCRIPTION, EVENT_PERCENTAGES
@@ -60,6 +60,9 @@ RESULT_STATS = ("win_pct",)
 # come from his scoring events in the play-by-play.
 QUARTER_STATS = ("points_q1", "points_q2", "points_q3", "points_q4", "points_first_half", "points_second_half")
 HALVES = {"points_first_half": ("points_q1", "points_q2"), "points_second_half": ("points_q3", "points_q4")}
+
+# query_stats(opponent_stats=...): what a team's opponents did in the same games, under this prefix.
+OPPONENT_PREFIX = "opp_"
 
 
 # Play-by-play questions (Euroleague and EuroCup; see analysis/pbp_query.py):
@@ -204,7 +207,8 @@ class QueryResult:
             if self.on_floor and s.stat == "minutes":
                 lines.append(f"  minutes on the floor: {s.total:g} total ({s.per_game:.1f} per game)")
             else:
-                lines.append(f"  {s.stat}: {self._shown(s)}")
+                name = s.stat.removeprefix(OPPONENT_PREFIX)
+                lines.append(f"  {name if name == s.stat else f'opponents {name}'}: {self._shown(s)}")
         for split in self.by_league:
             parts = "; ".join(f"{s.stat} {self._shown(s)}" for s in split.summary.values())
             games = f"{split.games} game{'s' if split.games != 1 else ''}"
@@ -310,6 +314,7 @@ def query_stats(
     on_floor_without=None,
     clutch=False,
     similar_to=None,
+    opponent_stats=None,
 ):
     """Return a QueryResult for one player or one team.
 
@@ -354,6 +359,8 @@ def query_stats(
         overtime, score within 5): stats counted from the events, plus
         plus_minus / points_for / points_against; no minutes. Only games
         with clutch time (for a player: clutch time on the floor) count.
+    opponent_stats: for a team, box-score stats its opponents had in the same games,
+        reported as opp_<stat> (e.g. ["fg3_made"]: the threes it allowed).
     similar_to: {"team", "stats": [{"stat", "side"}], "count"}: only games against
         that team and the `count` teams most like it on those stats (analysis/similar.py),
         e.g. teams like Virtus on pace and threes allowed. Measured over the query's
@@ -368,6 +375,11 @@ def query_stats(
         raise QueryError("min_rest_hours cannot be more than max_rest_hours.")
     if (player is None) == (team is None):
         raise QueryError("Ask about exactly one player or one team.")
+    opponent_stats = list(opponent_stats or [])
+    if opponent_stats and team is None:
+        raise QueryError("opponent_stats need a team: what its opponents did in the same games.")
+    if set(opponent_stats) & {*RESULT_STATS, "plus_minus"}:
+        raise QueryError("opponent_stats are box-score stats; for the result ask the team's win_pct or plus_minus.")
     if venue is not None and venue not in VENUES:
         raise QueryError(f"venue must be one of {', '.join(VENUES)}.")
     if last_n is not None and last_n < 1:
@@ -398,6 +410,8 @@ def query_stats(
     if (pbp_mode or player_quarters) and competition == "greek_league":
         raise QueryError("This needs play-by-play (clutch time, who was on the floor, a player's quarters), "
                          "which the Greek league data doesn't have.")
+    if pbp_mode and opponent_stats:
+        raise QueryError("opponent_stats can't be asked with clutch or on-floor filters.")
     if pbp_mode:
         allowed = set(PBP_BOX_STATS) | {"plus_minus", "win_pct", "minutes", *STINT_ONLY_STATS}
         if clutch:
@@ -421,7 +435,8 @@ def query_stats(
         if not pbp_mode:
             # A player's quarters come from his events, not stored quarter rows.
             _check_stats(conn, [s for s in stats if not (team is not None and s == "plus_minus")
-                                and not (player_quarters and s in QUARTER_STATS)], competition)
+                                and not (player_quarters and s in QUARTER_STATS)]
+                         + opponent_stats, competition)
         filters, where, params = {}, [competition_sql], list(competition_params)
         if competition != "euroleague":
             filters["competition"] = competition
@@ -571,6 +586,7 @@ def query_stats(
             game_rows = [row for row in game_rows if row[0] in values]
         else:
             values = _load_values(conn, subject_type, subject_id, game_ids)
+            opponent_values = _load_values(conn, "team", subject_id, game_ids, opponents=True) if opponent_stats else {}
             if player_quarters:
                 for game_id, quarters in pbp_query.player_quarter_values(conn, subject_id, game_ids).items():
                     values[game_id] = add_halves({**values.get(game_id, {}), **quarters})
@@ -598,13 +614,18 @@ def query_stats(
         result.games.append(GameLine(
             game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest,
             {k: round(v, 2) if on_floor and k == "minutes" else v
-             for k, v in _game_values(stats, values[game_id]).items()},
+             for k, v in _game_values(stats, values[game_id]).items()}
+            | {OPPONENT_PREFIX + k: v
+               for k, v in (_game_values(opponent_stats, opponent_values.get(game_id, {})) if opponent_stats
+                            else {}).items()},
             LEAGUE_OF_CODE.get(code),
         ))
     if league_stats:
         result.summary, result.by_league = _league_summaries(stats, values, result.games, league_stats, notes)
     else:
         result.summary = {stat: _summarise(stat, values, [g.game_id for g in result.games]) for stat in stats}
+    if opponent_stats:
+        _add_opponents(result, opponent_stats, opponent_values, league_stats)
     if set(stats) & set(pbp_query.RATING_STATS):
         sums = {k: sum(values[g.game_id][k] for g in result.games)
                 for k in ("points_for", "points_against", "possessions")}
@@ -726,15 +747,30 @@ def _check_stats(conn, stats, competition="euroleague"):
         raise QueryError(f"Unknown stat(s){where}: {', '.join(unknown)}.")
 
 
-def _load_values(conn, subject_type, subject_id, game_ids):
-    """{game_id: {stat_name: value}} for the subject in the given games."""
+def _add_opponents(result, stats, values, league_stats):
+    """The opponents' stats in the result's games, next to the team's own, as opp_<stat>."""
+    if league_stats:
+        summary, by_league = _league_summaries(stats, values, result.games, league_stats, result.notes)
+        for own, theirs in zip(result.by_league, by_league):  # the same games, so the same leagues in order
+            own.summary.update(_as_opponents(theirs.summary))
+    else:
+        summary = {stat: _summarise(stat, values, [g.game_id for g in result.games]) for stat in stats}
+    result.summary.update(_as_opponents(summary))
+
+
+def _as_opponents(summary):
+    return {OPPONENT_PREFIX + stat: replace(s, stat=OPPONENT_PREFIX + stat) for stat, s in summary.items()}
+
+
+def _load_values(conn, subject_type, subject_id, game_ids, opponents=False):
+    """{game_id: {stat_name: value}} for the subject (or, with opponents, the other team) in the given games."""
     if not game_ids:
         return {}
     column = "player_id" if subject_type == "player" else "team_id"
     placeholders = ", ".join("?" for _ in game_ids)
     rows = conn.execute(
         f"""SELECT game_id, stat_name, period, stat_value FROM game_stats
-            WHERE entity_type = ? AND {column} = ? AND game_id IN ({placeholders})""",
+            WHERE entity_type = ? AND {column} {'<>' if opponents else '='} ? AND game_id IN ({placeholders})""",
         [subject_type, subject_id, *game_ids],
     ).fetchall()
     values = {}

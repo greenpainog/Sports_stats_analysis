@@ -4,11 +4,12 @@
 //   sides of a team): a VersusCard, grouped like the preview's Compare tab.
 // - Rankings, lineups, a player's profile, comparisons of 3-4 sides or of players: the tables
 //   /ask shows (lib/results.js).
-// - One team's or player's stats on their own: a one-row table.
+// - One team's or player's stats on their own: a one-row table, or the games table when the
+//   agent asked for the games one by one (data.show_games).
 // Plain functions (no Vue), so they are easy to test.
 import { ADVANCED_GROUPS, COMPARE_GROUPS } from './compare.js'
 import { comparisonTable, rankingTable } from './results.js'
-import { formatAverage, longLabel, toFixed } from './stats.js'
+import { formatAverage, isOpponentStat, longLabel, ownStat, toFixed } from './stats.js'
 import { ordinal, rankTone } from './team.js'
 import { signed } from './player.js'
 
@@ -55,6 +56,7 @@ export function valueText(stat, value) {
 
 /** Which side is better: 'a', 'b' or null (equal, missing or neither good nor bad). */
 export function betterSide(stat, a, b, allowed = false) {
+  if (isOpponentStat(stat)) return betterSide(ownStat(stat), a, b, true)
   if (NEUTRAL.has(stat) || a === null || a === undefined || b === null || b === undefined || a === b) return null
   const lower = allowed ? !ALLOWED_HIGHER_IS_BETTER.has(stat) : LOWER_IS_BETTER.has(stat)
   return (lower ? a < b : a > b) ? 'a' : 'b'
@@ -158,6 +160,17 @@ function tableCard(title, table, nameLabel, showRank = false) {
 
 const RANKING_NAMES = { player_rankings: 'PLAYER', team_rankings: 'TEAM', player_profile: 'STAT', lineups: 'LINEUP' }
 
+/** The games one by one, when the agent asked for them: a table per result with games. */
+function gamesCards(data) {
+  if (!data.show_games) return []
+  const parts = data.result.comparison?.length ? data.result.comparison.map((s) => [s.label, s.result])
+    : [[[data.result.filters?.season, filterWords(data.result.filters)].filter(Boolean).join(' · '), data.result]]
+  return parts.filter(([, r]) => r.games.length).map(([title, result]) => ({ type: 'games', title, result }))
+}
+
+/** Two lookups of the same team over the same games: not two sides to compare. */
+const sameGames = (a, b) => a.subject_id === b.subject_id && JSON.stringify(a.filters) === JSON.stringify(b.filters)
+
 /** The cards for an agent answer's steps, at most MAX_CARDS. */
 export function agentCards(steps = []) {
   const cards = []
@@ -168,7 +181,7 @@ export function agentCards(steps = []) {
     const r = d.result
     if (d.kind === 'matchup') {
       cards.push(matchupCard(d))
-    } else if (isTeam(d) && withData[i + 1] && isTeam(withData[i + 1])) {
+    } else if (isTeam(d) && withData[i + 1] && isTeam(withData[i + 1]) && !sameGames(r, withData[i + 1].result)) {
       const next = withData[i + 1]
       cards.push(pairCard([d, next], r, next.result))
       // Both under 5 games: last season was added to each; show it too.
@@ -176,12 +189,16 @@ export function agentCards(steps = []) {
         const before = pairCard([d, next], d.previous_result, next.previous_result)
         cards.push({ ...before, title: `${d.fallback_season ?? 'Last season'} · per game` })
       }
+      cards.push(...gamesCards(d).map((c) => ({ ...c, title: r.subject })),
+        ...gamesCards(next).map((c) => ({ ...c, title: next.result.subject })))
       i += 1
     } else if (d.kind === 'query' && r.comparison?.length === 2 && r.subject_type === 'team') {
       const [x, y] = r.comparison
-      cards.push(pairCard([d, d], x.result, y.result, [x.label, y.label]))
+      cards.push(pairCard([d, d], x.result, y.result, [x.label, y.label]), ...gamesCards(d))
     } else if (d.kind === 'query' && r.comparison?.length) {
-      cards.push(tableCard(r.subject, comparisonTable(r), 'SPLIT'))
+      cards.push(tableCard(r.subject, comparisonTable(r), 'SPLIT'), ...gamesCards(d))
+    } else if (d.kind === 'query' && d.show_games && r.games.length) {
+      cards.push(...gamesCards(d)) // its last rows are the average and the total
     } else if (d.kind === 'query') {
       const one = { summary: r.summary, comparison: [{ label: r.subject, result: r }] }
       const words = filterWords(r.filters)
