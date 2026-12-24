@@ -573,6 +573,19 @@ The projection's `market` holds them: the market line of each market (the winner
 handicap and total the most bookmakers offer, at their median price) and each bookmaker's own lines,
 all with the model's chance. The Odds API has no Euroleague player props, no EuroCup and no Greek league.
 
+## Player lines (PropLine, on your PC only)
+
+`python -m ingestion.propline` fetches Stoiximan's and Superbet Romania's over/under lines on Euroleague
+players (points, rebounds, assists, threes, their sums and more) from [PropLine](https://prop-line.com). The
+key is `PROPLINE_API_KEY` in `.env`. One run is one of the free plan's 1,000 requests a day. The 17:00 and
+21:00 runs of `ingestion.odds_api` fetch them first; a problem there never stops the game lines.
+
+The free plan has current prices only, so every reading is kept: the answer under `data/raw/propline/` and
+its lines in the `player_lines` table of `data/odds/odds.db`, which is never uploaded. Nothing on the site
+reads them. They are there to test the player picks against real lines once enough games are saved. Each
+player is matched by name among the two teams' players; a name that fits nobody is kept without a player
+and logged. `--file <saved answer>` stores a saved answer again.
+
 ## Bookmakers' odds (on your PC only)
 
 Stoiximan and bet365 block scripts (403), so GreenStats never fetches a bookmaker. You open a

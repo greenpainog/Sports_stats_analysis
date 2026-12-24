@@ -15,6 +15,9 @@ league (checked 2026-12-18).
 
 The key is ODDS_API_KEY in .env (any capitalisation of the name). It is never logged.
 
+Each run that fetches first fetches the player lines from PropLine too (ingestion/propline.py), so the
+17:00 and 21:00 scheduled runs bring both. A problem there never stops the game lines.
+
     python -m ingestion.odds_api            # fetch and store
     python -m ingestion.odds_api --upload   # and send the database to Azure
     python -m ingestion.odds_api --file data/raw/oddsapi/<saved>.json   # store a saved answer again
@@ -53,12 +56,12 @@ class StoreResult:
     readings: dict = field(default_factory=dict)  # source_game_id -> its rows
 
 
-def api_key(env_file=PROJECT_ROOT / ".env"):
+def api_key(env_file=PROJECT_ROOT / ".env", name=KEY_NAME):
     """The key from .env (the name in any capitals), or None."""
     from dotenv import dotenv_values
 
-    for name, value in dotenv_values(env_file).items():
-        if name.upper() == KEY_NAME and value and value.strip():
+    for setting, value in dotenv_values(env_file).items():
+        if setting.upper() == name and value and value.strip():
             return value.strip().strip("'\"")
     return None
 
@@ -192,6 +195,7 @@ def main(argv=None):
     if args.file:
         path = Path(args.file)
     else:
+        _player_lines()
         key = api_key()
         if not key:
             log.error("No %s in .env: nothing fetched.", KEY_NAME)
@@ -209,6 +213,14 @@ def main(argv=None):
     except Exception:
         log.exception("Odds history: not added (python -m ingestion.odds_api --history adds it later)")
     return _upload() if args.upload else 0
+
+
+def _player_lines():
+    try:
+        from ingestion import propline
+        propline.run()
+    except Exception:
+        log.exception("Player lines: not fetched")
 
 
 def _upload():
