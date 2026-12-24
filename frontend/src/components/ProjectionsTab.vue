@@ -227,10 +227,10 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
             median price (the winner: each team's median price). Green: the stats give that side more than the
             bookmakers do.</p>
           <div v-if="market.record" class="record">
-            <h3>How the stats have done against these lines</h3>
+            <h3>How often the favoured side won</h3>
             <div class="scroll">
               <table>
-                <thead><tr><th class="left">FAVOURED SIDE WON</th><th>ALL</th><th title="1 staked on each line at its median price">RETURN</th>
+                <thead><tr><th class="left" title="How often the side the stats favoured won">WON</th><th>ALL</th><th title="1 staked on each line at its median price">RETURN</th>
                   <th title="The stats gave it more than the bookmakers did">GREEN</th><th title="1 staked on each green line at its median price">RETURN</th></tr></thead>
                 <tbody>
                   <tr v-for="r in market.record.rows" :key="r.key" :class="{ strong: r.key === 'all' }">
