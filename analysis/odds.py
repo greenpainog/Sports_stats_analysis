@@ -62,6 +62,23 @@ ODDS_SCHEMA = """
         line REAL,  -- handicap: added to that side's score; None for 'winner'
         price REAL NOT NULL  -- decimal odds
     );
+    -- Lines on players (ingestion/propline.py). Every reading is kept: past ones can't be fetched again.
+    CREATE TABLE IF NOT EXISTS player_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition TEXT NOT NULL,
+        source_game_id TEXT NOT NULL,
+        bookmaker TEXT NOT NULL,
+        bookmaker_name TEXT NOT NULL,
+        market TEXT NOT NULL,  -- 'points', 'points_rebounds', ... (ingestion.propline.MARKETS)
+        player_name TEXT NOT NULL,  -- as the bookmaker writes it
+        player_id INTEGER,  -- ours (players.id in the main database); None when the name fits nobody
+        line REAL NOT NULL,
+        over_price REAL,  -- decimal odds; None when that side isn't offered
+        under_price REAL,
+        updated_at TEXT,
+        fetched_at TEXT NOT NULL,  -- ISO UTC
+        UNIQUE (competition, source_game_id, bookmaker, market, player_name, line, fetched_at)
+    );
 """
 
 
