@@ -1337,6 +1337,27 @@ class MarketBookmaker(BaseModel):
     lines: list[PricedLineResponse] = Field(description="Most likely first.")
 
 
+class MarketTally(BaseModel):
+    won: int
+    lost: int
+    pushed: int = Field(description="Landed exactly on the line: neither won nor lost.")
+    returned: float = Field(description="Won (+) or lost (-) in all with 1 staked on each line at its median price.")
+
+
+class MarketRecordRow(BaseModel):
+    kind: Literal["winner", "handicap", "total"]
+    favoured: MarketTally = Field(description="The side the model gave the higher chance.")
+    green: MarketTally = Field(description="Those of them the model also gave more than the bookmakers did.")
+
+
+class MarketRecordResponse(BaseModel):
+    season: str
+    games: int = Field(description="Finished games with odds read before tip-off.")
+    replayed: int = Field(description=(
+        "How many of them had the model's chance worked out afterwards, from an old reading and the games before it."))
+    markets: list[MarketRecordRow]
+
+
 class ProjectionMarket(BaseModel):
     source: str = Field(examples=["The Odds API"])
     fetched_at: str
@@ -1346,6 +1367,8 @@ class ProjectionMarket(BaseModel):
         "Both sides of each market at the market line: the winner's median prices, and the handicap and total "
         "most bookmakers offer, with their median prices."))
     bookmakers: list[MarketBookmaker]
+    record: Optional[MarketRecordResponse] = Field(None, description=(
+        "How often the side the stats favoured won this season, on each game's last lines before tip-off."))
 
 
 class OddsPageRequest(BaseModel):

@@ -138,7 +138,7 @@ export function leans(marketList) {
 
 /**
  * The Odds API's lines for the Market lines card. market: the projection's `market` (null: none).
- * Returns null, or { books, fetchedAt, source, leans, bookmakers } where leans are as leans() gives them
+ * Returns null, or { books, fetchedAt, source, leans, record, bookmakers } where record is marketRecord()'s, leans are as leans() gives them
  * for the market lines, each with `books` (how many bookmakers offer that line), and bookmakers is
  * [{ name, text }]: each bookmaker's lines in one line of text ("Panathinaikos −1.5 1.87 · Over 160.5 1.90").
  */
@@ -150,6 +150,7 @@ export function marketCard(market, names = {}) {
     books: market.books,
     fetchedAt: market.fetched_at,
     source: market.source,
+    record: marketRecord(market.record),
     leans: leans(list).map((l) => ({ ...l, books: books.get(list.find((m) => m.key === l.key)?.kind) ?? null })),
     bookmakers: market.bookmakers.map((b) => ({
       name: b.bookmaker,
@@ -157,6 +158,32 @@ export function marketCard(market, names = {}) {
         .sort((x, y) => KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || SIDES.indexOf(x.side) - SIDES.indexOf(y.side))
         .map((l) => `${l.text} ${l.price.toFixed(2)}`).join(' · '),
     })),
+  }
+}
+
+/**
+ * How often the side the stats favoured won against the market lines (the market's `record`; null: none).
+ * Returns { season, games, replayed, small, rows } with a row per market and one for all of them:
+ * { key, label, favoured, green }, each a { text: '4 of 6', returned: '+1.16' } (null: no such line yet).
+ */
+export function marketRecord(record) {
+  if (!record?.games) return null
+  const cell = (t) => {
+    const n = t.won + t.lost + t.pushed
+    if (!n) return null
+    const pushes = t.pushed ? `, ${t.pushed} push${t.pushed === 1 ? '' : 'es'}` : ''
+    return { text: `${t.won} of ${t.won + t.lost}${pushes}`, returned: signed(t.returned, 2) }
+  }
+  const sum = (key) => record.markets.reduce((all, m) => ({
+    won: all.won + m[key].won, lost: all.lost + m[key].lost, pushed: all.pushed + m[key].pushed,
+    returned: all.returned + m[key].returned,
+  }), { won: 0, lost: 0, pushed: 0, returned: 0 })
+  return {
+    season: record.season, games: record.games, replayed: record.replayed, small: record.games < 50,
+    rows: [
+      ...record.markets.map((m) => ({ key: m.kind, label: KIND_LABELS[m.kind], favoured: cell(m.favoured), green: cell(m.green) })),
+      { key: 'all', label: 'All', favoured: cell(sum('favoured')), green: cell(sum('green')) },
+    ],
   }
 }
 

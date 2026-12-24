@@ -113,6 +113,9 @@ from api.models import (
     ProjectionMarket,
     MarketLineResponse,
     MarketBookmaker,
+    MarketRecordResponse,
+    MarketRecordRow,
+    MarketTally,
     LineCheckSide,
     GameShot,
     PlayerGameResponse,
@@ -153,6 +156,7 @@ from analysis.injury_report import team_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders
 from analysis.players import player_page
+from analysis.market_history import market_record
 from analysis.market_lines import SOURCE
 from analysis.odds import BOOKMAKER_NAMES, OddsError, store_page
 from analysis.player_game import player_game
@@ -859,18 +863,23 @@ def projection(competition: Literal["euroleague", "eurocup", "greek_league"], so
                                 source_url=o.source_url, lines=[PricedLineResponse(**vars(line)) for line in lines])
                 for o, lines in found.offers],
         factors=found.factors, context=found.context, method=found.method, track_record=found.track_record,
-        out_from=found.out_from, market=_market_response(found.market))
+        out_from=found.out_from, market=_market_response(found.market, competition))
 
 
-def _market_response(market):
+def _market_response(market, competition):
     if market is None:
         return None
     lines, consensus, bookmakers = market
+    record = market_record(competition)
     return ProjectionMarket(
         source=SOURCE, fetched_at=lines.fetched_at, updated_at=lines.updated_at, books=lines.books,
         lines=[MarketLineResponse(**vars(line), books=books) for line, books in consensus],
         bookmakers=[MarketBookmaker(bookmaker=name, lines=[PricedLineResponse(**vars(p)) for p in priced])
-                    for name, priced in bookmakers])
+                    for name, priced in bookmakers],
+        record=record and MarketRecordResponse(
+            season=record.season, games=record.games, replayed=record.replayed,
+            markets=[MarketRecordRow(kind=kind, **{name: MarketTally(**vars(t)) for name, t in tallies.items()})
+                     for kind, tallies in record.markets.items()]))
 
 
 @app.get(

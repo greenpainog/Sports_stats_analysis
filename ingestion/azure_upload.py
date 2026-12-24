@@ -82,6 +82,7 @@ CONTENT_TABLES = {
                                        "reported_at"),
     "clubs": ("players", "id, club_team_id, club_since"),
     "market_lines": ("market_lines", "competition, source_game_id, bookmaker, kind, side, line, price"),
+    "market_history": ("market_history", "competition, source_game_id, kind, side, line, price, probability"),
 }
 
 

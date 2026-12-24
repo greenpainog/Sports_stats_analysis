@@ -226,6 +226,27 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
           <p class="foot muted small">The market line is the handicap and total the most bookmakers offer, at their
             median price (the winner: each team's median price). Green: the stats give that side more than the
             bookmakers do.</p>
+          <div v-if="market.record" class="record">
+            <h3>How the stats have done against these lines</h3>
+            <div class="scroll">
+              <table>
+                <thead><tr><th class="left">FAVOURED SIDE WON</th><th>ALL</th><th title="1 staked on each line at its median price">RETURN</th>
+                  <th title="The stats gave it more than the bookmakers did">GREEN</th><th title="1 staked on each green line at its median price">RETURN</th></tr></thead>
+                <tbody>
+                  <tr v-for="r in market.record.rows" :key="r.key" :class="{ strong: r.key === 'all' }">
+                    <td class="left">{{ r.label }}</td>
+                    <td>{{ r.favoured?.text ?? '–' }}</td><td class="muted">{{ r.favoured?.returned ?? '–' }}</td>
+                    <td>{{ r.green?.text ?? '–' }}</td><td class="muted">{{ r.green?.returned ?? '–' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="foot muted small">{{ market.record.season }}, {{ market.record.games }} finished
+              game{{ market.record.games === 1 ? '' : 's' }}, each on its last lines read before tip-off.<template
+                v-if="market.record.small"> A small sample: it says little yet.</template><template
+                v-if="market.record.replayed"> For {{ market.record.replayed }} of them the stats' chance was worked
+              out afterwards, from the games before the reading.</template> Return: 1 staked on every line.</p>
+          </div>
           <details class="market">
             <summary>Each bookmaker <span class="muted small">{{ market.bookmakers.length }}</span></summary>
             <ul class="plain small books">

@@ -9,7 +9,8 @@ and three markets (winner, handicap, total), which costs 3 of the free plan's 50
 The answer is saved as it came under data/raw/oddsapi/, then read from the saved copy: each game is
 matched to ours by the two team names and the start time (analysis.odds.match_game), and its rows
 replace that game's earlier ones. A game already under way is skipped (the answer then holds
-in-game lines), so the last lines before tip-off stay. The API has no Euroleague player props, no EuroCup and no Greek
+in-game lines), so the last lines before tip-off stay. Every reading's market line is also kept, with
+the model's chance at that moment, in market_history (analysis/market_history.py). The API has no Euroleague player props, no EuroCup and no Greek
 league (checked 2026-12-18).
 
 The key is ODDS_API_KEY in .env (any capitalisation of the name). It is never logged.
@@ -17,6 +18,7 @@ The key is ODDS_API_KEY in .env (any capitalisation of the name). It is never lo
     python -m ingestion.odds_api            # fetch and store
     python -m ingestion.odds_api --upload   # and send the database to Azure
     python -m ingestion.odds_api --file data/raw/oddsapi/<saved>.json   # store a saved answer again
+    python -m ingestion.odds_api --history  # fill market_history from every saved answer, fetching nothing
 """
 import argparse
 import json
@@ -25,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from analysis.market_history import add_readings
 from analysis.odds import OddsError, match_game
 from analysis.stat_query import COMPETITIONS
 from database.db import PROJECT_ROOT, get_connection
@@ -47,6 +50,7 @@ class StoreResult:
     stored: list = field(default_factory=list)  # source_game_ids
     skipped: list = field(default_factory=list)  # "Home - Away: why"
     rows: int = 0
+    readings: dict = field(default_factory=dict)  # source_game_id -> its rows
 
 
 def api_key(env_file=PROJECT_ROOT / ".env"):
@@ -105,8 +109,8 @@ def _rows(event, swapped):
     return rows
 
 
-def store(events, fetched_at, competition="euroleague", conn=None):
-    """Match each game and replace its rows. Returns a StoreResult."""
+def store(events, fetched_at, competition="euroleague", conn=None, replace=True):
+    """Match each game and replace its rows (replace=False: only read them, into `readings`). Returns a StoreResult."""
     own = conn is None
     conn = conn or get_connection()
     result = StoreResult(games=len(events))
@@ -132,6 +136,9 @@ def store(events, fetched_at, competition="euroleague", conn=None):
                 if not rows:
                     result.skipped.append(f"{label}: no lines yet")
                     continue
+                result.readings[game_id] = rows
+                if not replace:
+                    continue
                 conn.execute("DELETE FROM market_lines WHERE competition = ? AND source_game_id = ?",
                              (competition, game_id))
                 conn.executemany(
@@ -147,21 +154,41 @@ def store(events, fetched_at, competition="euroleague", conn=None):
     return result
 
 
+def answer_time(path):
+    """When a saved answer was fetched, from its file name (…_20261218T200000Z.json)."""
+    stamp = Path(path).stem.rsplit("_", 1)[-1]
+    return datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def store_file(path, competition="euroleague", conn=None):
-    """Store a saved answer; its time comes from the file name (…_20261218T200000Z.json)."""
-    path = Path(path)
-    stamp = path.stem.rsplit("_", 1)[-1]
-    fetched_at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
-    return store(json.loads(path.read_text(encoding="utf-8")), fetched_at, competition, conn)
+    """Store a saved answer."""
+    return store(json.loads(Path(path).read_text(encoding="utf-8")), answer_time(path), competition, conn)
+
+
+def fill_history(competition="euroleague", raw_dir=RAW_DIR):
+    """Add every saved answer to market_history (what is already there stays). Returns the rows added."""
+    added = 0
+    for path in sorted(Path(raw_dir).glob(f"{competition}_*T*Z.json")):
+        fetched_at = answer_time(path)
+        found = store(json.loads(path.read_text(encoding="utf-8")), fetched_at, competition, replace=False)
+        rows = add_readings(found.readings, fetched_at, competition, replayed=True)
+        log.info("  %s: %d games, %d rows added", path.name, len(found.readings), rows)
+        added += rows
+    return added
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Fetch the Euroleague's game lines from The Odds API.")
     parser.add_argument("--file", help="store this saved answer instead of fetching")
     parser.add_argument("--upload", action="store_true", help="then send the database to Azure")
+    parser.add_argument("--history", action="store_true",
+                        help="fill the odds history from every saved answer, fetching nothing")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # its request lines show the address, key included
+    if args.history:
+        log.info("Odds history: %d rows added", fill_history())
+        return _upload() if args.upload else 0
     if args.file:
         path = Path(args.file)
     else:
@@ -176,9 +203,17 @@ def main(argv=None):
              result.games, result.rows, result.started)
     for line in result.skipped:
         log.info("  Skipped %s", line)
-    if args.upload:
-        from ingestion import azure_upload
-        log.info("Azure upload: %s", azure_upload.publish())
+    try:  # the lines are stored already: a problem here must not stop their upload
+        added = add_readings(result.readings, answer_time(path), replayed=bool(args.file))
+        log.info("Odds history: %d rows added", added)
+    except Exception:
+        log.exception("Odds history: not added (python -m ingestion.odds_api --history adds it later)")
+    return _upload() if args.upload else 0
+
+
+def _upload():
+    from ingestion import azure_upload
+    log.info("Azure upload: %s", azure_upload.publish())
     return 0
 
 
