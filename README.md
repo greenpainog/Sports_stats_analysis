@@ -561,6 +561,14 @@ game is matched to ours by the team names and start time, and its lines replace 
 in the `market_lines` table. A game already under way is skipped, so its last pre-game lines stay.
 `--file <saved answer>` stores a saved answer again.
 
+Every reading is also kept in the `market_history` table: each market's line and median prices, with the
+model's chance at that moment (`analysis/market_history.py`). From it comes the record on the Market lines
+card (`market.record`): how often the side the stats favoured won this season, on each game's last lines
+before tip-off, and what 1 staked on each would have returned. `python -m analysis.market_history` prints
+it game by game. `python -m ingestion.odds_api --history` fills the table from every saved answer without
+fetching anything; those rows are marked `replayed`, because the model's chance was worked out afterwards
+(from the games before the reading, with nobody counted as missing).
+
 The projection's `market` holds them: the market line of each market (the winner's median prices; the
 handicap and total the most bookmakers offer, at their median price) and each bookmaker's own lines,
 all with the model's chance. The Odds API has no Euroleague player props, no EuroCup and no Greek league.

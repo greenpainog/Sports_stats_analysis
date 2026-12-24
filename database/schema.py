@@ -124,6 +124,26 @@ MARKET_LINES_TABLE_SQL = """
     )
 """
 
+# The market line of every reading of market_lines, with the model's chance at that moment
+# (analysis/market_history.py). replayed: the chance was worked out later, from an old saved answer.
+MARKET_HISTORY_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS market_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition TEXT NOT NULL,
+        source_game_id TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        side TEXT NOT NULL,
+        line REAL,
+        price REAL NOT NULL,
+        books INTEGER NOT NULL,
+        probability REAL,
+        replayed INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(competition, source_game_id, fetched_at, kind, side)
+    )
+"""
+
+
 def _add_missing_columns(cursor, table, columns):
     existing = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
     for name, column_type in columns.items():
@@ -501,6 +521,7 @@ def create_tables():
         cursor.execute(INJURIES_TABLE_SQL)
         cursor.execute(INJURY_REPORT_TABLE_SQL)
         cursor.execute(MARKET_LINES_TABLE_SQL)
+        cursor.execute(MARKET_HISTORY_TABLE_SQL)
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_market_lines_game ON market_lines(competition, source_game_id)")
 
         cursor.execute("CREATE INDEX IF NOT EXISTS ix_games_start_time ON games(start_time)")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  absenceRows, leans, marketCard, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance,
+  absenceRows, leans, marketCard, marketRecord, markets, normalCdf, pairKey, percent, range80, signed, trackText, winChance,
 } from './projection.js'
 
 const line = (period, kind, side, value, price, probability) => ({
@@ -99,6 +99,29 @@ describe('marketCard', () => {
     expect(card.leans[0].edge).toBeGreaterThan(0)
     expect(card.bookmakers).toEqual([{ name: '1xBet', text: 'away 1.80 · home 1.5 1.87' }])
     expect(marketCard(null)).toBeNull()
+  })
+})
+
+describe('marketRecord', () => {
+  const tally = (won, lost, returned, pushed = 0) => ({ won, lost, pushed, returned })
+  const none = tally(0, 0, 0)
+
+  it('adds the markets up and says when it is a small sample', () => {
+    const record = marketRecord({ season: '2026-27', games: 6, replayed: 2, markets: [
+      { kind: 'winner', favoured: tally(4, 2, 0.16), green: none },
+      { kind: 'total', favoured: tally(2, 3, -1.21, 1), green: tally(2, 3, -1.21, 1) },
+    ] })
+    expect(record.small).toBe(true)
+    expect(record.rows).toEqual([
+      { key: 'winner', label: 'Winner', favoured: { text: '4 of 6', returned: '+0.16' }, green: null },
+      { key: 'total', label: 'Total points', favoured: { text: '2 of 5, 1 push', returned: '−1.21' }, green: { text: '2 of 5, 1 push', returned: '−1.21' } },
+      { key: 'all', label: 'All', favoured: { text: '6 of 11, 1 push', returned: '−1.05' }, green: { text: '2 of 5, 1 push', returned: '−1.21' } },
+    ])
+  })
+
+  it('is empty without finished games', () => {
+    expect(marketRecord(null)).toBeNull()
+    expect(marketRecord(undefined)).toBeNull()
   })
 })
 

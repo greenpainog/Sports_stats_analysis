@@ -48,6 +48,11 @@ def _sides(kind):
     return ("over", "under") if kind == "total" else ("home", "away")
 
 
+def consensus(rows):
+    """[(Price, books)]: both sides of every market at the market line."""
+    return [c for kind in KIND_ORDER for c in _consensus(rows, kind)]
+
+
 def _consensus(rows, kind):
     """[(Price, books)] for one market: both sides at the market line, or [] when no bookmaker has both."""
     first, second = _sides(kind)
@@ -93,12 +98,11 @@ def market_lines_for(competition, source_game_id, conn=None):
     if not found:
         return None
     rows = [Row(*r[:7]) for r in found]
-    consensus = [c for kind in KIND_ORDER for c in _consensus(rows, kind)]
     bookmakers = {}
     for r in rows:
         bookmakers.setdefault(r.bookmaker_name, []).append(Price("game", r.kind, r.side, r.line, r.price))
     for prices in bookmakers.values():
         prices.sort(key=lambda p: (KIND_ORDER.get(p.kind, 9), p.side))
     updated = [r.updated_at for r in rows if r.updated_at]
-    return MarketLines(max(r[7] for r in found), max(updated) if updated else None, len(bookmakers), consensus,
+    return MarketLines(max(r[7] for r in found), max(updated) if updated else None, len(bookmakers), consensus(rows),
                        sorted(bookmakers.items()))
