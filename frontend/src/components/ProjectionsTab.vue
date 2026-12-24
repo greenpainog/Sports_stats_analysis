@@ -406,6 +406,7 @@ tbody tr { border-top: 1px solid var(--border); }
   font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; border: 1px solid var(--accent);
   color: var(--accent); text-transform: uppercase; letter-spacing: 0.03em; margin-left: 4px;
 }
+.record th, .record td { padding-left: 4px; padding-right: 4px; }
 .market { border-top: 1px solid var(--border); padding: 6px 0; }
 .market summary { cursor: pointer; font-size: 14px; }
 .market .plain { margin: 6px 0 4px; }
