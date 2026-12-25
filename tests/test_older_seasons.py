@@ -155,3 +155,40 @@ def test_a_refusal_stops_at_once_and_an_empty_answer_is_missing(downloader):
     assert downloader.get(_answers(empty, "page")) == "page"
     downloader.note_missing("header_E2007_1.json", "empty answer")
     assert Downloader().missing == {"header_E2007_1.json": "empty answer"}
+
+
+# --- Projections ---
+
+def test_projections_read_only_the_newest_three_seasons(tmp_path, monkeypatch):
+    from analysis.projections import load_games, recent_seasons
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "t.db"))
+    create_tables()
+    box = {"fg2_made": 20, "fg2_attempted": 40, "fg3_made": 8, "fg3_attempted": 20, "ft_made": 10, "ft_attempted": 14,
+           "offensive_rebounds": 9, "defensive_rebounds": 24, "turnovers": 11, "steals": 5, "blocks": 2,
+           "assists": 15, "points": 74}
+    for year in (2007, 2023, 2024, 2025, 2026):
+        save_game_bundle({
+            "source": "euroleague", "source_game_id": f"E{year}-1",
+            "competition": {"name": "EuroLeague", "source_competition_id": "E"}, "season": euroleague.season_name(year),
+            "start_time": f"{year}-10-10T18:00:00Z", "status": "finished", "home_score": 74, "away_score": 70,
+            "home_team": {"name": "A", "source_team_id": "A"}, "away_team": {"name": "B", "source_team_id": "B"},
+            "stats": [{"entity_type": "team", "team": side, "stat_name": name, "stat_value": value}
+                      for side in ("home", "away") for name, value in box.items()]})
+    conn = db.get_connection()
+    try:
+        assert recent_seasons(conn) == ["2026-27", "2025-26", "2024-25"]
+    finally:
+        conn.close()
+    assert [g.season for g in load_games("euroleague")] == ["2024-25", "2025-26", "2026-27"]
+    assert len(load_games("euroleague", seasons=None)) == 5
+
+
+def test_last_season_fades_out_as_this_one_is_played():
+    from analysis.projections import LEAGUE_SETTINGS, Model, Settings
+    model = Model(Settings(previous_season_weight=0.5, previous_season_until=10))
+    last, this = [("2025-26",)] * 30, ("2026-27",)
+    assert model._previous_weight(last, "2026-27") == 0.5  # nothing played yet: last season leads
+    assert model._previous_weight(last + [this] * 5, "2026-27") == 0.25
+    assert model._previous_weight(last + [this] * 10, "2026-27") == model._previous_weight(last + [this] * 12, "2026-27") == 0
+    assert Model(Settings(previous_season_weight=0.5))._previous_weight(last + [this] * 12, "2026-27") == 0.5
+    assert all(s.previous_season_until == 15 for s in LEAGUE_SETTINGS.values())

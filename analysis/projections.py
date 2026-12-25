@@ -5,7 +5,8 @@ The method (Projection.method says it in words):
 1. Ratings from each team's earlier games only (nothing after tip-off): offence =
    points scored per 100 possessions, defence = points allowed per 100, and
    possessions per game. A game counts half as much every `half_life` games back,
-   a game from an earlier season `previous_season_weight` as much, and
+   a game from an earlier season `previous_season_weight` as much (fading to nothing once
+   the team has played `previous_season_until` games this season), and
    `prior_games` games of league-average play are mixed in, so a few games can't
    swing a rating.
 2. Expected possessions = home possessions x away possessions / league average.
@@ -72,6 +73,9 @@ class Settings:
 
     half_life: float = 12  # games: a game this many games back counts half
     previous_season_weight: float = 0.5
+    # Last season fades out: its weight falls evenly to nothing once the team has played this many games this
+    # season (None: it only fades with age, through half_life).
+    previous_season_until: float | None = None
     prior_games: float = 6  # games of league-average play mixed into every rating
     # Form: how a team did against the model's expectation (its margin miss), in every league.
     form_weight: float = 0.0  # x the average miss of its last form_games games
@@ -109,10 +113,15 @@ class Settings:
 DEFAULT_SETTINGS = Settings()
 # Picked by `python -m eval.backtest_projections --tune` on the seasons before 2026-27
 # (EuroCup had only 2025-26 to pick on).
+# The user's rule (2026-12-25): team projections are about this season, and lean on last season only while this
+# one is young. So its weight fades out over a team's first 15 games. Backtested against the weights before
+# (never fading; Euroleague 0.25), 2025-26 | 2026-27, points miss per team: Euroleague 8.363 -> 8.356 | 8.995 ->
+# 9.000 (margin 9.63 -> 9.61), Greek league 8.738 -> 8.767 | 8.362 -> 8.206, EuroCup no earlier season | 8.786 ->
+# 8.794. Ignoring last season from the first game did worse: Greek league winners 76.6% -> 70.1% on 2026-27.
 LEAGUE_SETTINGS = {
-    "euroleague": Settings(half_life=25, previous_season_weight=0.25, prior_games=6),
-    "eurocup": Settings(half_life=6, previous_season_weight=0.25, prior_games=3),
-    "greek_league": Settings(half_life=12, previous_season_weight=0.5, prior_games=3),
+    "euroleague": Settings(half_life=25, previous_season_weight=0.5, previous_season_until=15, prior_games=6),
+    "eurocup": Settings(half_life=6, previous_season_weight=0.25, previous_season_until=15, prior_games=3),
+    "greek_league": Settings(half_life=12, previous_season_weight=0.5, previous_season_until=15, prior_games=3),
 }
 
 
@@ -133,27 +142,44 @@ class Played:
     boxes: tuple | None = None  # (home box, away box): {stat: value}, for the Four Factors
 
 
-def load_games(competition):
-    """Every played game of the league with box scores, oldest first."""
+# The projections read only the newest seasons loaded (this one and the two before), whatever else is in
+# the database (seasons back to 2007-08): rosters and styles change, a season back already counts half or
+# less, and reading every game would slow the first page down and fill the server's 1 GB of memory.
+PROJECTION_SEASONS = 3
+
+
+def recent_seasons(conn, count=PROJECTION_SEASONS):
+    """The names of the newest `count` seasons with games in any league, newest first (None = all of them)."""
+    names = [name for (name,) in conn.execute(
+        """SELECT DISTINCT s.name FROM seasons s
+           WHERE EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id) ORDER BY s.name DESC""")]
+    return names if count is None else names[:count]
+
+
+def load_games(competition, seasons=PROJECTION_SEASONS):
+    """The league's played games with box scores in the newest `seasons` seasons (None = all), oldest first."""
     if competition not in COMPETITIONS:
         raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
     code = COMPETITIONS[competition]
     conn = get_connection()
     try:
+        names = recent_seasons(conn, seasons)
+        marks = ", ".join("?" * len(names))
         games = conn.execute(
-            """SELECT g.id, s.name, g.start_time, g.home_team_id, g.away_team_id, COALESCE(g.is_neutral_venue, 0),
+            f"""SELECT g.id, s.name, g.start_time, g.home_team_id, g.away_team_id, COALESCE(g.is_neutral_venue, 0),
                       g.home_score, g.away_score
                FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
                WHERE c.source_competition_id = ? AND g.home_score IS NOT NULL AND g.away_score IS NOT NULL
-               ORDER BY g.start_time, g.id""", (code,)).fetchall()
+                 AND s.name IN ({marks})
+               ORDER BY g.start_time, g.id""", (code, *names)).fetchall()
         rows = conn.execute(
             f"""SELECT gs.game_id, gs.team_id, gs.stat_name, gs.period, gs.stat_value
                 FROM game_stats gs JOIN games g ON g.id = gs.game_id JOIN seasons s ON s.id = g.season_id
                 JOIN competitions c ON c.id = s.competition_id
-                WHERE c.source_competition_id = ? AND gs.entity_type = 'team'
+                WHERE c.source_competition_id = ? AND s.name IN ({marks}) AND gs.entity_type = 'team'
                   AND ((gs.period = 'match' AND gs.stat_name IN ({','.join('?' * len(BOX_STATS))}))
                        OR (gs.stat_name = 'points' AND gs.period IN ('q1', 'q2', 'q3', 'q4')))""",
-            (code, *BOX_STATS)).fetchall()
+            (code, *names, *BOX_STATS)).fetchall()
     finally:
         conn.close()
     box, quarters = {}, {}
@@ -520,14 +546,23 @@ class Model:
                 factors[name] = (num / (2 * len(boxed)), den / (2 * len(boxed)))
         return League(points, poss, rating, edge, shares, len(games), factors)
 
+    def _previous_weight(self, games, season):
+        """What an earlier season's game counts, by how many games of `season` are in the team's history."""
+        s = self.settings
+        if s.previous_season_until is None:
+            return s.previous_season_weight
+        played = sum(game[0] == season for game in games)
+        return s.previous_season_weight * max(0.0, 1 - played / s.previous_season_until)
+
     def rating(self, team_id, season, league):
         s = self.settings
+        previous = self._previous_weight(self.history.get(team_id, []), season)
         weight_sum = poss_w = for_w = against_w = 0.0
         this, earlier = 0, 0
         for age, (game_season, poss, scored, allowed) in enumerate(reversed(self.history.get(team_id, []))):
             same = game_season == season
             this, earlier = this + same, earlier + (not same)
-            w = 0.5 ** (age / s.half_life) * (1 if same else s.previous_season_weight)
+            w = 0.5 ** (age / s.half_life) * (1 if same else previous)
             weight_sum += w
             poss_w += w * poss
             for_w += w * scored
@@ -544,9 +579,10 @@ class Model:
         games = self.factor_history.get(team_id)
         if not games or not league.factors:
             return None
+        previous = self._previous_weight(games, season)
         sums = {side: {name: [0.0, 0.0] for name in FACTORS} for side in ("own", "opp")}
         for age, (game_season, own, opp) in enumerate(reversed(games)):
-            w = 0.5 ** (age / s.half_life) * (1 if game_season == season else s.previous_season_weight)
+            w = 0.5 ** (age / s.half_life) * (1 if game_season == season else previous)
             for side, parts in (("own", own), ("opp", opp)):
                 for name, (n, d) in parts.items():
                     sums[side][name][0] += w * n

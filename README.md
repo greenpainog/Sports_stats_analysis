@@ -449,6 +449,9 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
   Expected points = (own attack + the other team's defence - league average) x expected
   possessions, plus the league's home edge. A line's chance comes from the spread of the model's
   own past misses in that league.
+- **Seasons read:** the newest three loaded, for teams and players (`PROJECTION_SEASONS`). Older ones
+  stay out, so the first page stays quick and the server's memory small. Team projections are about this season:
+  last season's weight fades to nothing over a team's first 15 games.
 - **Reasons:** every line lists its projection with an 80% range, both teams' ratings, and the
   **edges** behind it (`analysis/edges.py`): stats where one team's attack meets a defence that
   lets exactly that through, with league ranks and games, e.g. "Aris 3-point % 35.9% (3rd best of

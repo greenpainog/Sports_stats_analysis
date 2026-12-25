@@ -102,7 +102,10 @@ def _method(projection):
         "Ratings from each team's earlier games only: points scored and allowed per 100 possessions, "
         "and possessions per game.",
         f"Recent games count more (a game {s.half_life:g} games back counts half); last season's games count "
-        f"{s.previous_season_weight:.0%} as much; {s.prior_games:g} games of league-average play are mixed in, "
+        f"{s.previous_season_weight:.0%} as much"
+        + (f" at first and fade out over a team's first {s.previous_season_until:g} games of this season"
+           if s.previous_season_until else "") +
+        f"; {s.prior_games:g} games of league-average play are mixed in, "
         "so a few games can't swing it.",
         "Expected points = (own attack + the other team's defence - league average) x expected possessions, "
         f"plus the league's home edge ({projection.league.home_edge:.1f} per 100 possessions here).",
