@@ -40,6 +40,7 @@ LAST_SEASON = {"E": 2023, "U": 2024, "GBL": 2023}
 MISSING_FILE = PROJECT_ROOT / "data" / "raw" / "history_missing.json"
 UPDATE_LOCK = PROJECT_ROOT / "data" / "update.lock"
 LOCK_FRESH_HOURS = 6  # an older lock was left by a run that crashed (as in daily_update)
+MOST_PLAYOFF_ROUNDS = 30  # far more than any season has; only so the search always ends
 QUIET_FROM, QUIET_TO = clock(7, 0), clock(16, 30)
 RETRY_WAITS = (30, 60, 120, 300, 300, 600, 600, 900, 900, 1800, 1800, 1800)  # seconds; about 2.5 hours in all
 
@@ -164,6 +165,22 @@ def _greek_round(downloader, championship, series, playoffs=False):
     return fetch() if saved else downloader.get(fetch)
 
 
+def _numbered_playoff_rounds(downloader, championship):
+    """Playoff rounds of the seasons up to 2022-23: '01', '02', ... The site doesn't
+    list them (no QF1, SF1, ...), so ask for each one until two in a row are empty."""
+    found, empty = [], 0
+    for number in range(1, MOST_PLAYOFF_ROUNDS + 1):
+        code = f"{number:02d}"
+        if "EsakegameView?idgame=" in _greek_round(downloader, championship, code, playoffs=True):
+            found.append(code)
+            empty = 0
+        else:
+            empty += 1
+            if empty == 2:
+                break
+    return found
+
+
 def _greek_game(downloader, idgame):
     path = esake.RAW_DIR / f"game_{idgame}_mode3.html"
     if path.exists() or path.name in downloader.missing:
@@ -184,7 +201,8 @@ def download_greek(downloader):
         rounds = [int(code) for _, code in round_codes(_greek_round(downloader, championship, 1))] or [1]
         pages = [(series, False) for series in rounds]
         second_phase = _greek_round(downloader, championship, "", playoffs=True)
-        series_codes = esake.playoff_series(second_phase)
+        series_codes = (esake.playoff_series(second_phase) if round_codes(second_phase)
+                        else _numbered_playoff_rounds(downloader, championship))
         pages += [(code, True) for code in series_codes]
         left_out = [label for label, code in round_codes(second_phase) if code not in series_codes]
         if left_out:
@@ -195,7 +213,7 @@ def download_greek(downloader):
                 if game["score"] is not None:
                     _greek_game(downloader, game["idgame"])
                     games += 1
-        log.info("Greek league %s done: %s games", season, games)
+        log.info("Greek league %s done: %s games, %s second-phase rounds", season, games, len(series_codes))
 
 
 def _run(name, work, downloader, problems):

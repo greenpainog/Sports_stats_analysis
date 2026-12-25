@@ -53,6 +53,26 @@ def test_old_pages_write_afternoon_hours_as_morning_ones():
     assert esake._start_time("Κυρ 20 Νοε", "12:30", "2011-12") == "2011-11-20T10:30:00Z"
 
 
+def test_a_date_the_site_mistyped_does_not_lose_the_game():
+    html = ('<div class="esake-program-game"><img src="clock.svg"> Τετ 21 00 - 05:00</div>'
+            '<a href="EsakegameView?idgame=41A2379D">101&nbsp;-&nbsp;72</a>')
+    assert esake.list_games(html, "2011-12") == [{"idgame": "41A2379D", "score": (101, 72), "start_passed": False}]
+
+
+def test_unlisted_playoff_rounds_are_tried_one_by_one(monkeypatch):
+    pages = {"01", "02", "04"}  # 03 is empty, 05 and 06 end the search
+    asked = []
+
+    def page(downloader, championship, code, playoffs=False):
+        assert playoffs
+        asked.append(code)
+        return '<a href="/el/action/EsakegameView?idgame=1">' if code in pages else "<html>"
+
+    monkeypatch.setattr(history_download, "_greek_round", page)
+    assert history_download._numbered_playoff_rounds(None, "DC917125") == ["01", "02", "04"]
+    assert asked == ["01", "02", "03", "04", "05", "06"]
+
+
 def test_a_page_with_a_score_but_no_player_lines():
     page = ('clock2.svg"><span>Σαβ 14 Νοε</span> 17:00 <div class="esake-pgame-view-final-score">'
             '<span>ΑΕΚ</span><img src="/dat/esaketeam/00000010/a.png">'

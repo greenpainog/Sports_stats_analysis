@@ -769,7 +769,8 @@ def list_games(html, season):
 
     start_passed is True when the game started more than 3 hours ago (so a
     score is final, not a game in progress). `season` gives the year, since
-    the page shows only day and month.
+    the page shows only day and month. A date that can't be read counts as not
+    passed; the game and its score are still listed.
     """
     games = []
     for block in html.split('<div class="esake-program-game">')[1:]:
@@ -780,9 +781,12 @@ def list_games(html, season):
         when = re.search(r"clock\.svg[^>]*>\s*(\S+ \d{1,2} \S+) - (\d{1,2}:\d{2})", block)
         start_passed = False
         if when:
-            start = datetime.strptime(_start_time(when.group(1), when.group(2), season), "%Y-%m-%dT%H:%M:%SZ")
+            try:
+                start = datetime.strptime(_start_time(when.group(1), when.group(2), season), "%Y-%m-%dT%H:%M:%SZ")
+            except (KeyError, ValueError):  # the site's own typo, e.g. "Τετ 21 00" (2011-12, round 15)
+                start = None
             now = datetime.now(ZoneInfo("UTC")).replace(tzinfo=None)
-            start_passed = (now - start).total_seconds() > 3 * 3600
+            start_passed = start is not None and (now - start).total_seconds() > 3 * 3600
         games.append({"idgame": game_id.group(1),
                       "score": (int(score.group(1)), int(score.group(2))) if score else None,
                       "start_passed": start_passed})
