@@ -32,7 +32,7 @@ def parse_shots(rows):
     """The field-goal rows as dicts with source codes (team, player), not our ids. Pure."""
     shots = []
     for row in rows:
-        kind = FIELD_GOALS.get(row.get("ID_ACTION"))
+        kind = FIELD_GOALS.get(euroleague.shot_action(row))
         if kind is None:
             continue
         value, made = kind

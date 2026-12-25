@@ -34,7 +34,7 @@ export function teamHue(name) {
 
 /** 'Round 9 · PAOK SPORTS ARENA', 'Playoffs · Round 2', ... (empty parts left out). */
 export function cardFooter(game) {
-  const phase = { regular_season: null, play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }[game.phase]
+  const phase = { regular_season: null, second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }[game.phase]
   return [phase, game.round_number ? `Round ${game.round_number}` : null, game.venue].filter(Boolean).join(' · ')
 }
 

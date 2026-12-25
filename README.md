@@ -275,6 +275,10 @@ uvicorn api.main:app --reload     # then open http://127.0.0.1:8000/docs
 python -m pytest
 ```
 
+Older seasons (2007-08 on) are downloaded into `data/raw/` first, without touching the database:
+`python -m ingestion.history_download` (stop it any time and run it again to carry on; `--status` says
+how far it is). It waits between 07:00 and 16:30 and while the daily update runs.
+
 ## Web app (GreenStats)
 
 A Vue app in `frontend/`: ask a question, get the answer sentence on top and the game-by-game

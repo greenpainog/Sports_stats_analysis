@@ -1,0 +1,157 @@
+"""Older seasons: their formats in the loaders, and the downloader's rules. No network, no real data."""
+import json
+from datetime import date, datetime
+
+import pytest
+import requests
+
+import database.db as db
+from database.repositories import save_game_bundle
+from database.schema import create_tables
+from ingestion import esake, euroleague, history_download
+from ingestion.history_download import Downloader, Missing, Refused, european_seasons, greek_seasons, seconds_to_wait
+from ingestion.play_by_play import parse_events
+from ingestion.shots import parse_shots
+
+
+# --- Euroleague and EuroCup ---
+
+def _phase(code, group):
+    return euroleague._phase({"phaseType": {"code": code}, "group": {"rawName": group}}, "a game")
+
+
+def test_second_group_stages_and_the_2007_knockout_rounds():
+    assert _phase("TS", "E") == "second_round"
+    assert _phase("L32", "G") == _phase("L16", "I") == "second_round"
+    assert _phase("L32", "Eliminatory A") == _phase("L16", "Eliminatory VIII") == "playoffs"
+    assert _phase("8F", "Eliminatory H") == "playoffs"
+
+
+def test_old_shot_codes_read_as_todays():
+    def shot(action):
+        return {"ID_ACTION": action, "TEAM": "AAA", "ID_PLAYER": "P1", "COORD_X": 0, "COORD_Y": 0, "POINTS": 0}
+    rows = [shot(a) for a in ("LAYUPMD", "DUNK", "2FGM", "LAYUPATT", "2FGAB", "3FGAB", "FTM")]
+    box = {"FieldGoalsMade2": 3, "FieldGoalsAttempted2": 5, "FieldGoalsMade3": 0, "FieldGoalsAttempted3": 1, "FreeThrowsMade": 1}
+    assert euroleague.check_shots_match_box(rows, "AAA", box)[1] == 0
+    assert euroleague.shot_totals(rows)["paint_points"] == 6
+    assert [(s["value"], s["made"]) for s in parse_shots(rows)] == [(2, 1), (2, 1), (2, 1), (2, 0), (2, 0), (3, 0)]
+    events = parse_events({"FirstQuarter": [{"PLAYTYPE": "LAYUPMD ", "NUMBEROFPLAY": 1, "MARKERTIME": "09:30"}]})
+    assert events[0]["play_type"] == "2FGM"
+
+
+# --- Greek league ---
+
+@pytest.mark.parametrize("season, link", [
+    ("2025-26", "1052912363"), ("2023-24", "F45471499"), ("2022-23", "494448091"), ("2021-22", "1842586009"),
+    ("2020-21", "67085228"), ("2018-19", "1490819379"), ("2014-15", "F40569720"), ("2007-08", "00000006")])
+def test_championship_ids_in_player_links(season, link):
+    assert esake._page_championship(f'<a href="?idplayer=X&idchampionship={link}">') == esake.CHAMPIONSHIPS[season]
+
+
+def test_old_pages_write_afternoon_hours_as_morning_ones():
+    assert esake._start_time("Κυρ 20 Νοε", "07:00", "2011-12") == "2011-11-20T17:00:00Z"
+    assert esake._start_time("Κυρ 20 Νοε", "12:30", "2011-12") == "2011-11-20T10:30:00Z"
+
+
+def test_a_page_with_a_score_but_no_player_lines():
+    page = ('clock2.svg"><span>Σαβ 14 Νοε</span> 17:00 <div class="esake-pgame-view-final-score">'
+            '<span>ΑΕΚ</span><img src="/dat/esaketeam/00000010/a.png">'
+            '<span>80&nbsp;<span>vs</span>&nbsp;72</span>'
+            '<img src="/dat/resize/esaketeam/00000008/b.png"><span>ΚΑΒΑΛΑ</span></div></div></div><table></table>')
+    with pytest.raises(esake.NoBoxScore):
+        esake.parse_game_page(page, "X", "2015-16")
+
+
+# --- Names ---
+
+def _save(game_id, start, name, player):
+    save_game_bundle({
+        "source": "euroleague", "source_game_id": game_id, "competition": {"name": "EuroLeague", "source_competition_id": "E"},
+        "season": "x", "start_time": start, "status": "finished", "home_score": 1, "away_score": 0,
+        "home_team": {"name": name, "source_team_id": "IST", "aliases": []},
+        "away_team": {"name": "Other", "source_team_id": "OTH", "aliases": []},
+        "appearances": [{"team": "home", "player": {"name": player, "source_player_id": "P1"}}], "stats": []})
+
+
+def test_an_older_game_never_renames_a_club_or_a_player(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "t.db"))
+    create_tables()
+    _save("new", "2026-10-01T18:00:00Z", "Anadolu Efes Istanbul", "Shane Larkin")
+    _save("old", "2007-10-01T18:00:00Z", "Efes Pilsen", "Larkin Shane")
+    conn = db.get_connection()
+    try:
+        names = [conn.execute(f"SELECT name FROM {table} ORDER BY id").fetchone()[0] for table in ("teams", "players")]
+        aliases = {row[0] for row in conn.execute("SELECT alias FROM team_aliases")}
+    finally:
+        conn.close()
+    assert names == ["Anadolu Efes Istanbul", "Shane Larkin"]
+    assert "Efes Pilsen" in aliases  # still found by its old name
+    _save("newer", "2026-11-01T18:00:00Z", "Efes New Sponsor", "Shane Larkin")
+    conn = db.get_connection()
+    try:
+        assert conn.execute("SELECT name FROM teams ORDER BY id").fetchone()[0] == "Efes New Sponsor"
+    finally:
+        conn.close()
+
+
+# --- Downloader ---
+
+def test_when_it_waits():
+    morning, evening = datetime(2026, 12, 28, 10), datetime(2026, 12, 28, 16, 30)
+    assert seconds_to_wait(morning) and not seconds_to_wait(evening)
+    assert not seconds_to_wait(morning, no_quiet_until=date(2026, 12, 28))
+    assert seconds_to_wait(morning, no_quiet_until=date(2026, 12, 27))
+    assert seconds_to_wait(evening, lock_age_hours=0.1)  # the daily update is running
+    assert not seconds_to_wait(evening, lock_age_hours=9)  # left by a run that crashed
+
+
+def test_seasons():
+    assert european_seasons()[:3] == [("U", 2024), ("E", 2023), ("U", 2023)]
+    assert european_seasons()[-1] == ("U", 2007)
+    assert greek_seasons()[0] == "2023-24" and greek_seasons()[-1] == "2007-08"
+    assert all(season in esake.CHAMPIONSHIPS for season in greek_seasons())
+
+
+@pytest.fixture
+def downloader(tmp_path, monkeypatch):
+    monkeypatch.setattr(history_download, "MISSING_FILE", tmp_path / "missing.json")
+    monkeypatch.setattr(history_download, "UPDATE_LOCK", tmp_path / "update.lock")
+    waits = []
+    made = Downloader(date.max, sleep=waits.append)
+    made.waits = waits
+    return made
+
+
+def _answers(*answers):
+    left = list(answers)
+
+    def fetch():
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return fetch
+
+
+def _http(status):
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(response=response)
+
+
+def test_a_dropped_connection_is_tried_again(downloader):
+    assert downloader.get(_answers(requests.ConnectionError(), _http(503), _http(429), "page")) == "page"
+    assert downloader.waits == list(history_download.RETRY_WAITS[:3])
+
+
+def test_a_refusal_stops_at_once_and_an_empty_answer_is_missing(downloader):
+    with pytest.raises(Refused):
+        downloader.get(_answers(_http(403)))
+    with pytest.raises(Refused):
+        downloader.get(_answers(*[requests.ConnectionError()] * 20))
+    empty = json.JSONDecodeError("Expecting value", "", 0)
+    with pytest.raises(Missing):
+        downloader.get(_answers(empty, empty))
+    assert downloader.get(_answers(empty, "page")) == "page"
+    downloader.note_missing("header_E2007_1.json", "empty answer")
+    assert Downloader().missing == {"header_E2007_1.json": "empty answer"}

@@ -79,7 +79,13 @@ TEAMS = {
     "F7D46144": ("Lavrio", ["Lavrio DHI", "Lavrio Megabolt"], None),
 }
 # esake championship id per season, from the results page's season list.
-CHAMPIONSHIPS = {"2026-27": "184645B9", "2025-26": "44B80BEB", "2024-25": "4820C134"}
+CHAMPIONSHIPS = {
+    "2026-27": "184645B9", "2025-26": "44B80BEB", "2024-25": "4820C134", "2023-24": "C1AF5EF5",
+    "2022-23": "DC917125", "2021-22": "8C367D67", "2020-21": "03FFA3AC", "2019-20": "49EEB365",
+    "2018-19": "A12E05CD", "2017-18": "42C43378", "2016-17": "44323D2A", "2015-16": "38100B0B",
+    "2014-15": "3E05D578", "2013-14": "46F7BA21", "2012-13": "00000001", "2011-12": "00000002",
+    "2010-11": "00000003", "2009-10": "00000004", "2008-09": "00000005", "2007-08": "00000006",
+}
 # esake player id -> Euroleague player id, for the same person spelled
 # differently (reviewed by hand after the first 2026-27 load). Not linked on
 # purpose: Zeb Jackson (not Edwin Jackson), Jordan Floyd (not Jordan Loyd).
@@ -426,6 +432,8 @@ def _start_time(date_text, clock, season):
     first_year = int(season[:4])
     year = first_year if month >= 7 else first_year + 1  # a season runs from autumn to the next summer
     hour, minute = (int(x) for x in clock.split(":"))
+    if hour < 10:  # pages up to about 2011-12 write 5 in the afternoon as 05:00; no game starts that early
+        hour += 12
     local = datetime(year, month, int(day), hour, minute, tzinfo=ATHENS)
     return local.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -433,13 +441,40 @@ def _start_time(date_text, clock, season):
 def _page_championship(html):
     """The championship id (hex, as in CHAMPIONSHIPS) of a game page, or None.
 
-    Player links carry it in decimal minus 100,000,000 (checked on all three
-    seasons: 1052912363 = 0x44B80BEB - 10**8 for 2025-26).
+    Player links carry it as _link_championship() writes it (checked on every
+    season from 2007-08 on that has player links).
     """
-    found = set(re.findall(r"idchampionship=(\d+)", html))
+    found = set(re.findall(r"idchampionship=(\w+)", html))
     if len(found) > 1:
         raise ValueError(f"Page mixes championships {sorted(found)}.")
-    return f"{int(found.pop()) + 10**8:08X}" if found else None
+    if not found:
+        return None
+    link = found.pop()
+    return next((c for c in CHAMPIONSHIPS.values() if _link_championship(c) == link), link)
+
+
+def _link_championship(championship):
+    """How a player link writes a championship id.
+
+    The first ones as they are ('00000006'). The others as a number: the id as a signed 32-bit
+    integer without its sign, minus 100,000,000 when it is larger than that
+    ('44B80BEB' -> 1052912363, 'DC917125' -> 494448091, '03FFA3AC' -> 67085228). A nine-digit
+    number starting with 9 has an F there instead ('C1AF5EF5' -> F45471499; seen on two seasons).
+    """
+    number = int(championship, 16)
+    if number < 1000:
+        return championship
+    if number >= 2**31:
+        number = 2**32 - number
+    text = str(number - 10**8 if number > 10**8 else number)
+    return "F" + text[1:] if len(text) == 9 and text[0] == "9" else text
+
+
+TEAM_LOGO = r"/dat/(?:resize/)?esaketeam/(\w+)/"  # a club's logo path holds its id (old clubs: a resized copy)
+
+
+class NoBoxScore(ValueError):
+    """The page has the teams and the score but no player lines (some games of older seasons)."""
 
 
 def parse_game_page(html, idgame, season):
@@ -457,7 +492,7 @@ def parse_game_page(html, idgame, season):
         raise ValueError(f"Game {idgame}: page header not found (not played yet, or the layout changed).")
     block = score_block.group(1)
     names = [" ".join(n.split()) for n in re.findall(r"<span>([^<&]+)</span>", block) if n.strip() != "vs"]
-    team_ids = re.findall(r"/dat/esaketeam/(\w+)/", block)
+    team_ids = re.findall(TEAM_LOGO, block)
     score = re.search(r"<span>(\d+)&nbsp;<span>vs</span>&nbsp;(\d+)</span>", block)
     if len(names) != 2 or len(team_ids) != 2 or not score:
         raise ValueError(f"Game {idgame}: couldn't read teams and score from the header.")
@@ -467,6 +502,8 @@ def parse_game_page(html, idgame, season):
     quarters = [(_number(_text(r[0])), _number(_text(r[2]))) for r in parser.tables[0]
                 if len(r) == 3 and re.fullmatch(r"(Q\d|OT\d?)", _text(r[1]).translate(LOOKALIKES))]
     boxes = [t for t in parser.tables if len(t) > 2 and _text(t[1][0]) == "ΠΑΙΚΤΗΣ"]
+    if not any(re.search(r"idplayer=\w", cell["href"] or "") for t in boxes for row in t for cell in row):
+        raise NoBoxScore(f"Game {idgame}: the page has no player lines.")
     if len(boxes) != 2:
         raise ValueError(f"Game {idgame}: expected 2 box score tables, found {len(boxes)}.")
     # Each table follows "ΑΝΑΛΥΤΙΚΑ ΣΤΑΤΙΣΤΙΚΑ <team>"; check the order matches the header.
@@ -500,6 +537,8 @@ def check_game(game):
         if side.totals.values["points"] != score:
             problems.append(f"{side.name}: totals {side.totals.values['points']} points, header {score}")
         for stat in _SUMMED + ("fg2", "fg3", "ft"):
+            if side.totals.values[stat] is None:
+                continue  # older pages leave some columns empty (blocks against)
             lines = side.players + ([side.team_row] if side.team_row else [])
             if stat in ("fg2", "fg3", "ft"):
                 got = tuple(sum((line.values[stat] or (0, 0))[i] for line in lines) for i in (0, 1))
@@ -685,6 +724,12 @@ def _keep_known_spellings(conn, bundle):
 PLAYOFFS = "00000002"  # esake's "Β Φάση" (second phase): quarterfinals, semifinals, finals
 
 
+def round_path(championship, series, playoffs=False):
+    """Where a round's (or, with playoffs=True, a playoff series') page is saved."""
+    return RAW_DIR / (f"results_{championship}_B{series}.html" if playoffs
+                      else f"results_{championship}_r{series:02d}.html")
+
+
 def _round_page(championship, series, download=True, playoffs=False, max_age_hours=None):
     """A round's game list, saved as results_<championship>_r<NN>.html.
 
@@ -696,10 +741,7 @@ def _round_page(championship, series, download=True, playoffs=False, max_age_hou
     that (ingestion/fixtures.py uses it to catch moved games in the coming week).
     """
     global _last_request_time
-    if playoffs:
-        path = RAW_DIR / f"results_{championship}_B{series}.html"
-    else:
-        path = RAW_DIR / f"results_{championship}_r{series:02d}.html"
+    path = round_path(championship, series, playoffs)
     season = next(s for s, c in CHAMPIONSHIPS.items() if c == championship)
     stale = path.exists() and (
         any(g["start_passed"] and g["score"] is None for g in list_games(path.read_text(encoding="utf-8"), season))
@@ -758,7 +800,7 @@ def program_games(html, season):
     games = []
     for block in html.split('<div class="esake-program-game">')[1:]:
         game_id = re.search(r"EsakegameView\?idgame=(\w+)", block)
-        team_ids = re.findall(r"/dat/esaketeam/(\w+)/", block)
+        team_ids = re.findall(TEAM_LOGO, block)
         if not game_id or len(team_ids) < 2:
             continue
         round_match = re.search(r"<h5>(\d+)η Αγωνιστική</h5>", block)

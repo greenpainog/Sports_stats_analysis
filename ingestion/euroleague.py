@@ -18,7 +18,7 @@ import requests
 
 from database.db import get_connection
 from database.repositories import save_game_bundle
-from ingestion.play_by_play import POSSESSION_WEIGHTS, build_stints, compare_with_box, parse_events
+from ingestion.play_by_play import POSSESSION_WEIGHTS, SHOT_CODES, build_stints, compare_with_box, parse_events
 
 SOURCE = "euroleague"
 BASE_URL = "https://live.euroleague.net/api"
@@ -80,6 +80,11 @@ PHASES = {
     "4F": "playoffs",
     "2F": "playoffs",
     "Final": "playoffs",
+    # A second round of groups, between the regular season and the playoffs: the Top 16
+    # (Euroleague to 2015-16, EuroCup to 2020-21) and the EuroCup's Last 16 / Last 32 groups.
+    "TS": "second_round",
+    "L16": "second_round",
+    "L32": "second_round",
 }
 
 # Source column -> our stat_name. Makes and attempts stay separate so that
@@ -286,6 +291,9 @@ def _phase(schedule_game, label):
     if code not in PHASES:
         # Fail loudly so a new phase (e.g. a format change) gets a proper name.
         raise ValueError(f"Unknown phase code {code!r} for {label}.")
+    # In 2007-08 the EuroCup's Last 32 and Last 16 were knockout ties ("Eliminatory A"), not groups.
+    if PHASES[code] == "second_round" and "eliminatory" in ((schedule_game.get("group") or {}).get("rawName") or "").lower():
+        return "playoffs"
     return PHASES[code]
 
 
@@ -351,11 +359,17 @@ def in_paint(x, y):
     return abs(x) <= PAINT_HALF_WIDTH and PAINT_BACK <= y <= PAINT_FRONT
 
 
+def shot_action(row):
+    """A shot-list row's action in today's codes (older seasons also say LAYUPMD, DUNK, 2FGAB...)."""
+    action = _clean(row.get("ID_ACTION"))
+    return SHOT_CODES.get(action, action)
+
+
 def shot_totals(rows):
     """{SHOT_STATS name: value} for a list of shot-list rows (one team's or one player's)."""
     totals = dict.fromkeys(SHOT_STATS, 0)
     for row in rows:
-        action, points = row["ID_ACTION"], row.get("POINTS") or 0
+        action, points = shot_action(row), row.get("POINTS") or 0
         if action in _FIELD_GOALS:
             value, made = _FIELD_GOALS[action]
             # Only 2-point shots can be in the paint; a three never is.
@@ -384,7 +398,7 @@ def check_shots_match_box(rows, team_code, team_total):
     allowed and reported.
     """
     mine = [r for r in rows if _clean(r["TEAM"]) == team_code]
-    count = {a: sum(r["ID_ACTION"] == a for r in mine) for a in ("2FGM", "2FGA", "3FGM", "3FGA", "FTM")}
+    count = {a: sum(shot_action(r) == a for r in mine) for a in ("2FGM", "2FGA", "3FGM", "3FGA", "FTM")}
     makes = (count["2FGM"], count["3FGM"], count["FTM"])
     want = (team_total["FieldGoalsMade2"], team_total["FieldGoalsMade3"], team_total["FreeThrowsMade"])
     if makes != want:

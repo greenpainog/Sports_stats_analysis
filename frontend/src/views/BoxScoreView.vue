@@ -59,7 +59,7 @@ const columns = computed(() => (box.value ? boxColumns(box.value) : []))
 const teamGroups = computed(() => (box.value ? teamStatGroups(box.value) : []))
 const day = computed(() => (box.value ? dayKey(new Date(box.value.start_time)) : null))
 
-const PHASES = { regular_season: null, play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
+const PHASES = { regular_season: null, second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
 const subtitle = computed(() => {
   const b = box.value
   if (!b) return ''

@@ -10,7 +10,8 @@ from database.db import get_connection
 # Columns added to `games` after the table was first created. CREATE TABLE IF
 # NOT EXISTS never changes an existing table, so older databases get these
 # through ALTER TABLE in create_tables().
-#   phase: 'regular_season', 'play_in', 'playoffs' or 'final_four'
+#   phase: 'regular_season', 'second_round' (Top 16 and other second group stages),
+#     'play_in', 'playoffs' or 'final_four'
 #   is_neutral_venue: 1 when neither team is at home (e.g. Final Four)
 #   group_name: the regular-season group for standings ('A', 'B', ... in the
 #     EuroCup; 'Regular Season' in the Euroleague; NULL for the Greek league)

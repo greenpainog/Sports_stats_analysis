@@ -31,7 +31,7 @@ COMPETITION_DESCRIPTION = (
     "A player or club in several leagues is one subject; this picks the games."
 )
 SeasonName = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}$")]
-Phase = Literal["regular_season", "play_in", "playoffs", "final_four"]
+Phase = Literal["regular_season", "second_round", "play_in", "playoffs", "final_four"]
 
 
 class PlayerThreshold(BaseModel):

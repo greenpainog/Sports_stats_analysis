@@ -2,11 +2,25 @@ from database.aliases import normalize_name, save_aliases
 from database.db import get_connection
 
 
-def _find_or_create_named_row(cursor, table, name, source, source_id, extra=None):
+def _has_later_game(cursor, table, row_id, start_time):
+    """True when this team or player already has a saved game after start_time."""
+    if start_time is None:
+        return False
+    if table == "teams":
+        return cursor.execute("SELECT 1 FROM games WHERE (home_team_id = ? OR away_team_id = ?) AND start_time > ? LIMIT 1",
+                              (row_id, row_id, start_time)).fetchone() is not None
+    return cursor.execute("""SELECT 1 FROM game_appearances a JOIN games g ON g.id = a.game_id
+                             WHERE a.player_id = ? AND g.start_time > ? LIMIT 1""",
+                          (row_id, start_time)).fetchone() is not None
+
+
+def _find_or_create_named_row(cursor, table, name, source, source_id, extra=None, start_time=None):
     """Return a row ID, using the source's own ID when it is available.
 
     A source ID listed in source_links belongs to an existing row from another
-    source (the same player in two leagues); that row keeps its name.
+    source (the same player in two leagues); that row keeps its name. A known
+    row takes the name in its latest game: loading an older game (start_time)
+    never turns "Anadolu Efes Istanbul" back into "Efes Pilsen".
     """
     extra = extra or {}
     if source_id is not None:
@@ -33,11 +47,13 @@ def _find_or_create_named_row(cursor, table, name, source, source_id, extra=None
     row = cursor.fetchone()
     if row:
         row_id = row[0]
-        assignments = ["name = ?"]
-        values = [name]
-        for column, value in extra.items():
-            assignments.append(f"{column} = ?")
-            values.append(value)
+        new_values = dict(extra)
+        if not _has_later_game(cursor, table, row_id, start_time):
+            new_values["name"] = name
+        if not new_values:
+            return row_id
+        assignments = [f"{column} = ?" for column in new_values]
+        values = list(new_values.values())
         values.append(row_id)
         cursor.execute(
             f"UPDATE {table} SET {', '.join(assignments)} WHERE id = ?",
@@ -167,11 +183,11 @@ def save_game_bundle(game_data):
 
         home_team_id = _find_or_create_named_row(
             cursor, "teams", home["name"], source,
-            home.get("source_team_id"), {"country": home.get("country")},
+            home.get("source_team_id"), {"country": home.get("country")}, game_data["start_time"],
         )
         away_team_id = _find_or_create_named_row(
             cursor, "teams", away["name"], source,
-            away.get("source_team_id"), {"country": away.get("country")},
+            away.get("source_team_id"), {"country": away.get("country")}, game_data["start_time"],
         )
         for team, team_id in ((home, home_team_id), (away, away_team_id)):
             save_aliases(cursor, "team", team_id, [team["name"], *team.get("aliases", [])])
@@ -186,6 +202,7 @@ def save_game_bundle(game_data):
                 player_id = _find_or_create_named_row(
                     cursor, "players", player["name"], source,
                     player.get("source_player_id"), {"country": player.get("country")},
+                    game_data["start_time"],
                 )
                 save_aliases(cursor, "player", player_id, [player["name"]], expand=True)
                 save_aliases(cursor, "player", player_id, player.get("aliases", []))

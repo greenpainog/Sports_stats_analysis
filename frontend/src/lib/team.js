@@ -10,7 +10,7 @@ const WHEN = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric'
 const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
 
 export const PHASE_NAMES = {
-  regular_season: 'Regular season', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four',
+  regular_season: 'Regular season', second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four',
 }
 const PERCENT = new Set(['fg_pct', 'fg2_pct', 'fg3_pct', 'ft_pct', 'efg_pct', 'ts_pct', 'tov_pct', 'oreb_pct', 'dreb_pct',
   'fg3a_rate', 'ast_pct', 'stl_pct', 'blk_pct', 'forced_tov_pct', 'pts_from_paint_pct'])

@@ -11,6 +11,10 @@ Everything here is pure (no database, no network) so it can be tested on
 small hand-written games; ingestion/euroleague.py does the saving.
 """
 
+# Until about 2016 the source split 2-pointers into layups, dunks and the rest, and marked blocked
+# attempts. They are the same shots as today's four codes, so they are read as those.
+SHOT_CODES = {"LAYUPMD": "2FGM", "DUNK": "2FGM", "LAYUPATT": "2FGA", "2FGAB": "2FGA", "3FGAB": "3FGA"}
+
 QUARTER_KEYS = ["FirstQuarter", "SecondQuarter", "ThirdQuarter", "ForthQuarter"]
 OVERTIME_KEY = "ExtraTime"
 QUARTER_SECONDS = 600
@@ -93,6 +97,7 @@ def parse_events(data, player_code=_text):
     for number, rows in blocks + [(None, overtime)]:
         for row in rows:
             play_type = row["PLAYTYPE"].strip()
+            play_type = SHOT_CODES.get(play_type, play_type)
             if number is None:
                 if ended and play_type != "EG":
                     period, ended = period + 1, False
