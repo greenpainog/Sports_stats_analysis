@@ -705,6 +705,9 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
   - The data itself isn't redistributed: only the few example answers above.
 - **Greek league (Stoiximan GBL):** esake.gr game pages. Their terms allow personal use only, so
   the Greek data stays local and isn't shown in this README.
+- **NBA (on your PC only, not on any page yet):** [SportsDataverse](https://github.com/sportsdataverse/sportsdataverse-data)'s
+  open files. Data: SportsDataverse (sportsdataverse.org), CC BY 4.0. That licence covers their own work;
+  the data starts with ESPN, whose terms apply separately, so it stays local.
 - **Being polite to both sources:** every page is fetched once and saved under `data/raw/`
   (git-ignored), with at least one second between requests.
 

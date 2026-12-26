@@ -595,6 +595,26 @@ back.
   only while it lists a game that should have finished but has no score; a game counts as
   finished 3 hours after its start.
 
+- **NBA:** SportsDataverse's files on GitHub (`python -m ingestion.nba`; rebuilt about daily, saved under
+  `data/raw/nba/`). A season's schedule, team and player box scores and player bios are one file each; this
+  season's are downloaded again when they are 20 hours old, a finished season's once. Their DATA-USE.md
+  (read 2026-12-26) licenses their own work as CC BY 4.0, with credit, and says the providers' terms (ESPN,
+  the NBA) apply separately to the data, so the NBA stays on this PC until that is decided.
+  - It goes into **a database of its own, `data/nba.db`**, with the same tables: the daily job puts the main
+    database online, and NBA players mustn't appear in European rankings or name searches. The loader refuses
+    the main file. Nothing reads `nba.db` yet, and no scheduled job loads it.
+  - The default is this season and the two before. A run saves the new games, and again those of the last
+    3 days, whose box scores may have been corrected; `--reload` saves all of them again.
+  - Stats have our names. A team's minutes are 240 (+25 per overtime) and player minutes come rounded to whole
+    ones. There is no PIR, fouls received or blocks against; `efficiency` is the NBA's own sum. Turnovers of a
+    team include its team turnovers, as in Europe.
+  - Phases: `regular_season`, `play_in`, `playoffs` and `cup_final` (the NBA Cup final, which counts for no
+    team's record). All-Star games are left out.
+  - Checked on 2026-12-26 against the NBA's own totals (SportsDataverse's `nba_stats_*` files) for 2024-25 and
+    2025-26: all 60 team records match, and so do the season totals of over 1,100 players but five.
+  - Known gap: Lachlan Olbrich (Chicago) has no name or stats in the source for 22 games of 2025-26 (28 points),
+    so his totals are too low. The loader lists the games; Kelly Olynyk and Tony Bradley lack one game each.
+
 **Daily update.** `python -m ingestion.daily_update` loads the current season's new games from all three
 leagues (Euroleague, EuroCup, Greek league) in one run: it takes a lock (`data/update.lock`, so two runs never overlap), backs up the
 database to `data/backups/` (last 7 kept), downloads the Euroleague game list again if the saved
