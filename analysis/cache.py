@@ -11,12 +11,16 @@ import database.db as db
 
 
 def database_version():
-    """Changes whenever the database file is replaced or written."""
+    """Changes whenever a database file (the main one or the NBA's) is replaced or written."""
+    return _file_version(db.DATABASE_FILE), _file_version(db.NBA_DATABASE_FILE)
+
+
+def _file_version(path):
     try:
-        stat = os.stat(db.DATABASE_FILE)
+        stat = os.stat(path)
     except OSError:
-        return (db.DATABASE_FILE, None, None)
-    return (db.DATABASE_FILE, stat.st_mtime_ns, stat.st_size)
+        return (path, None, None)
+    return (path, stat.st_mtime_ns, stat.st_size)
 
 
 class Cache:

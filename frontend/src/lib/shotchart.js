@@ -43,10 +43,10 @@ export function lineFor(game, wanted) {
   return line
 }
 
-/** The popup's stat boxes. PIR and +/- exist for the whole game only (the box score has them). */
-export function lineCells(line, wanted) {
+/** The popup's stat boxes. PIR (the NBA: EFF) and +/- exist for the whole game only (the box score has them). */
+export function lineCells(line, wanted, competition) {
   const cells = [
-    { label: 'MIN', value: line.minutes === null ? '–' : line.minutes ? minutesText(line.minutes) : '0:00' },
+    { label: 'MIN', value: line.minutes === null ? '–' : line.minutes ? minutesText(line.minutes, competition) : competition === 'nba' ? '0' : '0:00' },
     { label: 'PTS', value: formatNumber(line.points ?? 0), strong: true },
     { label: 'REB', value: formatNumber(line.total_rebounds ?? 0) },
     { label: 'AST', value: formatNumber(line.assists ?? 0) },
@@ -60,6 +60,7 @@ export function lineCells(line, wanted) {
   if (wanted === 'all') {
     if (line.plus_minus != null) cells.push({ label: '+/-', value: `${line.plus_minus > 0 ? '+' : ''}${formatNumber(line.plus_minus)}` })
     if (line.pir != null) cells.push({ label: 'PIR', value: formatNumber(line.pir) })
+    if (line.efficiency != null) cells.push({ label: 'EFF', value: formatNumber(line.efficiency) })
   }
   return cells
 }

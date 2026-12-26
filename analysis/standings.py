@@ -108,7 +108,8 @@ def _games(conn, code, season):
                   COALESCE((SELECT o.stat_value FROM game_stats o WHERE o.game_id = g.id AND o.team_id = g.home_team_id
                             AND o.entity_type = 'team' AND o.period = 'ot' AND o.stat_name = 'points'), 0),
                   COALESCE((SELECT o.stat_value FROM game_stats o WHERE o.game_id = g.id AND o.team_id = g.away_team_id
-                            AND o.entity_type = 'team' AND o.period = 'ot' AND o.stat_name = 'points'), 0)
+                            AND o.entity_type = 'team' AND o.period = 'ot' AND o.stat_name = 'points'), 0),
+                  g.is_neutral_venue
            FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
            JOIN teams ht ON ht.id = g.home_team_id JOIN teams at ON at.id = g.away_team_id
            WHERE c.source_competition_id = ? AND s.name = ? AND g.phase = 'regular_season'
@@ -117,8 +118,9 @@ def _games(conn, code, season):
     return season, rows
 
 
-def _record(row, won, scored, allowed, home):
-    """Add one game; scored/allowed are regulation points (overtime left out)."""
+def _record(row, won, scored, allowed, side):
+    """Add one game; scored/allowed are regulation points (overtime left out; not in the NBA).
+    side: 'home', 'away' or None (neither record)."""
     row.played += 1
     row.points_for += scored
     row.points_against += allowed
@@ -127,7 +129,8 @@ def _record(row, won, scored, allowed, home):
         row.wins += 1
     else:
         row.losses += 1
-    side = "home" if home else "away"
+    if side is None:
+        return
     setattr(row, f"{side}_{'wins' if won else 'losses'}", getattr(row, f"{side}_{'wins' if won else 'losses'}") + 1)
 
 
@@ -194,14 +197,18 @@ def standings(competition, season=None):
         return None
     points_per = POINTS_PER.get(competition)
     by_group = {}  # group -> ({team id: TeamRow}, [(home, away, home pts, away pts)])
-    for group, home_id, home, away_id, away, home_score, away_score, home_ot, away_ot in games:
+    for group, home_id, home, away_id, away, home_score, away_score, home_ot, away_ot, neutral in games:
         rows, results = by_group.setdefault(group, ({}, []))
         home_row = rows.setdefault(home_id, TeamRow(home_id, home))
         away_row = rows.setdefault(away_id, TeamRow(away_id, away))
         home_won = home_score > away_score
         home_points, away_points = int(home_score - home_ot), int(away_score - away_ot)
-        _record(home_row, home_won, home_points, away_points, home=True)
-        _record(away_row, not home_won, away_points, home_points, home=False)
+        sides = "home", "away"
+        if competition == db.NBA:  # overtime points count, and a neutral floor is neither home nor away
+            home_points, away_points = int(home_score), int(away_score)
+            sides = (None, None) if neutral else sides
+        _record(home_row, home_won, home_points, away_points, sides[0])
+        _record(away_row, not home_won, away_points, home_points, sides[1])
         results.append((home_id, away_id, home_won, home_points, away_points))
     for rows, _ in by_group.values():
         for row in rows.values():

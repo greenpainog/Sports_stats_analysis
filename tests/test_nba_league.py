@@ -3,11 +3,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 import database.db as db
+from analysis.boxscore import game_advanced
 from analysis.images import pictures
 from analysis.nba import Conferences
+from analysis.players import player_page
 from analysis.schedule import games_between, season_games, season_names
 from analysis.stat_query import QueryError
 from analysis.standings import TeamRow, standings
+from analysis.teams import team_page
 from api.main import app
 from database.repositories import save_game_bundle
 from database.schema import create_tables
@@ -28,7 +31,9 @@ def _game(number, home, away, score, phase="regular_season", day=None):
         "away_team": {"name": NAMES[away], "source_team_id": away},
         "home_score": score[0], "away_score": score[1],
         "stats": [{"entity_type": "player", "team": "home", "player": {"name": f"Star {home}", "source_player_id": home},
-                   "stat_name": name, "stat_value": value + number} for name, value in STATS.items()],
+                   "stat_name": name, "stat_value": value + number} for name, value in STATS.items()] + [
+                      {"entity_type": "team", "team": side, "stat_name": "points", "stat_value": points}
+                      for side, points in zip(("home", "away"), score)],
     }
 
 
@@ -59,6 +64,17 @@ def test_a_table_per_conference_without_the_cup_final(league):
     assert (boston.wins, boston.losses, boston.conference_wins, boston.conference_losses) == (2, 1, 2, 1)
     assert (new_york.wins, new_york.losses, new_york.conference_wins, new_york.conference_losses) == (2, 1, 1, 1)
     assert (boston.games_behind, miami.games_behind) == (0, 0.5)
+
+
+def test_overtime_points_count_and_a_neutral_floor_is_not_home(league):
+    with db.get_connection("nba") as conn:  # Boston 100-90 New York: after overtime, on a neutral floor
+        conn.execute("UPDATE games SET is_neutral_venue = 1 WHERE source_game_id = '1'")
+        conn.executemany(
+            """INSERT INTO game_stats (game_id, entity_type, team_id, stat_name, stat_value, period)
+               SELECT id, 'team', home_team_id, 'points', ?, ? FROM games WHERE source_game_id = '1'""",
+            [(88, "q1"), (12, "ot")])
+    boston = standings("nba").groups[0].teams[0]
+    assert (boston.wins, boston.home_wins, boston.points_for) == (2, 1, 299)
 
 
 def test_the_endpoints_read_the_nba_file(league):
@@ -97,6 +113,71 @@ def test_without_the_file_there_is_no_nba():
     client = TestClient(app)
     assert client.get("/session").json()["nba"] is False
     assert client.get("/standings", params={"competition": "nba"}).status_code == 400
+
+
+# --- Team, player and box score pages ----------------------------------------------------------------
+def _ids(table):
+    with db.get_connection("nba") as conn:
+        return {name: i for i, name in conn.execute(f"SELECT id, name FROM {table}")}
+
+
+def test_a_team_page_counts_the_regular_season(league):
+    boston = _ids("teams")["Boston Celtics"]
+    page = TestClient(app).get(f"/teams/{boston}").json()
+    assert (page["competition"], page["season"], page["standings"]["name"]) == ("nba", "2026-27", "East")
+    assert page["record"] == {"wins": 2, "losses": 1, "home_wins": 2, "home_losses": 0, "away_wins": 0, "away_losses": 1}
+    # The Cup final is in the games, but leaves the record and the averages alone.
+    assert [(g["phase"], g["wins"], g["losses"]) for g in page["games"]] == [
+        ("regular_season", 1, 0), ("regular_season", 1, 1), ("regular_season", 2, 1), ("cup_final", 2, 1)]
+    assert [(s["value"], s["rank"], s["opponent"]) for s in page["stats"] if s["stat"] == "points"] == [(99.7, 1, 93.3)]
+    star = page["players"][0]["averages"]
+    assert star["games"] == 2 and star["per_game"]["efficiency"] == 37  # his games 1 and 3: 36 and 38
+    assert page["history"][0]["wins"] == 2 and page["history"][0]["playoff_rounds"] is None
+
+
+def test_a_players_playoffs_have_their_own_row(league, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_FILE", db.NBA_DATABASE_FILE)
+    for number in range(20, 24):
+        save_game_bundle(_game(number, BOS, MIA, (100, 90), phase="playoffs"))
+    page = player_page(_ids("players")["Star 2"])
+    assert [(s.season, s.phase, s.averages.games) for s in page.seasons] == [
+        ("2026-27", "regular_season", 2), ("2026-27", "playoffs", 4)]
+    assert [s.phase for s in page.career] == ["regular_season", "playoffs"]
+    assert len(page.games) == 7 and page.games[0].phase == "playoffs"
+    history = team_page(_ids("teams")["Boston Celtics"]).history[0]
+    assert (history.wins, history.regular_wins, history.playoff_rounds, history.champion) == (6, 2, 1, False)
+
+
+def test_box_scores_and_player_games_come_from_the_nba_file(league):
+    client = TestClient(app)
+    box = client.get(f"/games/{db.NBA_FIRST_ID}/boxscore").json()
+    assert (box["competition"], box["home"]["team"]["name"], box["home"]["score"]) == ("nba", "Boston Celtics", 100)
+    star = box["home"]["players"][0]["player"]["id"]
+    assert client.get(f"/games/{db.NBA_FIRST_ID}/players/{star}").json()["stats"]["efficiency"] == 36
+    assert client.get("/games/1/boxscore").json()["competition"] == "euroleague"
+
+
+def test_nba_ids_without_the_file_are_not_found_and_make_no_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "main.db"))
+    create_tables()
+    client = TestClient(app)
+    for path in ("/games/1000000/boxscore", "/games/1000000/players/1000000", "/teams/1000000", "/players/1000000"):
+        assert client.get(path).status_code == 404
+    assert not db.has_nba()
+
+
+def test_pace_is_per_48_minutes():
+    line = dict(fg2_attempted=60, fg3_attempted=40, offensive_rebounds=10, turnovers=10, ft_attempted=0, minutes=240)
+    assert game_advanced(line, line, 48)["pace"] == 100
+    assert game_advanced({**line, "minutes": 200}, line)["pace"] == 100
+
+
+def test_quarter_points():
+    text = "[{'value': 30.0, 'period': 1.0}\n {'displayValue': '25', 'period': 2, 'value': 25.0}\n" \
+           " {'value': 20.0, 'period': 3.0}\n {'value': 25.0, 'period': 4.0}\n {'value': 8.0, 'period': 5.0}\n" \
+           " {'value': 4.0, 'period': 6.0}]"
+    assert nba.quarter_points(text, 112) == {"q1": 30, "q2": 25, "q3": 20, "q4": 25, "ot": 12}
+    assert nba.quarter_points(text, 111) == {} == nba.quarter_points("", 100)
 
 
 # --- Tiebreakers, on hand-made results --------------------------------------------------------------

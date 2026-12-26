@@ -3,6 +3,7 @@
 import { minutesText, shooting } from './boxscore.js'
 import { venueWord } from './matchup.js'
 import { formatDate } from './results.js'
+import { PHASE_NAMES } from './team.js'
 import { LEAGUES, formatAverage, formatNumber, leagueName } from './stats.js'
 
 const BORN = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -74,13 +75,15 @@ export function averageCells(avg) {
     ft_pct: pct(avg.shooting?.ft_pct),
     plus_minus: signed(per.plus_minus),
     pir: formatAverage(per.pir),
+    efficiency: formatAverage(per.efficiency),
   }
 }
 
-/** The seasons table: one row per league and season, then a Career row per league. */
+/** The seasons table: one row per league and season, then a Career row per league. The NBA has a row of its own for
+ *  the playoffs. */
 export function seasonRows(page) {
   const row = (s, label) => ({
-    key: `${s.competition}-${s.season}`, label, league: leagueShort(s.competition), leagueName: leagueName(s.competition),
+    key: `${s.competition}-${s.season}-${s.phase ?? ''}`, label: s.phase === 'playoffs' ? `${label} playoffs` : label, league: leagueShort(s.competition), leagueName: leagueName(s.competition),
     teams: s.teams.map((t) => t.name).join(', '), career: s.season === 'career', cells: averageCells(s.averages),
   })
   return [...page.seasons.map((s) => row(s, s.season)), ...page.career.map((s) => row(s, 'Career'))]
@@ -121,7 +124,7 @@ export function gameRows(games) {
       won,
       started: g.started,
       cells: {
-        minutes: s.minutes ? minutesText(s.minutes) : '–',
+        minutes: s.minutes || (s.minutes === 0 && g.competition === 'nba') ? minutesText(s.minutes, g.competition) : '–',
         points: count(s.points),
         total_rebounds: count(s.total_rebounds),
         assists: count(s.assists),
@@ -133,12 +136,13 @@ export function gameRows(games) {
         ft: shooting(s, 'ft') || '–',
         plus_minus: s.plus_minus == null ? '–' : `${s.plus_minus > 0 ? '+' : ''}${formatNumber(s.plus_minus)}`,
         pir: count(s.pir),
+        efficiency: count(s.efficiency),
       },
     }
   })
 }
 
-const PER_GAME = ['minutes', 'points', 'total_rebounds', 'assists', 'steals', 'blocks', 'turnovers', 'pir', 'plus_minus']
+const PER_GAME = ['minutes', 'points', 'total_rebounds', 'assists', 'steals', 'blocks', 'turnovers', 'pir', 'efficiency', 'plus_minus']
 const SHOTS = { fg_pct: [['fg2_made', 'fg3_made'], ['fg2_attempted', 'fg3_attempted']],
   fg3_pct: [['fg3_made'], ['fg3_attempted']], ft_pct: [['ft_made'], ['ft_attempted']] }
 
@@ -179,6 +183,9 @@ export function splits(games) {
   ]
   if (leagues.size > 1) {
     groups.push(group('League', LEAGUES.filter((l) => leagues.has(l.id)).map((l) => [l.name, leagues.get(l.id)])))
+  }
+  if (leagues.size === 1 && leagues.has('nba')) { // its averages are the regular season's
+    groups.push(group('Phase', Object.entries(PHASE_NAMES).map(([id, name]) => [name, games.filter((g) => g.phase === id)])))
   }
   groups.push(group('Month', [...months.entries()].sort((a, b) => b[0].localeCompare(a[0]))
     .map(([month, list]) => [MONTH.format(new Date(`${month}-01T00:00:00Z`)), list])))

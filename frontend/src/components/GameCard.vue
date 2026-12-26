@@ -5,7 +5,7 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { stripDay } from '../lib/league.js'
 import { matchupText, scoreText, sideOrder } from '../lib/matchup.js'
-import { hasPages } from '../lib/stats.js'
+import { hasPreviews } from '../lib/stats.js'
 import { cardFooter, statusLabel, winner } from '../lib/scores.js'
 import TeamBadge from './TeamBadge.vue'
 
@@ -16,7 +16,7 @@ const won = computed(() => winner(props.game))
 const sides = computed(() => sideOrder(props.game.competition).map((side) => (
   { side, team: props.game[side], score: props.game[`${side}_score`] })))
 const footer = computed(() => cardFooter(props.game))
-const linked = computed(() => hasPages(props.game.competition))
+const linked = computed(() => Boolean(props.game.game_id) || hasPreviews(props.game.competition))
 const target = computed(() => (props.game.game_id
   ? { name: 'game', params: { id: props.game.game_id } }
   : { name: 'preview', params: { league: props.game.competition, id: props.game.source_game_id } }))

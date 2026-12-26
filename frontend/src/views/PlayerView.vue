@@ -12,6 +12,7 @@ import { getPlayer } from '../lib/api.js'
 import {
   AVERAGE_COLUMNS, GAME_COLUMNS, bioFacts, gameRows, logSeasons, nextGameLine, seasonRows, splits, versusLine,
 } from '../lib/player.js'
+import { firstSeason, hasPreviews, leagueColumns } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
@@ -55,6 +56,11 @@ const latest = computed(() => games.value[0] ?? null)
 const seasonSplits = computed(() => (page.value ? splits(page.value.games) : []))
 const seasonOptions = computed(() => (page.value ? logSeasons(page.value) : []))
 const next = computed(() => page.value?.next_game ?? null)
+const league = computed(() => page.value?.seasons[0]?.competition)
+const nba = computed(() => league.value === 'nba')
+const gameColumns = computed(() => leagueColumns(GAME_COLUMNS, league.value))
+const averageColumns = computed(() => leagueColumns(AVERAGE_COLUMNS, league.value))
+const previews = computed(() => hasPreviews(next.value?.competition))
 
 function setQuery(change) {
   router.replace({ query: { ...route.query, ...change } })
@@ -68,6 +74,7 @@ function back() {
   else router.push({ name: 'home' })
 }
 function openPreview(game) {
+  if (!previews.value) return
   router.push({ name: 'preview', params: { league: game.competition, id: game.source_game_id } })
 }
 function openGame(id) {
@@ -112,7 +119,8 @@ function openGame(id) {
       <!-- Overview -->
       <template v-if="tab === 'overview'">
         <div class="cards">
-          <section v-if="next" class="card mini link" role="link" tabindex="0" title="Game preview"
+          <section v-if="next" class="card mini" :class="{ link: previews }" :role="previews ? 'link' : undefined"
+                   :tabindex="previews ? 0 : undefined" :title="previews ? 'Game preview' : undefined"
                    @click="openPreview(next)" @keydown.enter="openPreview(next)">
             <h2>Next game</h2>
             <p class="big">
@@ -135,7 +143,7 @@ function openGame(id) {
               <span><b>{{ latest.cells.assists }}</b> AST</span>
               <span><b>{{ latest.cells.fg }}</b> FG</span>
               <span><b>{{ latest.cells.minutes }}</b> MIN</span>
-              <span><b>{{ latest.cells.pir }}</b> PIR</span>
+              <span><b>{{ nba ? latest.cells.efficiency : latest.cells.pir }}</b> {{ nba ? 'EFF' : 'PIR' }}</span>
             </p>
           </section>
         </div>
@@ -146,7 +154,7 @@ function openGame(id) {
             <table>
               <thead><tr>
                 <th class="left">DATE</th><th class="left">LG</th><th class="left">OPP</th><th class="left">RESULT</th>
-                <th v-for="c in GAME_COLUMNS" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
+                <th v-for="c in gameColumns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
               </tr></thead>
               <tbody>
                 <tr v-for="g in recent" :key="g.id" class="clickable" @click="openGame(g.id)">
@@ -154,7 +162,7 @@ function openGame(id) {
                   <td class="left"><span class="league" :title="g.leagueName">{{ g.league }}</span></td>
                   <td class="left opp">{{ g.at }} {{ g.opponent.name }}</td>
                   <td class="left" :class="g.won ? 'win' : 'loss'">{{ g.result }}</td>
-                  <td v-for="c in GAME_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ g.cells[c.key] }}</td>
+                  <td v-for="c in gameColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ g.cells[c.key] }}</td>
                 </tr>
               </tbody>
             </table>
@@ -162,19 +170,19 @@ function openGame(id) {
         </section>
 
         <section v-if="seasons.length" class="card table-card">
-          <h2>Averages by season <span class="muted small">Career: loaded seasons only (2007-08 on)</span></h2>
+          <h2>Averages by season <span class="muted small">{{ nba ? 'Regular season, playoffs apart. ' : '' }}Career: loaded seasons only ({{ firstSeason(league) }} on)</span></h2>
           <div class="scroll">
             <table>
               <thead><tr>
                 <th class="left">SEASON</th><th class="left">LG</th><th class="left wide">TEAM</th>
-                <th v-for="c in AVERAGE_COLUMNS" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
+                <th v-for="c in averageColumns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
               </tr></thead>
               <tbody>
                 <tr v-for="r in seasons" :key="r.key" :class="{ career: r.career }">
                   <td class="left strong">{{ r.label }}</td>
                   <td class="left"><span class="league" :title="r.leagueName">{{ r.league }}</span></td>
                   <td class="left wide teams">{{ r.career ? '' : r.teams }}</td>
-                  <td v-for="c in AVERAGE_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
+                  <td v-for="c in averageColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
                 </tr>
               </tbody>
             </table>
@@ -190,7 +198,7 @@ function openGame(id) {
           <table>
             <thead><tr>
               <th class="left">DATE</th><th class="left">LG</th><th class="left">OPP</th><th class="left">RESULT</th>
-              <th v-for="c in GAME_COLUMNS" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
+              <th v-for="c in gameColumns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
             </tr></thead>
             <tbody>
               <tr v-for="g in games" :key="g.id" class="clickable" @click="openGame(g.id)">
@@ -198,7 +206,7 @@ function openGame(id) {
                 <td class="left"><span class="league" :title="g.leagueName">{{ g.league }}</span></td>
                 <td class="left opp">{{ g.at }} {{ g.opponent.name }}</td>
                 <td class="left" :class="g.won ? 'win' : 'loss'">{{ g.result }}</td>
-                <td v-for="c in GAME_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ g.cells[c.key] }}</td>
+                <td v-for="c in gameColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ g.cells[c.key] }}</td>
               </tr>
             </tbody>
           </table>
@@ -213,12 +221,12 @@ function openGame(id) {
             <table>
               <thead><tr>
                 <th class="left split">SPLIT</th>
-                <th v-for="c in AVERAGE_COLUMNS" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
+                <th v-for="c in averageColumns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
               </tr></thead>
               <tbody>
                 <tr v-for="r in group.rows" :key="r.label">
                   <td class="left strong split">{{ r.label }}</td>
-                  <td v-for="c in AVERAGE_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
+                  <td v-for="c in averageColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
                 </tr>
               </tbody>
             </table>

@@ -20,6 +20,7 @@ import argparse
 import csv
 import logging
 import os
+import re
 import time
 import urllib.request
 from collections import defaultdict
@@ -195,6 +196,8 @@ def build_bundle(game, team_rows, player_rows, season):
                   for name, value in line.items()]
         stats.append({"entity_type": "team", "team": side, "stat_name": "minutes", "unit": "min",
                       "stat_value": TEAM_MINUTES + OVERTIME_MINUTES * overtimes})
+        stats += [{"entity_type": "team", "team": side, "stat_name": "points", "stat_value": value, "period": period}
+                  for period, value in quarter_points(game.get(f"{side}_linescores"), score[side]).items()]
     return {
         "source": SOURCE, "source_game_id": game["game_id"], "competition": COMPETITION, "season": season,
         "start_time": utc_time(game["date"]), "status": "finished",
@@ -203,6 +206,21 @@ def build_bundle(game, team_rows, player_rows, season):
         "phase": phase_of(game), "is_neutral_venue": is_true(game["neutral_site"]),
         "appearances": appearances, "stats": stats,
     }, notes
+
+
+def quarter_points(text, score):
+    """{'q1': 36, ..., 'ot': 10} from the schedule's score by period, every overtime together.
+
+    Empty when it is missing or doesn't add up to the final score."""
+    found = {}
+    for cell in re.findall(r"\{[^}]*\}", text or ""):
+        period, points = (re.search(rf"'{name}': ([\d.]+)", cell) for name in ("period", "value"))
+        if not period or not points:
+            return {}
+        number_ = int(float(period[1]))
+        name = f"q{number_}" if number_ <= 4 else "ot"
+        found[name] = found.get(name, 0) + int(float(points[1]))
+    return found if sum(found.values()) == score else {}
 
 
 def rows_by_game(path, wanted):

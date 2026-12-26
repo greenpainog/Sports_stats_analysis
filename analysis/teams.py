@@ -14,6 +14,9 @@ when the club plays there, else the league where it played most).
 - players: everyone who played for it in this league and season, with averages
   and bio (bio from ingestion/bios.py, empty for Greek-league-only players);
 - history: each loaded season in this league: record, place, how far it went.
+
+An NBA team (its id says so) is read from the NBA's own file. As the NBA counts them, its record, stats,
+ranks and players' averages are the regular season's; the playoffs show in the games and the history.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -23,10 +26,10 @@ from analysis.players import BIO_COLUMNS, GameLogRow, averages, _age
 from analysis.rankings import team_rankings
 from analysis.cache import Cache
 from analysis.standings import standings as league_standings
-from analysis.stat_query import COMPETITIONS, QueryError
-from database.db import get_connection
+from analysis.stat_query import LEAGUE_PAGES, QueryError
+from database.db import NBA, get_connection, league_file
 
-LEAGUE = {code: name for name, code in COMPETITIONS.items()}
+LEAGUE = {code: name for name, code in LEAGUE_PAGES.items()}
 PHASES = ("regular_season", "second_round", "play_in", "playoffs", "final_four")  # how far a season went, in order
 
 # The stats tab. Box-score stats get the opponents' numbers too; advanced ones are the team's own.
@@ -34,7 +37,7 @@ BOX_STATS = ("points", "fastbreak_points", "paint_points", "second_chance_points
              "fg2_made", "fg2_attempted", "fg2_pct", "fg3_made", "fg3_attempted", "fg3_pct", "ft_made",
              "ft_attempted", "ft_pct", "fg_pct", "total_rebounds", "offensive_rebounds", "defensive_rebounds",
              "assists", "turnovers", "steals", "blocks", "blocks_against", "fouls_committed", "fouls_received",
-             "pir")
+             "pir", "efficiency")  # pir: Europe; efficiency: the NBA
 ADVANCED_STATS = ("pace", "off_rating", "def_rating", "net_rating", "efg_pct", "ts_pct", "ft_rate", "tov_pct",
                   "oreb_pct", "dreb_pct", "ast_to")
 # Every advanced stat (the game preview's Advanced tab), and those whose opponents' number is
@@ -46,7 +49,7 @@ OWN_LOWER_IS_BETTER = {"turnovers", "fouls_committed", "blocks_against", "tov_pc
 OPPONENT_HIGHER_IS_BETTER = {"turnovers", "fouls_committed", "blocks_against"}
 # Each game's team line, for the schedule and splits.
 GAME_STATS = ("points", "total_rebounds", "offensive_rebounds", "assists", "steals", "blocks", "turnovers",
-              "fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted", "pir")
+              "fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted", "pir", "efficiency")
 
 
 @dataclass
@@ -59,7 +62,7 @@ class TeamGame:
     opponent_id: int
     team_score: int
     opponent_score: int
-    wins: int  # the running record after this game (this league and season, all phases)
+    wins: int  # the running record after this game (this league and season, all phases; the NBA: this phase's)
     losses: int
     stats: dict  # GAME_STATS -> the team's value
 
@@ -107,6 +110,8 @@ class HistoryRow:
     points_per_game: float
     allowed_per_game: float
     margin_per_game: float  # from the exact averages, so it can differ from the rounded two above
+    playoff_rounds: int | None = None  # the NBA: playoff rounds played (4 = the Finals), None without playoffs
+    champion: bool = False  # the NBA: won the Finals
 
 
 @dataclass
@@ -146,8 +151,8 @@ def _league_games(conn, team_id, season=None):
 
 
 def _pick_league(games):
-    if not games:
-        return "euroleague"
+    if not games or NBA in games:
+        return NBA if games else "euroleague"
     return "euroleague" if games.get("euroleague") else max(games, key=games.get)
 
 
@@ -169,7 +174,8 @@ _cache = Cache(100)
 def _rankings(competition, season, venue):
     """(what each team did, what it allowed): every stat of the league's teams. Shared: only read it."""
     return _cache.get(("rankings", competition, season, venue), lambda: tuple(
-        team_rankings(season=season, competition=competition, side=side, venue=venue) for side in ("team", "opponent")))
+        team_rankings(season=season, competition=competition, side=side, venue=venue,
+                      phase="regular_season" if competition == NBA else None) for side in ("team", "opponent")))
 
 
 def _standings(competition, season):
@@ -219,11 +225,15 @@ def _games(conn, team_id, code, season):
                     AND team_id = ? AND period = 'match' AND game_id IN ({', '.join('?' for _ in ids)})""",
                 [team_id, *ids]):
             lines.setdefault(game_id, {})[stat] = value
-    games, wins, losses = [], 0, 0
+    games, wins, losses, records = [], 0, 0, {}
     for game_id, start, phase, round_number, home_id, away_id, home_score, away_score, neutral in rows:
         home = team_id == home_id
         mine, theirs = (home_score, away_score) if home else (away_score, home_score)
-        wins, losses = wins + (mine > theirs), losses + (mine < theirs)
+        if code == LEAGUE_PAGES[NBA]:  # each phase has its own record, and the Cup final counts for none
+            wins, losses = records.get("regular_season" if phase == "cup_final" else phase, (0, 0))
+        if phase != "cup_final":
+            wins, losses = wins + (mine > theirs), losses + (mine < theirs)
+            records[phase] = wins, losses
         venue = "neutral" if neutral else ("home" if home else "away")
         line = lines.get(game_id, {})
         games.append(TeamGame(game_id, start, phase, round_number, venue, away_id if home else home_id,
@@ -246,13 +256,14 @@ def _upcoming(conn, team_id, code, season, now):
 
 
 def _players(conn, team_id, code, season, today):
-    """PlayerRow for everyone who played for the team in this league and season."""
+    """PlayerRow for everyone who played for the team in this league and season (the NBA: its regular season)."""
     rows = conn.execute(
         """SELECT a.player_id, g.id, g.start_time, g.home_team_id, g.away_team_id, g.home_score, g.away_score
            FROM game_appearances a JOIN games g ON g.id = a.game_id
            JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
-           WHERE a.team_id = ? AND c.source_competition_id = ? AND s.name = ? AND g.home_score IS NOT NULL""",
-        (team_id, code, season)).fetchall()
+           WHERE a.team_id = ? AND c.source_competition_id = ? AND s.name = ? AND g.home_score IS NOT NULL
+             AND (? = 0 OR g.phase = 'regular_season')""",
+        (team_id, code, season, code == LEAGUE_PAGES[NBA])).fetchall()
     if not rows:
         return []
     player_ids = sorted({r[0] for r in rows})
@@ -288,8 +299,19 @@ def _players(conn, team_id, code, season, today):
     return result
 
 
+def _playoffs(games):
+    """(playoff rounds played, champion) of an NBA team's season: every round is another opponent, the 4th the
+    Finals. (None, False) without playoff games."""
+    playoffs = [g for g in games if g.phase == "playoffs"]
+    if not playoffs:
+        return None, False
+    rounds = len({g.opponent_id for g in playoffs})
+    final = [g for g in playoffs if g.opponent_id == playoffs[-1].opponent_id]
+    return rounds, rounds == 4 and sum(g.team_score > g.opponent_score for g in final) == 4
+
+
 def _history(conn, team_id, competition, seasons):
-    code = COMPETITIONS[competition]
+    code = LEAGUE_PAGES[competition]
     history = []
     for season in seasons:
         games = _games(conn, team_id, code, season)
@@ -304,28 +326,35 @@ def _history(conn, team_id, competition, seasons):
                 group = g
                 break
         reached = max((PHASES.index(g.phase) for g in games if g.phase in PHASES), default=0)
-        count = len(games)
+        counted = [g for g in games if g.phase != "cup_final"]
+        averaged = (regular if competition == NBA else games) or games
+        count = len(averaged)
         history.append(HistoryRow(
-            season, games[-1].wins, games[-1].losses,
+            season, sum(g.team_score > g.opponent_score for g in counted),
+            sum(g.team_score < g.opponent_score for g in counted),
             sum(g.team_score > g.opponent_score for g in regular), sum(g.team_score < g.opponent_score for g in regular),
             row.rank if row else None, group.name if group else None, len(group.teams) if group else None,
-            PHASES[reached], round(sum(g.team_score for g in games) / count, 1),
-            round(sum(g.opponent_score for g in games) / count, 1),
-            round(sum(g.team_score - g.opponent_score for g in games) / count, 1)))
+            PHASES[reached], round(sum(g.team_score for g in averaged) / count, 1),
+            round(sum(g.opponent_score for g in averaged) / count, 1),
+            round(sum(g.team_score - g.opponent_score for g in averaged) / count, 1),
+            *(_playoffs(games) if competition == NBA else ())))
     return history
 
 
 def team_page(team_id, competition=None, season=None, now=None):
     """The TeamPage, or None when there is no team with that id.
 
-    competition: 'euroleague', 'eurocup' or 'greek_league'; by default its main league.
+    competition: 'euroleague', 'eurocup' or 'greek_league'; by default its main league. 'nba' for its teams.
     season: e.g. '2025-26'; by default its latest season in that league.
     now: ISO UTC time for "upcoming" (tests); the current time by default.
     """
-    if competition is not None and competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if competition is not None and competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
+    file = league_file(team_id)
+    if competition is not None and (competition == NBA) != (file == NBA):
+        raise QueryError(f"This team doesn't play in the {'NBA' if competition == NBA else 'European leagues'}.")
     now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = get_connection()
+    conn = get_connection(file)
     try:
         found = conn.execute("SELECT name FROM teams WHERE id = ?", (team_id,)).fetchone()
         if found is None:
@@ -335,7 +364,7 @@ def team_page(team_id, competition=None, season=None, now=None):
                WHERE ? IN (g.home_team_id, g.away_team_id)""", (team_id,)).fetchone()[0]
         leagues = _league_games(conn, team_id, season or latest) or _league_games(conn, team_id)
         competition = competition or _pick_league(leagues)
-        code = COMPETITIONS[competition]
+        code = LEAGUE_PAGES[competition]
         seasons = [name for (name,) in conn.execute(
             """SELECT DISTINCT s.name FROM games g JOIN seasons s ON s.id = g.season_id
                JOIN competitions c ON c.id = s.competition_id
@@ -343,7 +372,7 @@ def team_page(team_id, competition=None, season=None, now=None):
                ORDER BY s.name DESC""", (code, team_id))]
         season = season or (seasons[0] if seasons else None)
         page = TeamPage(team_id, found[0], competition, season,
-                        sorted(leagues.items(), key=lambda kv: list(COMPETITIONS).index(kv[0])), seasons)
+                        sorted(leagues.items(), key=lambda kv: list(LEAGUE_PAGES).index(kv[0])), seasons)
         if season is None:
             return page
         page.games = _games(conn, team_id, code, season)
@@ -368,6 +397,9 @@ def team_page(team_id, competition=None, season=None, now=None):
         row = next((r for r in group.teams if r.team_id == team_id), None)
         if row:
             page.standings, page.standing = group, row
+            if competition == NBA:  # its record is the regular season's
+                page.wins, page.losses = row.wins, row.losses
+                page.home, page.away = (row.home_wins, row.home_losses), (row.away_wins, row.away_losses)
             page.team_names.update({r.team_id: r.team for r in group.teams})
             break
     page.team_count, page.stats = _team_stats(team_id, competition, season)

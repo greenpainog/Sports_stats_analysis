@@ -2,7 +2,7 @@
 <script setup>
 import { computed } from 'vue'
 import { gameDay, performanceLine } from '../lib/league.js'
-import { formatNumber, hasPages } from '../lib/stats.js'
+import { formatNumber } from '../lib/stats.js'
 import PlayerPhoto from './PlayerPhoto.vue'
 import TeamBadge from './TeamBadge.vue'
 
@@ -15,7 +15,6 @@ const props = defineProps({
 })
 
 const rows = computed(() => props.lines.map((line) => ({ line, ...performanceLine(line, props.stat, props.competition) })))
-const linked = computed(() => hasPages(props.competition))
 </script>
 
 <template>
@@ -29,11 +28,10 @@ const linked = computed(() => hasPages(props.competition))
         <div class="who">
           <span class="player">
             <TeamBadge :team="r.line.team" :size="18" pill :title="r.line.team.name" />
-            <RouterLink v-if="linked" class="pname" :to="{ name: 'player', params: { id: r.line.player.id }, query: { season: season ?? undefined } }">{{ r.line.player.name }}</RouterLink>
-            <span v-else class="pname">{{ r.line.player.name }}</span>
+            <RouterLink class="pname" :to="{ name: 'player', params: { id: r.line.player.id }, query: { season: season ?? undefined } }">{{ r.line.player.name }}</RouterLink>
           </span>
           <span class="game muted" :title="`${r.line.team.name} ${r.matchup}, ${r.result}`">
-            <RouterLink v-if="linked" class="day" title="Box score" :to="{ name: 'game', params: { id: r.line.game_id } }">{{ gameDay(r.line) }}</RouterLink><template v-else>{{ gameDay(r.line) }}</template> ·
+            <RouterLink class="day" title="Box score" :to="{ name: 'game', params: { id: r.line.game_id } }">{{ gameDay(r.line) }}</RouterLink> ·
             <span v-if="r.result" :class="r.result[0] === 'W' ? 'w' : 'l'">{{ r.result }}</span> {{ r.matchup }}
           </span>
           <span v-if="r.also" class="also muted">{{ r.also }}</span>

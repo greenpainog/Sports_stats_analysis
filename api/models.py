@@ -34,6 +34,7 @@ COMPETITION_DESCRIPTION = (
 )
 SeasonName = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}$")]
 Phase = Literal["regular_season", "second_round", "play_in", "playoffs", "final_four"]
+PagePhase = Literal["regular_season", "second_round", "play_in", "playoffs", "final_four", "cup_final"]  # with the NBA's
 
 
 class PlayerThreshold(BaseModel):
@@ -871,7 +872,7 @@ class BoxPeriod(BaseModel):
 class BoxScoreResponse(BaseModel):
     game_id: int
     source_game_id: str
-    competition: Competition
+    competition: LeaguePage
     season: str
     phase: Optional[str]
     round_number: Optional[int]
@@ -915,6 +916,7 @@ class PlayerAverages(BaseModel):
 class PlayerSeason(BaseModel):
     competition: str
     season: str = Field(description="e.g. '2025-26', or 'career' for all loaded seasons of the league.")
+    phase: Optional[PagePhase] = Field(None, description="The NBA: 'regular_season' or 'playoffs'; null: every phase.")
     teams: list[Named] = Field(description="The teams he played for, in order.")
     averages: PlayerAverages
 
@@ -931,6 +933,7 @@ class PlayerGame(BaseModel):
     opponent_score: Optional[int]
     started: Optional[bool] = Field(description="Null when the source doesn't say (Greek league).")
     stats: dict[str, Optional[float]]
+    phase: Optional[PagePhase] = None
 
 
 class PlayerNextGame(BaseModel):
@@ -992,12 +995,12 @@ class PlayerGameResponse(BaseModel):
 # --- Team page ----------------------------------------------------------------------
 
 class TeamLeague(BaseModel):
-    competition: Competition
+    competition: LeaguePage
     games: int
 
 
 class TeamRecord(BaseModel):
-    """This league and season, every phase."""
+    """This league and season, every phase (the NBA: the regular season)."""
     wins: int
     losses: int
     home_wins: int
@@ -1009,7 +1012,7 @@ class TeamRecord(BaseModel):
 class TeamGameRow(BaseModel):
     game_id: int
     start_time: str
-    phase: Optional[Phase]
+    phase: Optional[PagePhase]
     round_number: Optional[int]
     venue: Venue
     opponent: Named
@@ -1058,11 +1061,13 @@ class TeamSeason(BaseModel):
     points_per_game: float
     allowed_per_game: float
     margin_per_game: float
+    playoff_rounds: Optional[int] = Field(None, description="The NBA: playoff rounds it played (4 = the Finals).")
+    champion: bool = Field(False, description="The NBA: it won the Finals.")
 
 
 class TeamPageResponse(BaseModel):
     team: Named
-    competition: Competition
+    competition: LeaguePage
     season: Optional[str] = Field(description="Null when the team has no games in this league.")
     leagues: list[TeamLeague] = Field(description="The leagues it played in this season (else in any season).")
     seasons: list[str] = Field(description="Seasons it has games in, in this league, newest first.")

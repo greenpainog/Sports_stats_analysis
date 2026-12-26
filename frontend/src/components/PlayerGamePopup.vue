@@ -1,6 +1,6 @@
 <!-- A player's game, opened from a box score: his line (whole game or one quarter) and his
      field-goal attempts on a half court. Made shots are dots, misses are crosses. The name
-     opens his player page. Greek league games have no play-by-play or shot spots, so they
+     opens his player page. Greek league and NBA games have no play-by-play or shot spots, so they
      show the game line only. Closes with Esc, the × button or a click outside. -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -56,10 +56,10 @@ onBeforeUnmount(() => {
 })
 
 const options = computed(() => periodOptions(game.value?.periods))
-const cells = computed(() => (game.value ? lineCells(lineFor(game.value, period.value), period.value) : []))
+const cells = computed(() => (game.value ? lineCells(lineFor(game.value, period.value), period.value, game.value.competition) : []))
 const shown = computed(() => (game.value ? shotsIn(game.value.shots, period.value) : []))
 const counts = computed(() => shotCounts(shown.value))
-const hasChart = computed(() => game.value && game.value.competition !== 'greek_league')
+const hasChart = computed(() => game.value && !['greek_league', 'nba'].includes(game.value.competition))
 const result = computed(() => {
   const g = game.value
   if (!g || g.team_score == null) return null
@@ -133,7 +133,8 @@ const tip = (s) => `${s.made ? 'Made' : 'Missed'} ${s.value}-pointer, ${s.period
             <span v-if="!shown.length">No field-goal attempts{{ period === 'all' ? '' : ' in this period' }}.</span>
           </p>
         </template>
-        <p v-else class="muted note">No shot chart or quarters: the Greek league's data has no play-by-play or shot spots.</p>
+        <p v-else class="muted note">No shot chart or quarters: {{ game.competition === 'nba' ? "the NBA's play-by-play and shot spots aren't loaded"
+          : "the Greek league's data has no play-by-play or shot spots" }}.</p>
       </template>
     </div>
   </div>
