@@ -291,3 +291,86 @@ def test_a_failed_game_in_a_bulk_load_undoes_only_itself(tmp_path, monkeypatch):
         assert [r[0] for r in conn.execute("SELECT source_game_id FROM games ORDER BY id")] == ["1", "3"]
     finally:
         conn.close()
+
+
+# --- The same player in both sources ---
+
+@pytest.mark.parametrize("greek, european, dates, together, verdict", [
+    ("Tzeims Nanali", "James Nunnally", "same", False, "link"),
+    ("Kenny Williams", "Deane Williams", "near", False, None),  # the same birth year isn't enough
+    ("Giorgos Papagiannis", "Georgios Papagiannis", "near", False, "link"),
+    ("Milos Teontosits", "Milos Teodosic", None, True, "link"),  # both had him at Olympiacos that season
+    ("Milos Teontosits", "Milos Teodosic", None, False, "look"),
+    ("Jordan Walker", "Jordan Walker", "different", False, None),
+    ("Panagiotis Papadopoulos", "Panagiotis Vasilopoulos", None, True, "look")])
+def test_when_two_names_are_one_player(greek, european, dates, together, verdict):
+    from ingestion.match_players import judge, name_likeness, sound_key
+    assert judge(name_likeness(sound_key(greek), sound_key(european)), dates, together) == verdict
+
+
+def test_birth_dates_with_a_slip_are_near():
+    from ingestion.match_players import compare_birth_dates
+    assert compare_birth_dates("1995-01-02", "1995-02-01") == "near"
+    assert compare_birth_dates("1995-01-02", "1995-01-02") == "same"
+    assert compare_birth_dates("1999-08-11", "1997-10-19") == "different"
+    assert compare_birth_dates(None, "1997-10-19") is None
+
+
+def test_a_code_the_source_wrote_by_mistake_is_read_as_the_players_own():
+    assert euroleague._player_code("MAD991    ") == "PKSF"
+    assert not set(euroleague.PLAYER_CODE_FIXES) & set(euroleague.PLAYER_CODE_FIXES.values())
+
+
+# --- Clocks that can't be used ---
+
+def test_an_event_without_a_time_takes_the_one_before_it():
+    def play(number, clock):
+        return {"PLAYTYPE": "2FGM", "NUMBEROFPLAY": number, "MARKERTIME": clock}
+    events = parse_events({"FirstQuarter": [play(1, "ND"), play(2, "09:30"), play(3, "ND")],
+                           "SecondQuarter": [play(4, "ND")]})
+    assert [e["elapsed"] for e in events] == [0, 30, 30, 600]
+
+
+def test_games_with_a_wrong_clock_are_left_out_only_where_time_matters():
+    import sqlite3
+    from analysis.pbp_query import usable_games
+    from ingestion.play_by_play import CLOCK_PROBLEM
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE pbp_checks (game_id INTEGER, problems TEXT)")
+    conn.executemany("INSERT INTO pbp_checks VALUES (?, ?)",
+                     [(1, None), (2, f"{CLOCK_PROBLEM}: minutes up to 900 s off"), (3, "six players on the floor")])
+
+    def usable(**needs):
+        notes = []
+        return usable_games(conn, [1, 2, 3], needs.pop("need_lineups", False), notes, **needs), notes
+    assert usable() == ([1, 2, 3], [])
+    games, notes = usable(need_clock=True)
+    assert games == [1, 3] and len(notes) == 1 and "game clock" in notes[0]
+    games, notes = usable(need_lineups=True)
+    assert games == [1] and len(notes) == 2  # each game counted under one reason
+
+
+# --- A box score that stops before the end ---
+
+@pytest.mark.parametrize("points, whole", [([80, 75], True), ([61, 75], False)])
+def test_box_score_points_must_reach_the_final_score(monkeypatch, points, whole):
+    from ingestion import history_load
+    monkeypatch.setattr(euroleague, "fetch_json",
+                        lambda *a, **k: {"Stats": [{"totr": {"Points": p}} for p in points]})
+    game = {"local": {"score": 80}, "road": {"score": 75}}
+    if whole:
+        history_load._check_whole_game("E", 2016, 1, game)
+    else:
+        with pytest.raises(ValueError):
+            history_load._check_whole_game("E", 2016, 1, game)
+
+
+# --- Lookup of the stored stats ---
+
+def test_stored_stats_by_kind(tmp_path, monkeypatch):
+    from analysis import stat_query
+    monkeypatch.setattr(db, "DATABASE_FILE", tmp_path / "t.db")
+    create_tables()
+    with db.get_connection() as conn:
+        with pytest.raises(ValueError):
+            stat_query.stored_stats(conn, "euroleague", "coach")

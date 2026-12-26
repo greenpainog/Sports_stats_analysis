@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from analysis.stat_query import COMPETITIONS
 from database.db import get_connection
-from ingestion.play_by_play import EVENT_STATS, period_length, period_start
+from ingestion.play_by_play import CLOCK_PROBLEM, EVENT_STATS, period_length, period_start
 
 LEAGUE = {code: name for name, code in COMPETITIONS.items()}
 
@@ -49,8 +49,10 @@ class PlayerGame:
 
 def _period_lines(conn, game_id, player_id):
     """[(period, line)] from his events and stints, or [] when the game has no play-by-play."""
-    if conn.execute("SELECT 1 FROM pbp_checks WHERE game_id = ?", (game_id,)).fetchone() is None:
+    check = conn.execute("SELECT problems FROM pbp_checks WHERE game_id = ?", (game_id,)).fetchone()
+    if check is None:
         return []
+    clock_ok = CLOCK_PROBLEM not in (check[0] or "")
     last = conn.execute("SELECT MAX(period) FROM pbp_events WHERE game_id = ?", (game_id,)).fetchone()[0] or 4
     lines = {p: dict.fromkeys(["minutes", *EVENT_STATS], 0) for p in range(1, max(last, 4) + 1)}
     for period, play_type, count in conn.execute(
@@ -67,7 +69,7 @@ def _period_lines(conn, game_id, player_id):
             low, high = period_start(period), period_start(period) + period_length(period)
             seconds[period] += max(0, min(end, high) - max(start, low))
     for period, line in lines.items():
-        line["minutes"] = round(seconds[period] / 60, 2)
+        line["minutes"] = round(seconds[period] / 60, 2) if clock_ok else None  # not known
     return sorted(lines.items())
 
 

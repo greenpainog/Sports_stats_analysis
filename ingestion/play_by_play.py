@@ -61,6 +61,12 @@ def _text(value):
     return value or None
 
 
+# Stint minutes this far (seconds) from the box score mean the game's clock is wrong, not a late substitution:
+# the EuroCup's play-by-play before 2015-16 repeats times such as 11:00. Events, quarters and lineups are fine.
+CLOCK_UNUSABLE_SECONDS = 300
+CLOCK_PROBLEM = "the clock can't be used"
+
+
 def period_start(period):
     """Seconds of game time before `period` starts (1-4 quarters, 5+ overtimes)."""
     if period <= 4:
@@ -106,7 +112,10 @@ def parse_events(data, player_code=_text):
             else:
                 current = number
             clock = _text(row.get("MARKERTIME"))
-            if clock is not None:
+            if clock is not None and ":" not in clock:  # "ND" on some 2015-17 events: as the event before it
+                same = events and events[-1]["period"] == current
+                elapsed = events[-1]["elapsed"] if same else period_start(current)
+            elif clock is not None:
                 elapsed = period_start(current) + period_length(current) - _clock_seconds(clock)
             elif play_type == "BP":
                 elapsed = period_start(current)

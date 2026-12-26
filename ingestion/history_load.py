@@ -18,10 +18,9 @@ import time
 from pathlib import Path
 
 from database import db
-from database.aliases import normalize_name
 from database.repositories import merge_rows, save_game_bundle
 from database.schema import create_tables
-from ingestion import esake, euroleague, shots
+from ingestion import bios, esake, euroleague, match_players, shots
 from ingestion.history_download import european_file, european_seasons, greek_seasons, round_codes
 
 COPY = db.PROJECT_ROOT / "data" / "sports_analytics.older-seasons.db"
@@ -51,6 +50,15 @@ def _saved_ids(conn, source):
     return {row[0] for row in conn.execute("SELECT source_game_id FROM games WHERE source = ?", (source,))}
 
 
+def _check_whole_game(competition, season, gamecode, game):
+    """A few old box scores stop before the end: their points don't reach the final score."""
+    box = euroleague.fetch_json("Boxscore", competition, season, gamecode, download=False)
+    points = [side["totr"].get("Points") for side in box["Stats"]]
+    score = [game["local"]["score"], game["road"]["score"]]
+    if points != score:
+        raise ValueError(f"the box score has {points}, the final score is {score}")
+
+
 def load_european_season(conn, competition, season, report):
     schedule = euroleague.fetch_season_games(competition, season, download=False)
     saved = _saved_ids(conn, euroleague.SOURCE)
@@ -59,6 +67,7 @@ def load_european_season(conn, competition, season, report):
         if not game.get("played") or label in saved:
             continue
         try:
+            _check_whole_game(competition, season, gamecode, game)
             game_id, note = euroleague.ingest_game(competition, season, gamecode, False, conn, game)
         except (euroleague.NotCached, ValueError, LookupError, TypeError) as exc:  # no box score, or not of the whole game
             try:
@@ -89,24 +98,39 @@ def load_european_season(conn, competition, season, report):
     conn.commit()
 
 
-def fold_greek_only_players(conn):
-    """Greek-league players saved before their European seasons were: fold a row into
-    the one European row with exactly the same full name, or the reviewed link."""
+def fold_reviewed_players(conn):
+    """Greek-league players saved before their European seasons were: fold each into the
+    European row of its reviewed link (esake.MANUAL_PLAYER_LINKS)."""
     folded = []
     rows = conn.execute("SELECT id, name, source_player_id FROM players WHERE source = ?", (esake.SOURCE,)).fetchall()
     for player_id, name, esake_id in rows:
-        if esake_id in esake.MANUAL_PLAYER_LINKS:
-            matches = conn.execute("SELECT id, name FROM players WHERE source = 'euroleague' AND source_player_id = ?",
-                                   (esake.MANUAL_PLAYER_LINKS[esake_id],)).fetchall()
-        else:
-            matches = [] if esake_id in esake.NOT_THE_SAME_PLAYER else conn.execute(
-                """SELECT DISTINCT p.id, p.name FROM players p JOIN player_aliases a ON a.player_id = p.id
-                   WHERE p.source = 'euroleague' AND a.normalized = ?""", (normalize_name(name),)).fetchall()
+        matches = conn.execute("SELECT id, name FROM players WHERE source = 'euroleague' AND source_player_id = ?",
+                               (esake.MANUAL_PLAYER_LINKS.get(esake_id),)).fetchall()
         if len(matches) == 1:
-            merge_rows(conn.cursor(), "player", player_id, matches[0][0], "name")
+            merge_rows(conn.cursor(), "player", player_id, matches[0][0], "manual")
             folded.append((name, esake_id, matches[0][1]))
     conn.commit()
     return folded
+
+
+def fold_matched_players(conn):
+    """Fold every Greek-league player into the European row match_players is sure about.
+    Returns (folded, looks): looks are the pairs left for a person to judge."""
+    links, looks = match_players.match(conn)
+    for link in links:
+        merge_rows(conn.cursor(), "player", link["greek_id"], link["european_id"], "matched")
+    conn.commit()
+    return links, looks
+
+
+def fold_second_codes(conn):
+    """A player saved under a code that PLAYER_CODE_FIXES has since tied to another: one row."""
+    for old, new in euroleague.PLAYER_CODE_FIXES.items():
+        rows = dict(conn.execute("SELECT source_player_id, id FROM players WHERE source = 'euroleague'"
+                                 " AND source_player_id IN (?, ?)", (old, new)))
+        if len(rows) == 2:
+            merge_rows(conn.cursor(), "player", rows[old], rows[new], "manual")
+    conn.commit()
 
 
 def greek_games(season):
@@ -132,7 +156,7 @@ def load_greek_season(conn, season, report):
         try:
             game = esake.parse_game_page(esake.fetch_game_page(idgame, download=False), idgame, season, incomplete=True)
             bundle = esake.build_game_bundle(game, season, phase, incomplete=True)
-            linked, _ = esake.link_players(conn, bundle, suggest=False)
+            esake.link_players(conn, bundle, suggest=False, by_name=False)  # matched below, all at once
             esake._keep_known_spellings(conn, bundle)
             save_game_bundle(bundle, conn)
         except Exception as exc:  # keep going; reported at the end
@@ -141,12 +165,11 @@ def load_greek_season(conn, season, report):
         report["saved"] += 1
         for box, score in ((game.home, game.home_score), (game.away, game.away_score)):
             report["boxes"][esake.box_state(box, score)] += 1
-        report["linked"] += linked
     conn.commit()
 
 
 def new_report():
-    return {"saved": 0, "failed": [], "notes": [], "extras_failed": [], "score_only": [], "linked": [],
+    return {"saved": 0, "failed": [], "notes": [], "extras_failed": [], "score_only": [],
             "boxes": collections.Counter()}
 
 
@@ -174,8 +197,8 @@ def main():
                   f"{len(reports[label]['failed'])} failed, "
                   f"{time.time() - start:.0f} s", flush=True)
         esake.link_teams(conn)
-        folded = fold_greek_only_players(conn)
-        print(f"Greek-only players now linked to a European row: {len(folded)}", flush=True)
+        fold_second_codes(conn)
+        reports["reviewed"] = fold_reviewed_players(conn)
         for season in greek_seasons():
             if args.only and season not in args.only:
                 continue
@@ -183,7 +206,12 @@ def main():
             load_greek_season(conn, season, reports[season])
             print(f"{season}: {reports[season]['saved']} saved, {len(reports[season]['failed'])} failed, "
                   f"boxes {dict(reports[season]['boxes'])}, {time.time() - start:.0f} s", flush=True)
-        reports["folded"] = folded
+        reports["links"], reports["looks"] = fold_matched_players(conn)
+        print(f"Greek league players linked to their European row: {len(reports['links'])}; "
+              f"to look at: {len(reports['looks'])}", flush=True)
+        bios.fill_bios(conn)
+        conn.execute("PRAGMA analysis_limit = 2000")
+        conn.execute("ANALYZE")  # table statistics, so SQLite picks the right index on a table this large
     finally:
         conn.commit()
         conn.close()

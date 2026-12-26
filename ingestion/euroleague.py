@@ -18,7 +18,8 @@ import requests
 
 from database.db import get_connection
 from database.repositories import save_game_bundle
-from ingestion.play_by_play import POSSESSION_WEIGHTS, SHOT_CODES, build_stints, compare_with_box, parse_events
+from ingestion.play_by_play import (CLOCK_PROBLEM, CLOCK_UNUSABLE_SECONDS, POSSESSION_WEIGHTS, SHOT_CODES,
+                                    build_stints, compare_with_box, parse_events)
 
 SOURCE = "euroleague"
 BASE_URL = "https://live.euroleague.net/api"
@@ -61,6 +62,32 @@ TEAM_NICKNAMES = {
 PLAYER_CODE_FIXES = {
     "P015182": "P009911",  # Gary Browne, Bosna Sarajevo (EuroCup 2026-27)
     "P014175": "P003215",  # Aurimas Majauskas, Neptunas Klaipeda (EuroCup 2025-26)
+    # Older seasons: a stray code for a game or two, same name and same club (checked 2026-12-26).
+    "000231": "P000231",  # Antoine Eito
+    "000595": "P000595",  # Josep Franch
+    "124": "PKGH",  # Aleksandar Rasic
+    "1977": "PBGC",  # Rodney Buford
+    "24": "PKPR",  # Marius Prekevicius
+    "4": "PADP",  # Gregor Fucka
+    "A1": "PJDQ",  # Luksa Andric
+    "AVD": "PAVD",  # Melvin Booker
+    "AVJ": "PAVJ",  # Marko Tusek
+    "KAL1": "P000638",  # Howard Frier
+    "MAD991": "PKSF",  # Pablo Aguilar
+    "OVA1": "P000463",  # Nuno Cortez
+    "P000254": "PCPJ",  # Yahor Meshcharakou
+    "wlo1": "P000587",  # Alan Daniels
+    "z02": "P001532",  # Alejandro Lopez
+    "P002445": "P002457",  # Ivan Paunic
+    "P03384": "P003384",  # Valentin Bigote
+    "P03463": "P003463",  # Nikola Vucevic
+    "P005983": "P005353",  # Omer Yurtseven
+    "P6604": "P006604",  # Alvaro Munoz-Borchers
+    "P011974": "P010754",  # Lucas Mari
+    "anwil24": "PAGR",  # Zelimir Zagorac
+    "WRO1": "PLBP",  # Rashid Atkins
+    "PTGY": "PTHY",  # Strahinja Milosevic
+    "P015157": "P003600",  # Nikolay Grozev: 2013-14 and 2026-27, same birth date
 }
 
 
@@ -661,6 +688,7 @@ def fetch_play_by_play(conn, competitions=("E", "U"), verbose=True):
     """
     rows = conn.execute(
         f"""SELECT source_game_id FROM games WHERE source = ? AND status = 'finished'
+            AND id IN (SELECT game_id FROM game_appearances)  -- not the few known only by their score
             AND substr(source_game_id, 1, 1) IN ({', '.join('?' for _ in competitions)})
             ORDER BY source_game_id""", (SOURCE, *competitions)).fetchall()
     games = []
@@ -762,6 +790,8 @@ def store_game_play_by_play(conn, game_id, data, home_code, away_code):
     events = parse_events(data, player_code=_player_code)
     stints, problems = build_stints(events, starters, home_code, away_code)
     max_diff, mismatches = compare_with_box(stints, box)
+    if max_diff > CLOCK_UNUSABLE_SECONDS:
+        problems.append(f"{CLOCK_PROBLEM}: minutes up to {max_diff} s off")
 
     for table in ("pbp_events", "stints", "pbp_checks"):
         conn.execute(f"DELETE FROM {table} WHERE game_id = ?", (game_id,))

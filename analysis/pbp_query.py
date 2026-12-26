@@ -13,7 +13,7 @@ and calls these functions for the parts the box score can't answer:
 All SQL is built here from ids and fixed column names; names were resolved
 by the caller.
 """
-from ingestion.play_by_play import CLUTCH_MARGIN, CLUTCH_SECONDS_LEFT, EVENT_STATS
+from ingestion.play_by_play import CLOCK_PROBLEM, CLUTCH_MARGIN, CLUTCH_SECONDS_LEFT, EVENT_STATS
 
 # Stats that come from the stints (time on the floor).
 STINT_STATS = ("minutes", "plus_minus", "points_for", "points_against", "possessions",
@@ -38,8 +38,8 @@ CLUTCH_DESCRIPTION = (f"the last {CLUTCH_SECONDS_LEFT // 60} minutes of the 4th 
                       f"score within {CLUTCH_MARGIN}")
 
 
-def usable_games(conn, game_ids, need_lineups, notes):
-    """The games that have play-by-play (and, if need_lineups, sound lineups).
+def usable_games(conn, game_ids, need_lineups, notes, need_clock=False):
+    """The games that have play-by-play (and, if need_lineups, sound lineups; if need_clock, a sound clock).
 
     Explains in `notes` how many were left out and why.
     """
@@ -50,12 +50,17 @@ def usable_games(conn, game_ids, need_lineups, notes):
         f"SELECT game_id, problems FROM pbp_checks WHERE game_id IN ({placeholders})", game_ids).fetchall())
     missing = [g for g in game_ids if g not in checked]
     broken = [g for g in game_ids if checked.get(g)] if need_lineups else []
+    no_clock = [g for g in game_ids if CLOCK_PROBLEM in (checked.get(g) or "")] if need_lineups or need_clock else []
+    broken = [g for g in broken if g not in no_clock]
     if missing:
         notes.append(f"{len(missing)} matching game(s) have no play-by-play yet and are left out.")
     if broken:
         notes.append(f"{len(broken)} game(s) left out: the source's substitutions there don't add up to "
                      "five players on the floor.")
-    return [g for g in game_ids if g in checked and g not in broken]
+    if no_clock:
+        notes.append(f"{len(no_clock)} game(s) left out: the source's game clock there is wrong "
+                     "(most EuroCup games before 2015-16).")
+    return [g for g in game_ids if g in checked and g not in broken and g not in no_clock]
 
 
 def check_teammates(conn, subject_type, subject_id, game_ids, named):

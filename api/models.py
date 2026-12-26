@@ -955,7 +955,7 @@ class GameShot(BaseModel):
 
 class GamePeriodLine(BaseModel):
     period: int = Field(description="1-4, 5+ for overtimes.")
-    stats: dict[str, float] = Field(description="Counted from his play-by-play events; minutes from the stints.")
+    stats: dict[str, Optional[float]] = Field(description="Counted from his play-by-play events; minutes from the stints.")
 
 
 class PlayerGameResponse(BaseModel):

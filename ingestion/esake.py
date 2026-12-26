@@ -170,7 +170,9 @@ MANUAL_PLAYER_LINKS = {
 }
 # esake player ids whose exact name match in the Euroleague data is somebody else
 # (a namesake, or a father and son); link_players() leaves them alone.
-NOT_THE_SAME_PLAYER = set()
+NOT_THE_SAME_PLAYER = {
+    "6E2AFDA4",  # Jordan Walker, born 1999 (Promitheas, Maroussi); the one born 1997 played for Hamburg
+}
 # esake player id -> the real spelling, for players written only in Greek
 # letters who aren't linked to a Euroleague row (transliteration gives
 # 'Gkountgouin Tsevez' for Chavez Goodwin).
@@ -722,7 +724,7 @@ def link_teams(conn):
         link_source_id(cursor, "team", SOURCE, esake_id, row[0], "manual")
 
 
-def link_players(conn, bundle, suggest=True):
+def link_players(conn, bundle, suggest=True, by_name=True):
     """Link this game's new esake players to existing players from other sources.
 
     A link is made only when the esake name exactly matches one player (by
@@ -730,7 +732,8 @@ def link_players(conn, bundle, suggest=True):
     (linked, review): linked = [(esake name, player name)], review = esake
     players left unlinked although a similar name exists (a different spelling
     such as Kostas/Konstantinos); add those to MANUAL_PLAYER_LINKS if they match.
-    suggest=False (a bulk load) skips that slow search and returns no review.
+    suggest=False (a bulk load) skips that slow search and returns no review;
+    by_name=False makes only the MANUAL_PLAYER_LINKS (match_players does the rest).
     """
     cursor = conn.cursor()
     linked, review = [], []
@@ -749,6 +752,8 @@ def link_players(conn, bundle, suggest=True):
             if target is None:
                 raise ValueError(f"MANUAL_PLAYER_LINKS: no Euroleague player {MANUAL_PLAYER_LINKS[esake_id]}.")
             link_source_id(cursor, "player", SOURCE, esake_id, target[0], "manual")
+            continue
+        if not by_name:
             continue
         names = {normalize_name(player["name"]), *(normalize_name(a) for a in player.get("aliases", []))}
         if esake_id in MANUAL_NAMES:  # the real spelling, for a name written in Greek letters

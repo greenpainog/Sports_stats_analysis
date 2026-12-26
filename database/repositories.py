@@ -443,9 +443,13 @@ def merge_rows(cursor, kind, old_id, new_id, method):
     if old_id == new_id:
         return
     table = f"{kind}s"  # 'team' or 'player': names from this module's callers, never user input
+    if kind == "player":  # by game, so the index is used: game_stats has millions of rows
+        cursor.execute("""UPDATE game_stats SET player_id = ? WHERE entity_type = 'player' AND player_id = ?
+                          AND game_id IN (SELECT game_id FROM game_appearances WHERE player_id = ?)""",
+                       (new_id, old_id, old_id))
     for (name,) in cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
         for key in cursor.execute(f'PRAGMA foreign_key_list("{name}")').fetchall():
-            if key[2] != table:
+            if key[2] != table or (kind == "player" and name == "game_stats"):
                 continue
             if name.endswith("_aliases"):  # both rows may know the same alias
                 cursor.execute(f'UPDATE OR IGNORE "{name}" SET "{key[3]}" = ? WHERE "{key[3]}" = ?', (new_id, old_id))
