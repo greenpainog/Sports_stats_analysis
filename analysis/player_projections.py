@@ -60,7 +60,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 
-from analysis.projections import _cached, _database_version, load_all_games, walk_all
+from analysis.projections import _cache, cached_games, cached_replay, last_game_before, walk_all
 from analysis.stat_query import COMPETITIONS
 from database.db import get_connection
 
@@ -402,6 +402,7 @@ class PlayerModel:
         self.league_minutes = {}  # competition -> [games, minutes, minutes squared]
         self.season_games = {}  # (player_id, season) -> {competition: games}
         self.minute_misses = {}  # competition -> _Misses of (squared miss, unscaled variance)
+        self._spreads = {}  # competition -> _spread()'s answer until the next game with misses is added
         self.misses = {}  # (competition, market) -> _Misses of (squared miss, minutes part, base variance)
         self.team_games = {}  # (team_id, competition, season) -> [decayed games, {player_id: decayed games played}]
         self.last_team = {}  # player_id -> the team of his latest game
@@ -433,6 +434,17 @@ class PlayerModel:
             return None
         low, high = DISPERSION_LIMITS
         return min(high, max(low, (squared - minutes_scale * minutes) / base))
+
+    def _spread(self, competition):
+        """(minutes scale, {market: dispersion}): the same for every player until a game is added."""
+        if competition not in self._spreads:
+            scale = self._minutes_scale(competition)
+            dispersions = {market: self._dispersion(competition, market, scale) for market in SINGLE}
+            for market, pieces in COMBOS.items():
+                ready = all(dispersions[p] is not None for p in pieces)
+                dispersions[market] = self._dispersion(competition, market, scale) if ready else None
+            self._spreads[competition] = scale, dispersions
+        return self._spreads[competition]
 
     # --- projecting ---
 
@@ -484,10 +496,11 @@ class PlayerModel:
         return share * (s.blowout_underdog if expected_margin < 0 else 1.0)
 
     def project_team(self, team_id, competition, season, player_ids, absent_ids=(), expected_possessions=None,
-                     opponent_id=None, expected_margin=None):
+                     opponent_id=None, expected_margin=None, learning=False):
         """({player_id: PlayerProjection}, [Absence]): `player_ids` playing for the team against `opponent_id`
         while `absent_ids` miss the game, with the team expected to win by `expected_margin` (negative: to lose;
-        points 5 to 7 of the module's notes). Players with nothing to go on are left out."""
+        points 5 to 7 of the module's notes). Players with nothing to go on are left out.
+        learning: only what add() learns from (see _finish), for a replay."""
         s = self.settings
         bases = {}
         for player_id in player_ids:
@@ -504,7 +517,7 @@ class PlayerModel:
                 absences.append((Absence(player_id, presence, gone.minutes, presence * gone.minutes, points), gone))
         share = self.blowout_share(expected_margin)
         if (not absences and share <= 0) or not bases:
-            return {player_id: self._finish(b) for player_id, b in bases.items()}, [a for a, _ in absences]
+            return {player_id: self._finish(b, learning=learning) for player_id, b in bases.items()}, [a for a, _ in absences]
 
         minutes = {player_id: b.minutes for player_id, b in bases.items()}
         for absence, gone in absences:
@@ -544,7 +557,7 @@ class PlayerModel:
                 change = -share * (minutes[player_id] - s.blowout_pivot)
                 blowout = {"margin": expected_margin, "share": share, "minutes": change}
                 minutes[player_id] += change
-            projections[player_id] = self._finish(b, minutes[player_id], rates, moved, blowout)
+            projections[player_id] = self._finish(b, minutes[player_id], rates, moved, blowout, learning)
         return projections, [a for a, _ in absences]
 
     def _base(self, player_id, team_id, competition, season, expected_possessions=None, opponent_id=None):
@@ -632,9 +645,10 @@ class PlayerModel:
         return {"team_id": opponent_id, "factors": factors, "games": games,
                 "h2h_games": int(self.h2h.get((player_id, opponent_id, season), [0])[0])}
 
-    def _finish(self, start, minutes=None, rates=None, absence=None, blowout=None):
+    def _finish(self, start, minutes=None, rates=None, absence=None, blowout=None, learning=False):
         """The PlayerProjection from a _Base, with the minutes and output per possession absences (and blowout risk)
-        moved, if any."""
+        moved, if any. learning: leave out what add() doesn't use (the variances and the projection without the
+        opponent), as replaying thousands of games does."""
         s = self.settings
         competition, minutes_var = start.competition, start.minutes_var
         minutes = start.minutes if minutes is None else minutes
@@ -642,27 +656,25 @@ class PlayerModel:
         on_floor = minutes / 40 * start.pace
         counted = {stat: rates[stat] * on_floor for stat in COUNTED}
 
-        minutes_scale = self._minutes_scale(competition)
+        minutes_scale, dispersions = self._spread(competition)
         means, variances, parts = {}, {}, {}
         for market in SINGLE:
             mean = market_value(market, counted)
             base = sum(m * m * counted[stat] for stat, m in SINGLE[market].items())
             means[market], parts[market] = mean, (base, (mean / minutes) ** 2 * minutes_var if minutes > 0 else 0.0)
-        dispersions = {market: self._dispersion(competition, market, minutes_scale) for market in SINGLE}
         for market, pieces in COMBOS.items():
             mean = sum(means[p] for p in pieces)
             ready = all(dispersions[p] is not None for p in pieces)
             base = sum(dispersions[p] * parts[p][0] for p in pieces) if ready else None
             means[market] = mean
             parts[market] = (base, (mean / minutes) ** 2 * minutes_var if minutes > 0 else 0.0)
-            dispersions[market] = self._dispersion(competition, market, minutes_scale) if ready else None
-        for market in MARKETS:
+        for market in (() if learning else MARKETS):
             base, minutes_part = parts[market]
             d = dispersions[market]
             variances[market] = None if d is None or base is None else d * base + minutes_scale * minutes_part
 
         opponent = None
-        if start.opponent is not None:
+        if start.opponent is not None and not learning:
             factors = start.opponent["factors"]
             plain = {stat: counted[stat] / factors[stat] for stat in COUNTED}
             opponent = {**start.opponent, "without": {market: market_value(market, plain) for market in MARKETS}}
@@ -681,11 +693,14 @@ class PlayerModel:
         if projection is not None and projection.minutes >= MISS_MIN_MINUTES:
             self.minute_misses.setdefault(competition, _Misses(MISS_WINDOW)).append(
                 ((line.minutes - projection.minutes) ** 2, projection.parts["minutes_var"]))
+            self._spreads.pop(competition, None)
+            actual = {market: market_value(market, line.counts) for market in SINGLE}
+            actual.update({market: sum(actual[p] for p in pieces) for market, pieces in COMBOS.items()})
             for market in MARKETS:
                 base, minutes_part = projection.parts[market]
                 if base is None:
                     continue
-                miss = market_value(market, line.counts) - projection.means[market]
+                miss = actual[market] - projection.means[market]
                 self.misses.setdefault((competition, market), _Misses(MISS_WINDOW)).append(
                     (miss * miss, minutes_part, base))
 
@@ -867,7 +882,7 @@ def load_floor_time(games_by_competition):
 
 
 def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTINGS, before=None,
-                 team_settings=None, expected=None, model=None, absences=None, floor=None):
+                 team_settings=None, expected=None, model=None, absences=None, floor=None, learning=False):
     """Every league's games in date order: each player who played is projected just before his game is added.
 
     Yields (competition, game, line, projection). Each team's regulars who didn't play count as missing
@@ -876,6 +891,7 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
     settings), and when empty it is filled. `model`: a PlayerModel to fill (a new one by default), to keep after the walk. `absences`: a
     dict to fill with {(game_id, team_id): [Absence]}, the missing as the model counted them (the team
     model's backtest uses it). `floor`: load_floor_time's stints (loaded when not given).
+    `learning`: the projections hold only what the model learns from (see PlayerModel._finish).
     """
     model = model if model is not None else PlayerModel(settings)
     floor = load_floor_time(games_by_competition) if floor is None else floor
@@ -898,7 +914,7 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
             absent = model.missing_regulars(team_id, competition, game.season, everyone)
             own_margin = None if margin is None else (margin if team_id == game.home_id else -margin)
             projections, found = model.project_team(team_id, competition, game.season, playing, absent, pace,
-                                                    other.get(team_id), own_margin)
+                                                    other.get(team_id), own_margin, learning)
             if absences is not None:
                 absences[(game.game_id, team_id)] = found
             projected += [(line, projections.get(line.player_id)) for line in team_lines]
@@ -925,23 +941,27 @@ def _plain_walk(games_by_competition, before):
         yield competition, None, game, None
 
 
+def cached_player_lines():
+    """load_player_lines() of every league's games, kept while the database is unchanged."""
+    return _cache.get("player_lines", lambda: load_player_lines(cached_games()))
+
+
 def player_model_before(before, settings=DEFAULT_SETTINGS):
     """The PlayerModel after every played game that started before `before` (ISO time), cached while the
     database is unchanged (as analysis/projections.cached_models_before)."""
-    version = _database_version()
-    games = _cached(("games", version), load_all_games)
-    last = max((g.start_time for gs in games.values() for g in gs if g.start_time < before), default="")
+    last = last_game_before(before)
 
     def make():
-        lines, positions = _cached(("player_lines", version), lambda: load_player_lines(games))
-        floor = _cached(("floor_time", version), lambda: load_floor_time(games))
+        games, (lines, positions) = cached_games(), cached_player_lines()
+        floor = load_floor_time(games)  # not kept: big, and only this replay reads it
+        expected = cached_replay(before)[1]  # the team model's own replay: not walked a second time
         model = PlayerModel(settings)
         for _ in walk_players(games, lines, positions, settings, before=last + "~" if last else "", model=model,
-                              floor=floor):
+                              floor=floor, expected=expected, learning=True):
             pass
         return model
 
-    return _cached(("player_model", version, last, settings), make)
+    return _cache.get(("player_model", last, settings), make)
 
 
 def roster(conn, team_id, season, before):
