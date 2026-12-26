@@ -55,8 +55,8 @@ def test_old_pages_write_afternoon_hours_as_morning_ones():
 
 def test_a_date_the_site_mistyped_does_not_lose_the_game():
     html = ('<div class="esake-program-game"><img src="clock.svg"> Τετ 21 00 - 05:00</div>'
-            '<a href="EsakegameView?idgame=41A2379D">101&nbsp;-&nbsp;72</a>')
-    assert esake.list_games(html, "2011-12") == [{"idgame": "41A2379D", "score": (101, 72), "start_passed": False}]
+            '<a href="EsakegameView?idgame=41A2379E">101&nbsp;-&nbsp;72</a>')
+    assert esake.list_games(html, "2011-12") == [{"idgame": "41A2379E", "score": (101, 72), "start_passed": False}]
 
 
 def test_unlisted_playoff_rounds_are_tried_one_by_one(monkeypatch):
@@ -212,3 +212,82 @@ def test_last_season_fades_out_as_this_one_is_played():
     assert model._previous_weight(last + [this] * 10, "2026-27") == model._previous_weight(last + [this] * 12, "2026-27") == 0
     assert Model(Settings(previous_season_weight=0.5))._previous_weight(last + [this] * 12, "2026-27") == 0.5
     assert all(s.previous_season_until == 15 for s in LEAGUE_SETTINGS.values())
+
+
+# --- Loading ---
+
+def _box(points, lines, total=None):
+    """A team's box score: one player per entry of `lines` (his points)."""
+    def values(n):
+        return dict.fromkeys(esake.COLUMNS) | {"points": n, "minutes": 40.0, "ft": (n, n)}
+    box = esake.TeamBox("X", "00000008", [esake.Line(values(n), name=f"P {i}", raw_name=f"P {i}", source_player_id=f"{points}{i}")
+                                          for i, n in enumerate(lines)])
+    box.totals = esake.Line(values(sum(lines) if total is None else total))
+    return box
+
+
+def test_what_is_kept_of_an_incomplete_greek_page():
+    assert esake.box_state(_box(80, [50, 30]), 80) == "complete"
+    assert esake.box_state(_box(80, [50, 20]), 80) == "player missing"
+    assert esake.box_state(_box(80, [50, 40]), 80) == "unusable"
+    assert esake.box_state(_box(80, [50, 20], total=80), 80) == "unusable"
+    assert esake.box_state(esake.TeamBox("X", "00000008"), 80) == "unusable"
+    game = esake.EsakeGame("G", 1, "2012-01-21T15:00:00Z", None, _box(80, [50, 20]), _box(70, [40, 30]), 80, 70, [])
+    with pytest.raises(ValueError):
+        esake.build_game_bundle(game, "2011-12")
+    stats = esake.build_game_bundle(game, "2011-12", incomplete=True)["stats"]
+    assert {(s["team"], s["entity_type"]) for s in stats} == {("home", "player"), ("away", "player"), ("away", "team")}
+
+
+def test_a_shots_cell_that_cannot_be_right():
+    assert esake._made_attempted("3 - 7") == (3, 7) and esake._made_attempted("-") is None
+    with pytest.raises(esake.MalformedShots):
+        esake._made_attempted("0--1")
+
+
+def test_a_club_with_only_greek_games_folds_into_its_european_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "t.db"))
+    create_tables()
+    save_game_bundle({
+        "source": "esake", "source_game_id": "G1", "competition": {"name": "GBL", "source_competition_id": "GBL"},
+        "season": "2026-27", "start_time": "2026-10-01T18:00:00Z", "home_score": 80, "away_score": 70,
+        "home_team": {"name": "AEK Athens", "source_team_id": "00000010", "aliases": ["AEK"]},
+        "away_team": {"name": "Kavala", "source_team_id": "00000008"},
+        "stats": [{"entity_type": "team", "team": "home", "stat_name": "points", "stat_value": 80}]})
+    conn = db.get_connection()
+    try:
+        esake.link_teams(conn)  # no European AEK yet: nothing to do
+        assert conn.execute("SELECT COUNT(*) FROM source_links").fetchone()[0] == 0
+        save_game_bundle({
+            "source": "euroleague", "source_game_id": "U2015-1", "competition": {"name": "EuroCup", "source_competition_id": "U"},
+            "season": "2015-16", "start_time": "2015-10-01T18:00:00Z", "home_score": 1, "away_score": 0,
+            "home_team": {"name": "AEK Athens", "source_team_id": "AEK", "aliases": ["AEK"]},
+            "away_team": {"name": "Other", "source_team_id": "OTH"}}, conn)
+        esake.link_teams(conn)
+        esake.link_teams(conn)  # again: nothing changes
+        rows = conn.execute("SELECT id, source FROM teams WHERE name = 'AEK Athens'").fetchall()
+        assert [source for _, source in rows] == ["euroleague"]
+        aek = rows[0][0]
+        assert conn.execute("SELECT COUNT(*) FROM games WHERE home_team_id = ?", (aek,)).fetchone()[0] == 2
+        assert conn.execute("SELECT team_id FROM game_stats").fetchall() == [(aek,)]
+        assert conn.execute("SELECT source_id, entity_id FROM source_links").fetchall() == [("00000010", aek)]
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    finally:
+        conn.close()
+
+
+def test_a_failed_game_in_a_bulk_load_undoes_only_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "t.db"))
+    create_tables()
+    game = {"source": "s", "competition": {"name": "C"}, "season": "x", "start_time": "2015-10-01T18:00:00Z",
+            "home_team": {"name": "A"}, "away_team": {"name": "B"}}
+    conn = db.get_connection()
+    try:
+        save_game_bundle({**game, "source_game_id": "1"}, conn)
+        with pytest.raises(ValueError):
+            save_game_bundle({**game, "source_game_id": "2", "stats": [{"entity_type": "team", "team": "nobody"}]}, conn)
+        save_game_bundle({**game, "source_game_id": "3"}, conn)
+        conn.commit()
+        assert [r[0] for r in conn.execute("SELECT source_game_id FROM games ORDER BY id")] == ["1", "3"]
+    finally:
+        conn.close()

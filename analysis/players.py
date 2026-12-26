@@ -2,7 +2,7 @@
 
 Everything comes from the loaded data: `players` (bio from ingestion/bios.py),
 `game_appearances` and `game_stats` (his games and lines), `fixtures` (his
-team's next game). "Career" means the loaded seasons only (2024-25 on).
+team's next game). "Career" means the loaded seasons only (2007-08 on).
 A player in two leagues (Euroleague and Greek league) is one player: his
 seasons are listed per league, and the game log mixes both, newest first.
 """

@@ -146,7 +146,7 @@ export function headToHead(preview) {
   const wins = (side) => rows.filter((r) => r.winner === preview[side].team.id).length
   const away = wins('away')
   const home = wins('home')
-  let summary = 'No meetings in the loaded seasons (2024-25 on).'
+  let summary = 'No meetings in the loaded seasons (2007-08 on).'
   if (rows.length) {
     const count = `${rows.length} meeting${rows.length === 1 ? '' : 's'}`
     if (away === home) summary = `${count}, ${away}-${home}.`

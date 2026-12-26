@@ -936,7 +936,7 @@ class PlayerPageResponse(BaseModel):
     bio: PlayerBio
     season: Optional[str] = Field(description="The season of `games`.")
     seasons: list[PlayerSeason] = Field(description="Per league and season, newest first.")
-    career: list[PlayerSeason] = Field(description="Per league, over the loaded seasons only (2024-25 on).")
+    career: list[PlayerSeason] = Field(description="Per league, over the loaded seasons only (2007-08 on).")
     games: list[PlayerGame] = Field(description="Game log of `season`, every league, newest first.")
     next_game: Optional[PlayerNextGame]
 
@@ -1135,7 +1135,7 @@ class PreviewPlayer(BaseModel):
     bio: PlayerBio
     averages: PlayerAverages = Field(description="For this team, this league and season.")
     versus: Optional[PlayerAverages] = Field(
-        description="His loaded games against the other team (any club, every league, 2024-25 on), null if none.")
+        description="His loaded games against the other team (any club, every league, 2007-08 on), null if none.")
 
 
 InjuryStatus = Literal["out", "doubtful", "questionable", "probable", "available", "listed"]

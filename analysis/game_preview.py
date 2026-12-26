@@ -16,7 +16,7 @@ cut down to what the preview shows:
 - season leaders: the best per-game points, rebounds, assists and PIR among
   players with at least half of the team's games;
 - the roster: each player's averages this season and over his loaded games
-  against the other team, for any club and league ("career" = 2024-25 on).
+  against the other team, for any club and league ("career" = 2007-08 on).
 
 Plus the table(s) the two teams are in, every loaded meeting between them, and
 each team's injuries from the reports the user pasted (analysis/injuries.py).

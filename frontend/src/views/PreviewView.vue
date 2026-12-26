@@ -475,7 +475,7 @@ function openPlayer(id) {
 
           <section class="card table-card">
             <h2 v-if="mode === 'season'">Roster <span class="muted small">{{ preview.season }} {{ leagueName(preview.competition) }}, averages for this team</span></h2>
-            <h2 v-else>Career vs {{ l.opponent.team.name }} <span class="muted small">Every loaded game against them (2024-25 on), any club, every league</span></h2>
+            <h2 v-else>Career vs {{ l.opponent.team.name }} <span class="muted small">Every loaded game against them (2007-08 on), any club, every league</span></h2>
             <div class="scroll">
               <table>
                 <thead><tr>

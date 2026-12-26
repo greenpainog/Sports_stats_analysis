@@ -162,7 +162,7 @@ function openGame(id) {
         </section>
 
         <section v-if="seasons.length" class="card table-card">
-          <h2>Averages by season <span class="muted small">Career: loaded seasons only (2024-25 on)</span></h2>
+          <h2>Averages by season <span class="muted small">Career: loaded seasons only (2007-08 on)</span></h2>
           <div class="scroll">
             <table>
               <thead><tr>

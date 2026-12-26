@@ -528,14 +528,37 @@ def build_game_bundle(header, boxscore, schedule_game, competition, season, game
     }
 
 
-def ingest_game(competition, season, gamecode, download=True):
+def score_only_bundle(schedule_game, competition, season, gamecode):
+    """A game known only from the season list (an older one whose box score is missing or stopped halfway)."""
+    phase = _phase(schedule_game, f"{competition}{season} game {gamecode}")
+    home, away = schedule_game["local"], schedule_game["road"]
+    return {
+        "source": SOURCE,
+        "source_game_id": f"{competition}{season}-{gamecode}",
+        "competition": {"name": COMPETITION_NAMES[competition], "source_competition_id": competition, "gender": "men"},
+        "season": {"name": season_name(season)},
+        "home_team": _team(home["club"], None),
+        "away_team": _team(away["club"], None),
+        "start_time": utc_start_time(schedule_game),
+        "round_number": schedule_game.get("round"),
+        "phase": phase,
+        "group_name": group_name(schedule_game),
+        "is_neutral_venue": _is_neutral_venue(schedule_game, phase),
+        "status": "finished",
+        "home_score": home["score"],
+        "away_score": away["score"],
+    }
+
+
+def ingest_game(competition, season, gamecode, download=True, conn=None, schedule_game=None):
     """Fetch (or read cached) data for one game and save it.
 
     Returns (game id, note): the note says if the shot-list stats were left
     out or are incomplete, else it is "". With download=False only cached files
     are used, and a game without a cached shot list is saved without shot stats.
+    A bulk load passes its connection (it commits) and the game's season-list entry.
     """
-    schedule_game = fetch_season_games(competition, season, download)[gamecode]
+    schedule_game = schedule_game or fetch_season_games(competition, season, download)[gamecode]
     header = fetch_json("Header", competition, season, gamecode, download)
     boxscore = fetch_json("Boxscore", competition, season, gamecode, download)
     try:
@@ -549,7 +572,7 @@ def ingest_game(competition, season, gamecode, download=True):
         bundle = build_game_bundle(header, boxscore, schedule_game, competition, season, gamecode)
         note = f"no shot stats: {exc}"
     note = note or "; ".join(bundle["shot_notes"])
-    return save_game_bundle(bundle), note
+    return save_game_bundle(bundle, conn), note
 
 
 class GameInProgress(Exception):
@@ -710,16 +733,18 @@ def update_stint_possessions(conn, game_ids=None):
     for start in range(0, len(stint_ids), 900):  # SQLite caps the number of ? per statement
         chunk = stint_ids[start:start + 900]
         placeholders = ", ".join("?" for _ in chunk)
+        # Only these games' events: without it every update reads the whole table.
+        games = (f"WHERE game_id IN ({', '.join('?' for _ in game_ids)})" if game_ids is not None else "")
         rows = conn.execute(
             f"""SELECT s.id,
                        SUM(CASE WHEN e.team_id = s.team_id THEN {weight} ELSE 0 END),
                        SUM(CASE WHEN e.team_id <> s.team_id THEN {weight} ELSE 0 END)
                 FROM stints s
-                JOIN (SELECT home_stint_id AS stint_id, team_id, play_type FROM pbp_events
+                JOIN (SELECT home_stint_id AS stint_id, team_id, play_type FROM pbp_events {games}
                       UNION ALL
-                      SELECT away_stint_id, team_id, play_type FROM pbp_events) e ON e.stint_id = s.id
+                      SELECT away_stint_id, team_id, play_type FROM pbp_events {games}) e ON e.stint_id = s.id
                 WHERE s.id IN ({placeholders}) AND e.team_id IS NOT NULL
-                GROUP BY s.id""", chunk).fetchall()
+                GROUP BY s.id""", (*(game_ids or ()), *(game_ids or ()), *chunk)).fetchall()
         conn.executemany("UPDATE stints SET own_possessions = ?, opponent_possessions = ? WHERE id = ?",
                          [(own, opp, stint_id) for stint_id, own, opp in rows])
     return len(stint_ids)

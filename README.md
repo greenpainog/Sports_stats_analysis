@@ -279,6 +279,11 @@ Older seasons (2007-08 on) are downloaded into `data/raw/` first, without touchi
 `python -m ingestion.history_download` (stop it any time and run it again to carry on; `--status` says
 how far it is). It waits between 07:00 and 16:30 and while the daily update runs.
 
+`python -m ingestion.history_load` then loads them into a copy, `data/sports_analytics.older-seasons.db`, which
+replaces the real database by hand once checked. About a third of the Greek league pages before 2020-21 miss
+something: a page without player lines keeps only its score, and when a page leaves a player out, the listed
+players are kept and that team's totals are not.
+
 ## Web app (GreenStats)
 
 A Vue app in `frontend/`: ask a question, get the answer sentence on top and the game-by-game
@@ -347,7 +352,7 @@ A player's name in a box score, a top-performances card or a search answer opens
   players' bios come from their esake pages, which have no weight;
 - **Overview**: his team's next game with his record against that opponent, his latest game, his
   last 5 games, and his averages per league and season, plus career per league (loaded seasons
-  only, 2024-25 on);
+  only, 2007-08 on);
 - **Games**: one season's game log in every league; a game opens its box score;
 - **Splits**: that season by home/away, wins/losses, league and month.
 
