@@ -157,7 +157,9 @@ def test_box_scores_and_player_games_come_from_the_nba_file(league):
     assert client.get("/games/1/boxscore").json()["competition"] == "euroleague"
 
 
-def test_nba_ids_without_the_file_are_not_found_and_make_no_file():
+def test_nba_ids_without_the_file_are_not_found_and_make_no_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "main.db"))
+    create_tables()
     client = TestClient(app)
     for path in ("/games/1000000/boxscore", "/games/1000000/players/1000000", "/teams/1000000", "/players/1000000"):
         assert client.get(path).status_code == 404
