@@ -95,8 +95,36 @@ def test_the_endpoints_read_the_nba_file(league):
     leaders = client.get("/performances", params={"competition": "nba", "scope": "season"}).json()["leaders"]
     assert list(leaders) == ["points", "efficiency", "total_rebounds", "assists"]
     assert leaders["efficiency"][0]["stats"]["efficiency"] == 42
-    for path in ("/previews/nba/1", "/projections/nba/1"):
-        assert client.get(path).status_code in (404, 422)  # not yet
+
+
+def test_a_preview_reads_the_nba_file(league):
+    client = TestClient(app)
+    page = client.get("/previews/nba/3").json()  # Miami at Boston, the third game
+    assert (page["home"]["team"]["name"], page["away"]["team"]["name"]) == ("Boston Celtics", "Miami Heat")
+    assert "cup_final" in [g["phase"] for g in page["home"]["season_games"]]
+    leader = {l["stat"]: l for l in page["home"]["leaders"]}
+    assert leader["efficiency"]["value"] == 37 and "pir" not in leader  # 36 and 38: not the cup final's 42
+    assert client.get("/previews/nba/3/projection").status_code == 400  # too few games to project from
+    assert client.get("/previews/nba/999").status_code == 404
+
+
+def test_who_steps_up_in_the_nba(league):
+    with db.get_connection("nba") as conn:
+        team, player = [conn.execute(f"SELECT id FROM {t} WHERE name = ?", (n,)).fetchone()[0]
+                        for t, n in (("teams", "Boston Celtics"), ("players", "Star 2"))]
+    found = TestClient(app).get(f"/teams/{team}/without/{player}").json()
+    assert found["leagues"] == ["nba"] and found["missed"]["games"] == 1
+    assert found["on_floor"]["games"] == 0
+
+
+def test_previews_without_the_nba_file_are_not_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "NBA_DATABASE_FILE", str(tmp_path / "none.db"))
+    monkeypatch.setattr(db, "DATABASE_FILE", str(tmp_path / "main.db"))
+    create_tables()
+    client = TestClient(app)
+    for end in ("", "/projection", "/players"):
+        assert client.get(f"/previews/nba/1{end}").status_code == 404
+    assert not (tmp_path / "none.db").exists()
 
 
 def test_the_calendar_has_every_league(league):

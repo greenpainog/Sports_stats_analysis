@@ -21,9 +21,10 @@ These are reasons shown next to a line, not weights in the model.
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from database.db import get_connection
+from analysis.stat_query import LEAGUE_PAGES
+from database.db import NBA, get_connection
 
-LEAGUE_SHORT = {"E": "Euroleague", "U": "EuroCup", "GBL": "GBL"}
+LEAGUE_SHORT = {"E": "Euroleague", "U": "EuroCup", "GBL": "GBL", LEAGUE_PAGES[NBA]: "NBA"}
 ROTATION_GAMES = 5  # the team's last games of a league
 ROTATION_MINUTES = 10  # a player "in the rotation" played this much
 TOP = 7
@@ -161,6 +162,7 @@ def team_factors(conn, team_id, code, season, season_start, before, league_rotat
     if not games:
         return result
     say = result.sentences.append
+    leagues = "" if code == LEAGUE_PAGES[NBA] else " (every league)"
     others = _names(conn, {g[3] if g[4] == team_id else g[4] for g in games})
 
     # Schedule.
@@ -171,9 +173,9 @@ def team_factors(conn, team_id, code, season, season_start, before, league_rotat
     opponent = others.get(last[3] if last[4] == team_id else last[4], "?")
     margin = _margin(last, team_id)
     where = "vs" if last[3] == team_id else "at"
-    say(f"{name}: {_games(week)} in the last 7 days and {fortnight} in the last 14 (every league); last played "
+    say(f"{name}: {_games(week)} in the last 7 days and {fortnight} in the last 14{leagues}; last played "
         f"{rest:.1f} days before, {'W' if margin > 0 else 'L'} {margin:+d} {where} {opponent} "
-        f"({LEAGUE_SHORT.get(last[2], last[2])}).")
+        f"({LEAGUE_SHORT.get(last[2], last[2])}).".replace(" (NBA)", ""))
 
     # Form in this league alone, for teams in two competitions.
     codes = {g[2] for g in games}
@@ -211,7 +213,7 @@ def team_factors(conn, team_id, code, season, season_start, before, league_rotat
     heaviest = sorted(load.items(), key=lambda kv: -kv[1][0])[:LOAD_SHOWN]
     if heaviest:
         names = _players(conn, {p for p, _ in heaviest})
-        say(f"{name} heaviest minutes, last {LOAD_DAYS} days (every league): " + "; ".join(
+        say(f"{name} heaviest minutes, last {LOAD_DAYS} days{leagues}: " + "; ".join(
             f"{names.get(p, '?')} {total:.0f} min in {count} games" for p, (total, count) in heaviest) + ".")
 
     # Absences, from the latest report (never inferred from missed games).
@@ -227,7 +229,7 @@ def team_factors(conn, team_id, code, season, season_start, before, league_rotat
 
 def game_factors(code, season, home_id, away_id, before):
     """{'home': TeamFactors, 'away': TeamFactors} for a game of league `code` starting at `before`."""
-    conn = get_connection()
+    conn = get_connection(NBA if code == LEAGUE_PAGES[NBA] else None)
     try:
         season_start = conn.execute(
             """SELECT MIN(g.start_time) FROM games g JOIN seasons s ON s.id = g.season_id

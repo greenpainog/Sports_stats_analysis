@@ -46,7 +46,7 @@ import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { keepInView } from '../lib/anchor.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
-import { formatAverage, leagueName } from '../lib/stats.js'
+import { firstSeason, formatAverage, leagueColumns, leagueName } from '../lib/stats.js'
 import { VENUES, advancedGroups, compareGroups, venueCaption } from '../lib/compare.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
@@ -138,7 +138,10 @@ const day = computed(() => (preview.value ? new Date(preview.value.start_time).t
   weekday: 'short', day: 'numeric', month: 'short' }) : ''))
 
 // The Lineups tab: both teams in the order shown, each with the other (for "Career vs").
-const LEADER_LABELS = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR' }
+const LEADER_LABELS = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR', efficiency: 'EFF' }
+const rosterColumns = computed(() => leagueColumns(ROSTER_COLUMNS, props.league))
+const nba = computed(() => props.league === 'nba')
+const phases = computed(() => (nba.value ? 'regular season' : 'all phases'))
 const lineups = computed(() => (preview.value && tab.value === 'lineups' ? order.value.map((side) => {
   const team = preview.value[side]
   return {
@@ -272,10 +275,10 @@ function openPlayer(id) {
 
             <VersusCard v-if="stats.length" title="Team stats" :teams="[preview[order[0]].team, preview[order[1]].team]"
                         :keys="order" :groups="[{ rows: stats }]">
-              <p class="foot muted small">Per game, {{ preview.season }}, all phases. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
+              <p class="foot muted small">Per game, {{ preview.season }}, {{ phases }}. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
             </VersusCard>
 
-            <section class="card injuries">
+            <section v-if="!nba" class="card injuries">
               <h2>Injury report <span class="muted small">per Basketnews</span></h2>
               <div class="injury-grid">
                 <div v-for="t in injuries" :key="t.side" class="injury-col">
@@ -406,7 +409,7 @@ function openPlayer(id) {
       <!-- Statistics and Advanced Stats: the same All / Home / Away sliders, box-score or advanced stats -->
       <template v-else-if="tab === 'statistics' || tab === 'advanced'">
         <div class="compare-top">
-          <p v-if="tab === 'advanced'" class="muted small">Every advanced stat, {{ preview.season }}, all phases, from
+          <p v-if="tab === 'advanced'" class="muted small">Every advanced stat, {{ preview.season }}, {{ phases }}, from
             the box scores: ratings are points per 100 possessions, the four factors are what wins games (shooting,
             turnovers, rebounding, free throws). Rank among {{ preview.team_count }} teams, 1st = best (pace,
             possessions and shot mix just describe a style). Home or away numbers are ranked among every team's home
@@ -416,7 +419,7 @@ function openPlayer(id) {
             <button type="button" :class="{ active: compareView === 'allowed' }" @click="compareView = 'allowed'">Allowed</button>
           </div>
           <p v-if="tab === 'statistics'" class="muted small">{{ compareView === 'own'
-            ? `What each team does per game, ${preview.season}, all phases. Rank among ${preview.team_count} teams, 1st = best.`
+            ? `What each team does per game, ${preview.season}, ${phases}. Rank among ${preview.team_count} teams, 1st = best.`
             : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}
             Home or away numbers are ranked among every team's home (or away) games.</p>
         </div>
@@ -475,12 +478,12 @@ function openPlayer(id) {
 
           <section class="card table-card">
             <h2 v-if="mode === 'season'">Roster <span class="muted small">{{ preview.season }} {{ leagueName(preview.competition) }}, averages for this team</span></h2>
-            <h2 v-else>Career vs {{ l.opponent.team.name }} <span class="muted small">Every loaded game against them (2007-08 on), any club, every league</span></h2>
+            <h2 v-else>Career vs {{ l.opponent.team.name }} <span class="muted small">Every loaded game against them ({{ firstSeason(league) }} on), any club{{ nba ? '' : ', every league' }}</span></h2>
             <div class="scroll">
               <table>
                 <thead><tr>
                   <th class="left">PLAYER</th><th class="left">#</th><th class="left wide">POS</th>
-                  <th v-for="c in ROSTER_COLUMNS" :key="c.key" :title="mode === 'versus' && c.key === 'games' ? 'Games against them' : c.title"
+                  <th v-for="c in rosterColumns" :key="c.key" :title="mode === 'versus' && c.key === 'games' ? 'Games against them' : c.title"
                       :class="{ wide: c.wide }">{{ c.label }}</th>
                 </tr></thead>
                 <tbody>
@@ -493,7 +496,7 @@ function openPlayer(id) {
                     </td>
                     <td class="left muted">{{ r.jersey }}</td>
                     <td class="left wide muted">{{ r.position }}</td>
-                    <td v-for="c in ROSTER_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
+                    <td v-for="c in rosterColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
                   </tr>
                 </tbody>
               </table>

@@ -5,7 +5,6 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { stripDay } from '../lib/league.js'
 import { matchupText, scoreText, sideOrder } from '../lib/matchup.js'
-import { hasPreviews } from '../lib/stats.js'
 import { cardFooter, statusLabel, winner } from '../lib/scores.js'
 import TeamBadge from './TeamBadge.vue'
 
@@ -16,7 +15,6 @@ const won = computed(() => winner(props.game))
 const sides = computed(() => sideOrder(props.game.competition).map((side) => (
   { side, team: props.game[side], score: props.game[`${side}_score`] })))
 const footer = computed(() => cardFooter(props.game))
-const linked = computed(() => Boolean(props.game.game_id) || hasPreviews(props.game.competition))
 const target = computed(() => (props.game.game_id
   ? { name: 'game', params: { id: props.game.game_id } }
   : { name: 'preview', params: { league: props.game.competition, id: props.game.source_game_id } }))
@@ -26,8 +24,7 @@ const label = computed(() => (props.game.game_id
 </script>
 
 <template>
-  <component :is="linked ? RouterLink : 'div'" :to="linked ? target : undefined" class="game card" :class="[game.status, { link: linked }]"
-             :aria-label="linked ? label : undefined">
+  <RouterLink :to="target" class="game card link" :class="game.status" :aria-label="label">
     <div class="status">
       <span v-if="game.status === 'in_progress'" class="live-dot" />
       <span v-if="showDay" class="day">{{ stripDay(game) }} ·</span>
@@ -40,7 +37,7 @@ const label = computed(() => (props.game.game_id
       <span class="score">{{ s.score ?? '' }}</span>
     </div>
     <div v-if="footer" class="footer muted">{{ footer }}</div>
-  </component>
+  </RouterLink>
 </template>
 
 <style scoped>

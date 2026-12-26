@@ -84,7 +84,7 @@ def _consensus(rows, kind):
 def market_lines_for(competition, source_game_id, conn=None):
     """The game's market lines, or None when none were fetched (or this database has no such table)."""
     own = conn is None
-    conn = conn or get_connection()
+    conn = conn or get_connection(competition)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'market_lines'").fetchone():
             return None

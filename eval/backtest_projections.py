@@ -4,6 +4,7 @@
     python -m eval.backtest_projections --tune     # also try other settings (picked on older seasons only)
     python -m eval.backtest_projections --tune-absences   # the missing-player weights, picked the same way
     python -m eval.backtest_projections --tune-factors    # the Four Factors blend, picked the same way
+    python -m eval.backtest_projections --nba      # the NBA alone, into data/projections/backtest_nba.json
 
 Every played game is projected from the games before it only, as if it were the
 day of the game (analysis/projections.walk). Then the result is compared:
@@ -35,10 +36,11 @@ from dataclasses import replace
 from analysis.player_projections import load_player_lines, walk_players
 from analysis.projections import (LEAGUE_SETTINGS, PERIOD_NAMES, Settings, load_all_games, load_games,
                                   suggest, walk_all, with_absences)
-from analysis.stat_query import COMPETITIONS
+from database.db import NBA
 
 MIN_SEASON_GAMES = 3
 OUTPUT = Path(__file__).resolve().parent.parent / "data" / "projections" / "backtest.json"
+NBA_OUTPUT = OUTPUT.with_name("backtest_nba.json")
 
 
 def _won(line, game):
@@ -66,7 +68,7 @@ def backtest(competition, settings=None, games=None):
     (form and rest then include the other leagues' games)."""
     if games is not None:
         return backtest_all({competition: games}, {competition: settings or LEAGUE_SETTINGS[competition]})[competition]
-    return backtest_all(load_all_games(), {**LEAGUE_SETTINGS, **({competition: settings} if settings else {})})[competition]
+    return backtest_all(load_all_games(competition), {**LEAGUE_SETTINGS, **({competition: settings} if settings else {})})[competition]
 
 
 def load_absences(games_by_competition):
@@ -285,12 +287,14 @@ def main():
     parser.add_argument("--tune-factors", action="store_true",
                         help="try the Four Factors blend, picked on older seasons")
     parser.add_argument("--no-absences", action="store_true", help="score the ratings alone, nobody missing")
+    parser.add_argument("--nba", action="store_true", help="the NBA instead of the European leagues")
     args = parser.parse_args()
-    games = load_all_games()
+    games = load_all_games(NBA if args.nba else None)
+    output = NBA_OUTPUT if args.nba else OUTPUT
     absences = None if args.no_absences else load_absences(games)
-    settings = dict(LEAGUE_SETTINGS)
+    settings = {competition: LEAGUE_SETTINGS[competition] for competition in games}
     if args.tune:
-        for competition in COMPETITIONS:
+        for competition in games:
             miss, settings[competition] = tune(competition, games[competition])
             print(f"{competition}: best settings on older seasons {settings[competition]} (team miss {miss:.2f})")
     if args.tune_form:
@@ -322,11 +326,11 @@ def main():
               f"{best.factor_margin_weight}, shooting prior x{best.shoot_prior}, "
               f"allowed shooting x{best.defence_shoot_prior} (margin + total miss {miss:.3f})")
     seasons = backtest_all(games, settings, absences=absences)
-    results = {c: {"settings": asdict(settings[c]), "seasons": seasons[c]} for c in COMPETITIONS}
+    results = {c: {"settings": asdict(settings[c]), "seasons": seasons[c]} for c in games}
     print(report(results))
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(json.dumps(results, indent=1), encoding="utf-8")
-    print(f"\nSaved {OUTPUT}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(results, indent=1), encoding="utf-8")
+    print(f"\nSaved {output}")
 
 
 if __name__ == "__main__":

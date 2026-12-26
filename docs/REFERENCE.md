@@ -602,12 +602,25 @@ back.
   the NBA) apply separately to the data, so the NBA stays on this PC until that is decided.
   - It goes into **a database of its own, `data/nba.db`**, with the same tables: the daily job puts the main
     database online, and NBA players mustn't appear in European rankings or name searches. The loader refuses
-    the main file. No scheduled job loads it.
+    the main file. The daily update loads its new games where the file exists (`update_nba`); nothing uploads it.
   - The league page and the calendar read it: `GET /games`, `/seasons`, `/standings` and `/performances` take
     `competition=nba` (`LEAGUE_PAGES` in `analysis/stat_query.py`; `get_connection("nba")` opens the file, at
     `NBA_DB_PATH` if set). Its games, teams and players are numbered from 1,000,000 (`db.NBA_FIRST_ID`), so an id
     tells which file it is in. Without the file, as on the public site, `/session` says `nba: false` and the menu
-    keeps "Soon". Projections and game previews don't know the NBA yet.
+    keeps "Soon".
+  - **Previews and projections** (`/previews/nba/{id}`, `/projection`, `/players`) use the same models as Europe,
+    replayed on the NBA's games alone, with settings of its own, picked on 2024-26 and checked on 2026-27 (410
+    games). Team model (`LEAGUE_SETTINGS["nba"]`): only the second game of a back-to-back is short rest (2 points),
+    the Four Factors are half of the total, and a missing scorer counts a quarter of what he does in Europe. Player
+    model (`NBA_SETTINGS`): 48-minute games, faster-moving minutes. Backtests: `python -m eval.backtest_projections
+    --nba` and `python -m eval.backtest_player_projections --nba` (into `data/projections/*_nba.json`).
+    On 2026-27 the projected score misses the margin by 11.23 points and the total by 14.69, hardly better than
+    plain season averages (11.25 and 14.66); the winner was right in 64.6%. The chances hold: lines given 75% or
+    more came in 77.3%. Player picks came in 64.5%, where the model said 66.4%.
+  - There is no NBA injury report: a preview counts nobody as missing until someone is marked out on Player picks.
+    With everyone healthy the projected minutes of a roster add up to well over 240.
+  - Its game lines come from The Odds API, twice a day with the Euroleague's (`ingestion/odds_api.py`), into the
+    NBA's file. A game must start within 8 hours of the bookmaker's time: two teams can meet again the next day.
   - Questions (`/ask`, `/agent`, `/query`, the rankings): `competition: "nba"` reads the NBA's file
     (`league_connection`). When none is named, `is_nba_name` in `api/service.py` decides: a name with games in
     Europe in the asked season is Europe's, else the NBA's. No phase means the regular season, except for

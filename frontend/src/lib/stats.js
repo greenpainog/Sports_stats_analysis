@@ -141,9 +141,6 @@ export const LEAGUES = [
   { id: 'nba', name: 'NBA', short: 'NBA' }, // only where it is loaded: use shownLeagues (lib/session.js) for menus
 ]
 
-/** False while a league's coming games have no preview yet: they are then plain text. */
-export const hasPreviews = (competition) => competition !== 'nba'
-
 /** Columns for a league: the NBA has its own efficiency where Europe has PIR. */
 export const leagueColumns = (columns, competition) => (competition !== 'nba' ? columns : columns.map((c) => (
   c.key === 'pir' ? { ...c, key: 'efficiency', label: 'EFF', title: c.title.replace('Performance index rating', 'Efficiency') } : c)))

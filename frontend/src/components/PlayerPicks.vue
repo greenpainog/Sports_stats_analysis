@@ -34,6 +34,7 @@ function setOut(value) {
   router.replace({ query: { ...route.query, out: value } })
 }
 
+const nba = computed(() => props.league === 'nba')
 const loading = ref(true)
 const updating = ref(false) // a what-if is loading: the last numbers stay on screen
 const error = ref(null)
@@ -149,7 +150,9 @@ async function choose(playerId, market = null) {
     </p>
     <p class="small source">
       <template v-if="data.out_from === 'page'">Your what-if: the players marked out below.
-        <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
+        <button type="button" class="link-button" @click="setOut(undefined)">{{ nba ? 'Back to everyone playing' : 'Back to the injury report' }}</button></template>
+      <template v-else-if="nba">Nobody counted as missing: no NBA injury report is loaded yet. Mark a player out to see
+        what changes.</template>
       <template v-else>Missing: whoever the latest injury report (per Basketnews) lists as out. Mark another player out,
         or put one back in, to see what changes.</template>
       <span v-if="updating" class="muted"> Updating…</span>
@@ -224,7 +227,7 @@ async function choose(playerId, market = null) {
             </tbody>
           </table>
         </div>
-        <p class="foot muted small">▲ ▼ the projection is well above or below his season average (every league).
+        <p class="foot muted small">▲ ▼ the projection is well above or below his season average{{ nba ? '' : ' (every league)' }}.
           +/− after the minutes: what the missing players change. Hover a number for its season average and what
           the opponent's defence and blowout risk change. Every projection assumes he plays. Click a player for every line.</p>
       </section>
@@ -248,7 +251,7 @@ async function choose(playerId, market = null) {
         <table class="lines">
           <thead><tr>
             <th class="left">MARKET</th><th title="The projection">PROJ</th><th title="80% of his games land in this range">80%</th>
-            <th title="This season, every league">SEASON</th><th class="left wide">LAST 5</th>
+            <th :title="nba ? 'This season' : 'This season, every league'">SEASON</th><th class="left wide">LAST 5</th>
             <th class="left wide">VS {{ selected.opponent.name.toUpperCase() }}</th>
             <th title="The bookmaker's line">LINE</th><th>OVER</th><th>UNDER</th>
           </tr></thead>

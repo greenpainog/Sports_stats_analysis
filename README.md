@@ -591,6 +591,7 @@ fetching anything; those rows are marked `replayed`, because the model's chance 
 The projection's `market` holds them: the market line of each market (the winner's median prices; the
 handicap and total the most bookmakers offer, at their median price) and each bookmaker's own lines,
 all with the model's chance. The Odds API has no Euroleague player props, no EuroCup and no Greek league.
+Where the NBA is loaded, each run asks for its game lines too: about 360 of the 500 monthly credits in all.
 
 ## Player lines (PropLine, on your PC only)
 
@@ -705,7 +706,7 @@ Every endpoint, filter and stat is in [docs/REFERENCE.md](docs/REFERENCE.md).
   - The data itself isn't redistributed: only the few example answers above.
 - **Greek league (Stoiximan GBL):** esake.gr game pages. Their terms allow personal use only, so
   the Greek data stays local and isn't shown in this README.
-- **NBA (on your PC only: its league, team, player and box score pages, the Scores page and questions):** [SportsDataverse](https://github.com/sportsdataverse/sportsdataverse-data)'s
+- **NBA (on your PC only: its pages, questions, game previews and projections):** [SportsDataverse](https://github.com/sportsdataverse/sportsdataverse-data)'s
   open files. Data: SportsDataverse (sportsdataverse.org), CC BY 4.0. That licence covers their own work;
   the data starts with ESPN, whose terms apply separately, so it stays local.
 - **Being polite to both sources:** every page is fetched once and saved under `data/raw/`

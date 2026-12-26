@@ -1130,9 +1130,9 @@ class WithoutPlayerResponse(BaseModel):
     team: Named
     player: Named
     season: str
-    competition: Literal["all", "euroleague", "eurocup", "greek_league"]
+    competition: QueryCompetition
     seasons: list[str] = Field(description="Every season he played for the team, newest first.")
-    leagues: list[Competition] = Field(description="The team's leagues this season where he played for it.")
+    leagues: list[LeaguePage] = Field(description="The team's leagues this season where he played for it.")
     absent: Optional[StepUpLine] = Field(description="His own numbers per game in the games he played.")
     missed: StepUpView = Field(description="The games he missed, from the box scores (every league).")
     on_floor: StepUpView = Field(description="The minutes he sat in the games he played, from the play-by-play "
@@ -1143,7 +1143,7 @@ class WithoutPlayerResponse(BaseModel):
 
 
 class PreviewLeader(BaseModel):
-    stat: Literal["points", "total_rebounds", "assists", "pir"]
+    stat: Literal["points", "total_rebounds", "assists", "pir", "efficiency"]
     player: Named
     value: float = Field(description="Per game, this league and season.")
     games: int
@@ -1188,8 +1188,8 @@ class ReportOnlyInjury(BaseModel):
 class SeasonGameRow(BaseModel):
     game_id: int
     start_time: str
-    competition: Competition
-    phase: Optional[Phase]
+    competition: LeaguePage
+    phase: Optional[PagePhase]
     round_number: Optional[int]
     venue: Venue
     opponent: Named
@@ -1220,7 +1220,7 @@ class PreviewTeam(BaseModel):
     stats: list[TeamStatLine] = Field(description="Per game, with league ranks (1 = best).")
     venue_stats: VenueSplits = Field(description="The same stats over its home games and its away games only.")
     leaders: list[PreviewLeader] = Field(description=(
-        "Best per-game points, rebounds, assists and PIR among players with at least half of the team's games."))
+        "Best per-game points, rebounds, assists and PIR (the NBA: efficiency) among players with at least half of the team's games."))
     players: list[PreviewPlayer] = Field(description="Everyone who played for it this season, most points first.")
     injuries: list[Injury] = Field(description="From the latest Basketnews injury report, worst first.")
     report_only: list[ReportOnlyInjury] = Field(default_factory=list, description=(
@@ -1230,7 +1230,7 @@ class PreviewTeam(BaseModel):
 class PreviewMeeting(BaseModel):
     game_id: int
     start_time: str
-    competition: Competition
+    competition: LeaguePage
     season: str
     home: Named
     away: Named
@@ -1239,7 +1239,7 @@ class PreviewMeeting(BaseModel):
 
 
 class GamePreviewResponse(BaseModel):
-    competition: Competition
+    competition: LeaguePage
     season: str
     source_game_id: str = Field(description="The league's own game id.")
     game_id: Optional[int] = Field(description="The played game's id (for its box score), null until played.")
@@ -1408,7 +1408,7 @@ class OddsPageResponse(BaseModel):
 
 class GameProjectionResponse(BaseModel):
     """A suggestion, not a promise: see method and track_record."""
-    competition: Competition
+    competition: LeaguePage
     season: str
     source_game_id: str
     start_time: str

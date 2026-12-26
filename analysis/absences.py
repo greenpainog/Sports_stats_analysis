@@ -29,9 +29,9 @@ from typing import Optional
 
 from analysis.lineups import SMALL_SAMPLE_MINUTES
 from analysis.pbp_query import ratings
-from analysis.stat_query import ALL_LEAGUES, COMPETITIONS, QueryError
+from analysis.stat_query import ALL_LEAGUES, LEAGUE_PAGES, QueryError
 from analysis.teams import LEAGUE
-from database.db import get_connection
+from database.db import NBA, get_connection, league_file
 from ingestion.play_by_play import EVENT_STATS
 
 # Per teammate: per game (games he missed) or per 40 minutes (minutes he sat).
@@ -272,7 +272,8 @@ def _on_floor_view(conn, team_id, absent_id, games, people, competition):
     usable = _usable(conn, played)
     view = View(games=len(usable))
     if competition == "greek_league" or (games and not any(g[1] in PBP_CODES for g in games)):
-        view.note = "The Greek league has no play-by-play, so who was on the floor isn't known."
+        league = "NBA" if league_file(team_id) == NBA else "Greek league"
+        view.note = f"The {league} has no play-by-play{' here' if league == 'NBA' else ''}, so who was on the floor isn't known."
         return view
     if len(usable) < len(played):
         view.note = (f"{len(played) - len(usable)} of his {len(played)} games left out: no play-by-play, or "
@@ -334,9 +335,9 @@ def without_player(team_id, absent_id, season=None, competition=ALL_LEAGUES):
     season: a season he played for the team; by default the latest. competition: 'all' (default)
     or one league. Raises QueryError when he never played for the team, or not that season.
     """
-    if competition != ALL_LEAGUES and competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)} or {ALL_LEAGUES}.")
-    conn = get_connection()
+    if competition != ALL_LEAGUES and competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)} or {ALL_LEAGUES}.")
+    conn = get_connection(league_file(team_id))
     try:
         team = conn.execute("SELECT name FROM teams WHERE id = ?", (team_id,)).fetchone()
         player = conn.execute("SELECT name FROM players WHERE id = ?", (absent_id,)).fetchone()
@@ -352,7 +353,7 @@ def without_player(team_id, absent_id, season=None, competition=ALL_LEAGUES):
                              f"(he did in {', '.join(seasons)}).")
         every = _games(conn, team_id, absent_id, season)
         leagues = [LEAGUE.get(code, code) for code in dict.fromkeys(g[1] for g in every)]
-        games = every if competition == ALL_LEAGUES else [g for g in every if g[1] == COMPETITIONS[competition]]
+        games = every if competition == ALL_LEAGUES else [g for g in every if g[1] == LEAGUE_PAGES[competition]]
         people = {player_id: (name, position) for player_id, name, position in conn.execute(
             """SELECT DISTINCT p.id, p.name, p.position FROM players p JOIN game_appearances a ON a.player_id = p.id
                JOIN games g ON g.id = a.game_id JOIN seasons s ON s.id = g.season_id

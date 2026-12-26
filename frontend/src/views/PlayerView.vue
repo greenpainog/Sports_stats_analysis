@@ -12,7 +12,7 @@ import { getPlayer } from '../lib/api.js'
 import {
   AVERAGE_COLUMNS, GAME_COLUMNS, bioFacts, gameRows, logSeasons, nextGameLine, seasonRows, splits, versusLine,
 } from '../lib/player.js'
-import { firstSeason, hasPreviews, leagueColumns } from '../lib/stats.js'
+import { firstSeason, leagueColumns } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
@@ -60,7 +60,6 @@ const league = computed(() => page.value?.seasons[0]?.competition)
 const nba = computed(() => league.value === 'nba')
 const gameColumns = computed(() => leagueColumns(GAME_COLUMNS, league.value))
 const averageColumns = computed(() => leagueColumns(AVERAGE_COLUMNS, league.value))
-const previews = computed(() => hasPreviews(next.value?.competition))
 
 function setQuery(change) {
   router.replace({ query: { ...route.query, ...change } })
@@ -74,7 +73,6 @@ function back() {
   else router.push({ name: 'home' })
 }
 function openPreview(game) {
-  if (!previews.value) return
   router.push({ name: 'preview', params: { league: game.competition, id: game.source_game_id } })
 }
 function openGame(id) {
@@ -119,8 +117,8 @@ function openGame(id) {
       <!-- Overview -->
       <template v-if="tab === 'overview'">
         <div class="cards">
-          <section v-if="next" class="card mini" :class="{ link: previews }" :role="previews ? 'link' : undefined"
-                   :tabindex="previews ? 0 : undefined" :title="previews ? 'Game preview' : undefined"
+          <section v-if="next" class="card mini link" role="link"
+                   tabindex="0" title="Game preview"
                    @click="openPreview(next)" @keydown.enter="openPreview(next)">
             <h2>Next game</h2>
             <p class="big">

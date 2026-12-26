@@ -23,6 +23,8 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    pages of players new to a team.
    Then the Basketnews injury report the injury script last saved
    (scripts/injuries.json, ingestion/injury_report.py; nothing is fetched).
+   Then the NBA's new games, into its own database (data/nba.db), on a PC where
+   it is loaded (ingestion/nba.py: this season's files, once a day).
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -179,7 +181,8 @@ def run(today=None):
              ("Greek league", update_greek_league, (season_name,)),
              ("Fixtures", update_fixture_lists, (season_start, season_name)),
              ("Pictures", update_pictures, (season_start,)),
-             ("Injury report", update_injury_report, ()))
+             ("Injury report", update_injury_report, ()),
+             ("NBA", update_nba, (season_name,)))
     for name, step, args in steps:
         if name == "Greek league":
             time.sleep(euroleague.SECONDS_BETWEEN_REQUESTS)  # each loader times only its own requests
@@ -209,6 +212,25 @@ def update_pictures(season_start):
     for idplayer, error in greek["failed"]:
         log.error("  FAILED esake player page %s: %s", idplayer, error)
     return len(greek["failed"])
+
+
+def update_nba(season_name):
+    """This season's NBA games into its own database (data/nba.db), where it is loaded; failures.
+
+    The file never goes online: update_azure sends the main database only."""
+    if not db.has_nba():
+        return 0
+    from ingestion import nba  # here: it needs this module's current_season
+
+    conn = db.get_connection(db.NBA)
+    try:
+        saved, to_come, notes = nba.load_season(conn, nba.season_year(season_name), current=True)
+    finally:
+        conn.close()
+    log.info("NBA %s: %d game(s) saved (the last days' again), %d to come", season_name, saved, to_come)
+    for note in notes:
+        log.info("  %s", note)
+    return 0
 
 
 def update_injury_report():
