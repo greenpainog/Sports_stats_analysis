@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { performanceLine, record, roundHeading, signed, stripGames, zone, zonesOf } from './league.js'
+import { gameRounds, gameTeams, performanceLine, record, signed, stripGames, zone, zonesOf } from './league.js'
 
 // Dates are built in local time, so these tests pass in any time zone.
 const at = (y, m, d, h = 19) => new Date(y, m - 1, d, h).toISOString()
@@ -24,21 +24,35 @@ describe('games strip', () => {
   })
 })
 
+describe('games by round', () => {
+  const game = (id, month, day, phase, round, home = 1, away = 2) => ({
+    id, start_time: at(2027, month, day), phase, round_number: round,
+    home: { id: home, name: `Team ${home}` }, away: { id: away, name: `Team ${away}` } })
+  const games = [
+    game('p2', 5, 24, 'playoffs', null), game('r1b', 1, 6, 'regular_season', 1), game('r1a', 1, 5, 'regular_season', 1),
+    game('late', 1, 20, 'regular_season', 1), // put off: still in its own round
+    game('r2', 1, 12, 'regular_season', 2, 3, 1), game('p1', 5, 20, 'playoffs', null),
+  ]
+
+  it('puts the last round and its last game first for the match history', () => {
+    const rounds = gameRounds(games, { latest: true })
+    expect(rounds.map((r) => r.title)).toEqual(['Playoffs', 'Round 2', 'Round 1'])
+    expect(rounds.map((r) => r.days)).toEqual(['May 20 – May 24', 'Jan 12', 'Jan 5 – Jan 20'])
+    expect(rounds.map((r) => r.games.map((g) => g.id))).toEqual([['p2', 'p1'], ['r2'], ['late', 'r1b', 'r1a']])
+  })
+
+  it('goes forward for the schedule, and names later phases with their round', () => {
+    expect(gameRounds(games).map((r) => r.games[0].id)).toEqual(['r1a', 'r2', 'p1'])
+    expect(gameRounds([game('f', 5, 30, 'final_four', 47)])[0].title).toBe('Final Four · Round 47')
+    expect(gameRounds([])).toEqual([])
+  })
+
+  it('lists each team once, by name', () => {
+    expect(gameTeams(games).map((t) => t.name)).toEqual(['Team 1', 'Team 2', 'Team 3'])
+  })
+})
+
 describe('performances', () => {
-  const round = { phase: 'regular_season', round_number: 15, games_played: 7, games_in_round: 10 }
-
-  it('says how much of the round is played', () => {
-    expect(roundHeading(round)).toBe('Round 15 · 7 of 10 games played')
-    expect(roundHeading({ ...round, games_played: 10 })).toBe('Round 15 · all 10 games played')
-  })
-
-  it('gives the dates when there are no round numbers', () => {
-    const playoffs = { phase: 'playoffs', round_number: null, games_played: 2, games_in_round: null,
-      first_game: at(2027, 5, 20), last_game: at(2027, 5, 24) }
-    expect(roundHeading(playoffs)).toBe('Playoffs · May 20 – May 24')
-    expect(roundHeading({ ...playoffs, last_game: playoffs.first_game })).toBe('Playoffs · May 20')
-  })
-
   it('describes a line from the player\'s side, with the game\'s other stats', () => {
     const line = {
       team: { name: 'Paris' }, opponent: { name: 'Bayern' }, home: false, team_score: 87, opponent_score: 77,
@@ -59,6 +73,15 @@ describe('standings', () => {
     expect(zone('eurocup', 1)).toBeNull()
     expect(zonesOf('euroleague')).toEqual(['playoffs', 'play-in'])
     expect(zonesOf('eurocup')).toEqual([])
+  })
+
+  it('follows the format of the season shown', () => {
+    expect(zonesOf('euroleague', '2023-24')).toEqual(['playoffs', 'play-in'])
+    expect([8, 9].map((rank) => zone('euroleague', rank, '2018-19'))).toEqual(['playoffs', null])
+    expect(zonesOf('euroleague', '2012-13')).toEqual([]) // groups
+    expect(zonesOf('euroleague', '2019-20')).toEqual([]) // stopped: no playoffs
+    expect(zone('greek_league', 8, '2007-08')).toBe('playoffs')
+    expect(zonesOf('greek_league', '2019-20')).toEqual([])
   })
 
   it('formats records and differences', () => {

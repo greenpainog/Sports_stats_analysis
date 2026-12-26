@@ -1,4 +1,5 @@
-"""Notable performances: the best single-game player lines of a league's latest round.
+"""Notable performances: the best single-game player lines of a league's latest round (round_leaders)
+or of a whole season (season_leaders).
 
 The latest round is the round of the newest loaded game in the competition, so
 during a round it is the one being played (e.g. "Round 15, 7 of 10 games
@@ -39,7 +40,7 @@ class Line:
 class RoundLeaders:
     competition: str
     season: str
-    phase: str
+    phase: str | None  # None: a whole season
     round_number: int | None
     games_played: int
     games_in_round: int | None  # None when the round's size is unknown (no round number)
@@ -98,15 +99,72 @@ def _lines(conn, game_ids):
     return lines
 
 
+def _check(competition, limit):
+    if competition not in COMPETITIONS:
+        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if not 1 <= limit <= MAX_LIMIT:
+        raise QueryError(f"limit must be between 1 and {MAX_LIMIT}.")
+
+
+def _leaders(lines, limit):
+    """{stat: its `limit` best lines}. Ties keep the higher PIR first, then the player's name (then the earlier
+    game), so the order never changes between calls."""
+    def best(stat):
+        played = [line for line in lines if line.stats[stat] is not None]
+        played.sort(key=lambda line: (-line.stats[stat], -(line.stats["pir"] or 0), line.player, line.start_time))
+        return played[:limit]
+
+    return {stat: best(stat) for stat in LEADER_STATS}
+
+
+def _best_games(conn, season_id, limit):
+    """The ids of the season's games that can hold one of its `limit` best lines of a stat: every game with a
+    value as high as the limit-th best. Reading a season's 9,000 lines in full would take much longer."""
+    values = {stat: [] for stat in LEADER_STATS}
+    # CROSS JOIN and + keep SQLite on the season's games: by stat name it would read that stat of every season.
+    for stat, value, game_id in conn.execute(
+            f"""SELECT gs.stat_name, gs.stat_value, gs.game_id FROM games g CROSS JOIN game_stats gs
+                WHERE g.season_id = ? AND gs.game_id = g.id AND gs.entity_type = 'player' AND gs.period = 'match'
+                  AND +gs.stat_name IN ({", ".join("?" * len(LEADER_STATS))}) AND gs.stat_value IS NOT NULL""",
+            (season_id, *LEADER_STATS)):
+        values[stat].append((value, game_id))
+    found = set()
+    for pairs in values.values():
+        pairs.sort(reverse=True)
+        if pairs:
+            lowest = pairs[:limit][-1][0]
+            found |= {game_id for value, game_id in pairs if value >= lowest}
+    return sorted(found)
+
+
+def season_leaders(competition, season=None, limit=5):
+    """The season's top `limit` player games for each of LEADER_STATS, every phase, or None without games.
+
+    season: e.g. '2011-12'; the league's newest by default."""
+    _check(competition, limit)
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """SELECT s.name, s.id, COUNT(*), MIN(g.start_time), MAX(g.start_time)
+               FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+               WHERE c.source_competition_id = ? AND (? IS NULL OR s.name = ?)
+               GROUP BY s.id ORDER BY s.name DESC LIMIT 1""", (COMPETITIONS[competition], season, season)).fetchone()
+        if row is None:
+            return None
+        name, season_id, games, first, last = row
+        ids = _best_games(conn, season_id, limit)
+        lines = _lines(conn, ids) if ids else []
+    finally:
+        conn.close()
+    return RoundLeaders(competition, name, None, None, games, None, first, last, _leaders(lines, limit))
+
+
 def round_leaders(competition, limit=5):
     """The latest round's top `limit` player games for each of LEADER_STATS, or None if no games are loaded.
 
     Ties keep the higher PIR first, then the player's name, so the order never changes between calls.
     """
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    if not 1 <= limit <= MAX_LIMIT:
-        raise QueryError(f"limit must be between 1 and {MAX_LIMIT}.")
+    _check(competition, limit)
     conn = get_connection()
     try:
         found = _round_games(conn, COMPETITIONS[competition])
@@ -121,11 +179,6 @@ def round_leaders(competition, limit=5):
     finally:
         conn.close()
 
-    def best(stat):
-        played = [line for line in lines if line.stats[stat] is not None]
-        played.sort(key=lambda line: (-line.stats[stat], -(line.stats["pir"] or 0), line.player))
-        return played[:limit]
-
     return RoundLeaders(competition, season, phase, round_number, len(game_ids),
                         None if to_play is None else len(game_ids) + to_play, starts[0], starts[-1],
-                        {stat: best(stat) for stat in LEADER_STATS})
+                        _leaders(lines, limit))

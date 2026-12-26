@@ -1,8 +1,7 @@
-// League pages: the games strip, the round's top performances and the standings.
+// League pages: the games strip, the season's games by round, its top performances and the standings.
 import { dayKey, shortDayLabel } from './dates.js'
 import { formatNumber, shortLabel } from './stats.js'
 
-export const STRIP_DAYS = 7 // the strip asks for this many days back and ahead
 export const STRIP_GAMES = 8 // at most this many results, and this many upcoming games
 
 /**
@@ -16,29 +15,50 @@ export function stripGames(games, limit = STRIP_GAMES) {
   return { played, coming }
 }
 
-/** 'Sat, Dec 5' for a strip card. */
-export const stripDay = (game) => shortDayLabel(dayKey(new Date(game.start_time)))
+/** The teams of some games, by name: [{ id, name }]. */
+export function gameTeams(games) {
+  const teams = new Map(games.flatMap((g) => [g.home, g.away]).map((t) => [t.id, { id: t.id, name: t.name }]))
+  return [...teams.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
 
 const PHASES = { second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+const PHASE_ORDER = ['regular_season', 'second_round', 'play_in', 'playoffs', 'final_four']
+
+/** 'Dec 5'. */
+export const gameDay = (game) => DAY.format(new Date(game.start_time))
+
+/** 'Dec 5', 'Dec 3 – Dec 5': the days some games (oldest first) were played on. */
+function days(games) {
+  const [first, last] = [games[0], games[games.length - 1]].map(gameDay)
+  return first === last ? first : `${first} – ${last}`
+}
 
 /**
- * The performances heading: 'Round 15 · 7 of 10 games played', 'Round 8 · all 7 games played',
- * or for games without round numbers 'Playoffs · Nov 29 – Dec 5'.
+ * Games by round, for the Match history (latest: true, the last round first) and Schedule tabs:
+ * [{ key, title: 'Round 19', days: 'Dec 22 – Dec 23', games }]. Greek playoff games without a round
+ * number make one group. Inside a round, games follow the same direction.
  */
-export function roundHeading(p) {
-  const round = p.round_number ? `Round ${p.round_number}` : null
-  const parts = [PHASES[p.phase], round]
-  if (p.games_in_round == null) {
-    const first = shortDayLabel(dayKey(new Date(p.first_game))).replace(/^\w+, /, '')
-    const last = shortDayLabel(dayKey(new Date(p.last_game))).replace(/^\w+, /, '')
-    parts.push(first === last ? first : `${first} – ${last}`)
-  } else if (p.games_played >= p.games_in_round) {
-    parts.push(`all ${p.games_in_round} games played`)
-  } else {
-    parts.push(`${p.games_played} of ${p.games_in_round} games played`)
+export function gameRounds(games, { latest = false } = {}) {
+  const groups = new Map()
+  for (const game of [...games].sort((a, b) => a.start_time.localeCompare(b.start_time))) {
+    const key = `${game.phase}-${game.round_number ?? ''}`
+    if (!groups.has(key)) groups.set(key, { key, phase: game.phase, round: game.round_number, games: [] })
+    groups.get(key).games.push(game)
   }
-  return parts.filter(Boolean).join(' · ')
+  const rounds = [...groups.values()]
+    .sort((a, b) => PHASE_ORDER.indexOf(a.phase) - PHASE_ORDER.indexOf(b.phase) || (a.round ?? 0) - (b.round ?? 0))
+    .map(({ key, phase, round, games: list }) => ({
+      key,
+      title: [PHASES[phase], round ? `Round ${round}` : null].filter(Boolean).join(' · ') || 'Games',
+      days: days(list),
+      games: latest ? [...list].reverse() : list,
+    }))
+  return latest ? rounds.reverse() : rounds
 }
+
+/** 'Sat, Dec 5' for a strip card. */
+export const stripDay = (game) => shortDayLabel(dayKey(new Date(game.start_time)))
 
 export const PERFORMANCE_STATS = [
   { key: 'points', title: 'Points' },
@@ -64,21 +84,32 @@ export function performanceLine(line, stat) {
 }
 
 // Where the table's lines fall. Only formats we are sure of: the Euroleague's (1-6 to the
-// playoffs, 7-10 to the play-in) and the Greek league's (1-8 to the playoffs). The EuroCup's
-// group format changes between seasons, so it gets no lines.
-const ZONES = {
-  euroleague: [{ upTo: 6, zone: 'playoffs' }, { upTo: 10, zone: 'play-in' }],
-  greek_league: [{ upTo: 8, zone: 'playoffs' }],
+// playoffs, 7-10 to the play-in since 2023-24; before that 1-8 to the playoffs, from the first
+// single table in 2016-17) and the Greek league's (1-8 to the playoffs). The EuroCup's and the
+// older Euroleague's group formats change between seasons, so they get no lines.
+const TOP_8 = [{ upTo: 8, zone: 'playoffs' }]
+// Seasons whose playoff teams weren't simply the top places: stopped by the pandemic (2019-20), or
+// teams left out or moved, checked against the playoff games played.
+const NO_ZONES = {
+  euroleague: ['2019-20', '2021-22'],
+  greek_league: ['2018-19', '2019-20', '2023-24', '2024-25'],
+}
+
+function zones(competition, season) {
+  if (season && NO_ZONES[competition]?.includes(season)) return []
+  if (competition === 'greek_league') return TOP_8
+  if (competition !== 'euroleague' || (season && season < '2016-17')) return []
+  return season && season < '2023-24' ? TOP_8 : [{ upTo: 6, zone: 'playoffs' }, { upTo: 10, zone: 'play-in' }]
 }
 export const ZONE_LABELS = { playoffs: 'Playoffs', 'play-in': 'Play-in' }
 
-/** 'playoffs', 'play-in' or null for a rank in a league's table. */
-export function zone(competition, rank) {
-  return (ZONES[competition] ?? []).find((z) => rank <= z.upTo)?.zone ?? null
+/** 'playoffs', 'play-in' or null for a rank in a league's table (this season's format without a season). */
+export function zone(competition, rank, season = null) {
+  return zones(competition, season).find((z) => rank <= z.upTo)?.zone ?? null
 }
 
 /** The zones a league's table shows, for its legend: ['playoffs', 'play-in']. */
-export const zonesOf = (competition) => (ZONES[competition] ?? []).map((z) => z.zone)
+export const zonesOf = (competition, season = null) => zones(competition, season).map((z) => z.zone)
 
 export const record = (wins, losses) => `${wins}-${losses}`
 

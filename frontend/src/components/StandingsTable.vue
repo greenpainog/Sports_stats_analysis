@@ -13,12 +13,13 @@ const props = defineProps({
   teams: { type: Array, required: true }, // StandingRow from GET /standings
   title: { type: String, default: '' },
   highlight: { type: [Number, Array], default: null },
+  season: { type: String, default: null }, // an older season: its playoff places, and links to its team pages
 })
 
 const marked = (id) => (Array.isArray(props.highlight) ? props.highlight.includes(id) : id === props.highlight)
 
 const leaguePoints = computed(() => props.teams.some((t) => t.league_points != null))
-const zones = computed(() => zonesOf(props.competition))
+const zones = computed(() => zonesOf(props.competition, props.season))
 </script>
 
 <template>
@@ -43,13 +44,13 @@ const zones = computed(() => zonesOf(props.competition))
           </tr>
         </thead>
         <tbody>
-          <tr v-for="t in teams" :key="t.team.id" :class="[zone(competition, t.rank), { mine: marked(t.team.id) }]">
+          <tr v-for="t in teams" :key="t.team.id" :class="[zone(competition, t.rank, season), { mine: marked(t.team.id) }]">
             <td class="rank">{{ t.rank }}</td>
             <td class="team">
               <div class="team-cell">
                 <TeamBadge :team="t.team" :size="24" />
                 <RouterLink class="name" :title="t.team.name"
-                            :to="{ name: 'team', params: { id: t.team.id }, query: { league: competition } }">{{ t.team.name }}</RouterLink>
+                            :to="{ name: 'team', params: { id: t.team.id }, query: { league: competition, season: season ?? undefined } }">{{ t.team.name }}</RouterLink>
               </div>
             </td>
             <td>{{ t.played }}</td>

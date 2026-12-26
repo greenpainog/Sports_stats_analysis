@@ -318,6 +318,11 @@ for all three. Each game has its teams (`home`/`away`: id and name), `round_numb
 time not confirmed yet): `start_time` is then a placeholder (noon in Athens for Greek games), so
 show the date with "time TBA". A bad range gets a 400 with the reason.
 
+`GET /games?competition=euroleague&season=2011-12` (or `season=latest`) gives one league's whole season
+instead, in the same form, for the league pages. `GET /seasons?competition=euroleague` lists the league's
+seasons, newest first, and `latest`: the newest one with a played game (before a season starts its
+schedule is already listed, but `latest` is still the season before).
+
 **Box scores.** `GET /games/{game_id}/boxscore` (`analysis/boxscore.py`) is one played game: the
 league, season, round and tip-off, both teams with their score, coach, team totals and every
 player's line (`stats`: the stats the source gives, minutes in decimal minutes), and `periods`,
@@ -336,6 +341,10 @@ game, so during a round it is partly played: `games_played` of `games_in_round` 
 the round's fixtures not loaded yet). Games without a round number (the Greek playoffs) are grouped
 by phase over the last 7 days, with `round_number` and `games_in_round` null. `limit` is 1-10; a
 league with no games gets a 404.
+
+`scope=season` gives the best single games of a whole season instead, every phase together (`season=2011-12`,
+or the newest one if left out): `phase`, `round_number` and `games_in_round` are then null. The league pages
+use this one.
 
 **Standings.** `GET /standings?competition=euroleague&season=2025-26` is the regular-season table
 (`analysis/standings.py`), this season when `season` is left out; the EuroCup has one table per

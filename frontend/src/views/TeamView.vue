@@ -203,6 +203,7 @@ function openPlayer(id) {
           </section>
 
           <StandingsTable v-if="page.standings" :competition="page.competition" :teams="page.standings.teams"
+                          :season="page.season === latestSeason ? null : page.season"
                           :highlight="page.team.id"
                           :title="page.standings.name ? `Group ${page.standings.name}` : `${leagueName(page.competition)} standings`" />
         </template>

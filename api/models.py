@@ -756,9 +756,16 @@ class ScheduleGame(BaseModel):
         "scores). awaiting_result: should be over, but the result isn't loaded yet (the daily update loads it)."))
 
 
+class SeasonsResponse(BaseModel):
+    competition: Competition
+    seasons: list[str] = Field(description="Every season with games or a schedule, newest first.")
+    latest: Optional[str] = Field(description="The newest season with a played game: what the league's page opens.")
+
+
 class GamesResponse(BaseModel):
-    start: str
-    end: str
+    start: Optional[str] = Field(description="The range asked for; null for a whole season.")
+    end: Optional[str]
+    season: Optional[str] = Field(description="The season asked for; null for a range.")
     competition: Optional[Competition]
     games: list[ScheduleGame]
 
@@ -787,11 +794,12 @@ class PerformanceLine(BaseModel):
 class PerformancesResponse(BaseModel):
     competition: Competition
     season: str
-    phase: str
+    phase: Optional[str] = Field(description="Null for a whole season.")
     round_number: Optional[int] = Field(description="Null for games without a round number (Greek playoffs): "
                                                     "then the round is the phase's games of the last 7 days.")
     games_played: int = Field(description="Games of the round loaded so far.")
-    games_in_round: Optional[int] = Field(description="Played plus scheduled games of the round; null if unknown.")
+    games_in_round: Optional[int] = Field(description="Played plus scheduled games of the round; null if unknown "
+                                                         "and for a whole season.")
     first_game: str = Field(description="Start of the round's first played game, ISO 8601 UTC.")
     last_game: str = Field(description="Start of the round's latest played game, ISO 8601 UTC.")
     leaders: dict[str, list[PerformanceLine]] = Field(description=(

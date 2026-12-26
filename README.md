@@ -339,12 +339,16 @@ shooting, rebounds, assists and the rest, plus team totals, coaches and referees
 games have no quarter scores, starters or staff in the source, so those parts are left out.
 
 Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
-- a strip of the last week's results and the next week's games;
-- the latest round's top performances: the five best single games for points, PIR, rebounds and
-  assists (`GET /performances`);
-- this season's standings (`GET /standings`), one table per EuroCup group. The Euroleague's
-  playoff (1-6) and play-in (7-10) places and the Greek league's playoff places (1-8) are marked;
-  points for and against leave out overtime, as the official tables do.
+- in the green header, a season picker (2007-08 on, `GET /seasons`) and four tabs, both kept in the
+  address (`/league/euroleague?season=2011-12&tab=history`);
+- **Preview**: a strip of the season's last results and, this season, the next games; the standings;
+  and the season's top performances: the five best single games for points, PIR, rebounds and assists
+  (`GET /performances?scope=season`);
+- **Standings** (`GET /standings`), one table per EuroCup group. The playoff and play-in places are
+  marked for the seasons whose format is known (the Euroleague's since 2016-17, the Greek league's);
+  points for and against leave out overtime, as the official tables do;
+- **Match history** and **Schedule**: every played game and every game to come of the season, by round,
+  with a team filter (`GET /games?competition=euroleague&season=2011-12`).
 
 A player's name in a box score, a top-performances card or a search answer opens his page
 (`/player/<id>`, from `GET /players/{id}`):

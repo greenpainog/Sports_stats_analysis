@@ -44,22 +44,40 @@ export async function getGames(start, end, signal, competition = null) {
 }
 
 /**
- * The latest round's best single games of a league (GET /performances).
+ * Every game of a league's season, played and scheduled, oldest first; its newest season if none is given.
+ * Returns { season: { name, games } } (name null when the league has no games) or { error }.
+ */
+export async function getSeasonGames(competition, season, signal) {
+  const { status, data } = await get('/games', { competition, season: season ?? 'latest' }, signal)
+  if (status !== 200 || !Array.isArray(data?.games)) return { error: failure(status, data) }
+  return { season: { name: data.season, games: data.games } }
+}
+
+/** A league's seasons, newest first (GET /seasons). Returns { seasons: { names, latest } } or { error }. */
+export async function getSeasons(competition, signal) {
+  const { status, data } = await get('/seasons', { competition }, signal)
+  if (status !== 200 || !Array.isArray(data?.seasons)) return { error: failure(status, data) }
+  return { seasons: { names: data.seasons, latest: data.latest } }
+}
+
+/**
+ * The best single games of a league's season, its newest if none is given (GET /performances).
  * Returns { performances }, { performances: null } when the league has no games yet, or { error }.
  */
-export async function getPerformances(competition, signal) {
-  const { status, data } = await get('/performances', { competition, limit: 5 }, signal)
+export async function getPerformances(competition, season, signal) {
+  const params = { competition, limit: 5, scope: 'season', ...(season && { season }) }
+  const { status, data } = await get('/performances', params, signal)
   if (status === 404) return { performances: null }
   if (status !== 200 || !data?.leaders) return { error: failure(status, data) }
   return { performances: data }
 }
 
 /**
- * This season's regular-season table(s) of a league (GET /standings).
+ * The regular-season table(s) of a league's season, this one if none is given (GET /standings).
  * Returns { standings }, { standings: null } when there are no results yet, or { error }.
  */
-export async function getStandings(competition, signal) {
-  const { status, data } = await get('/standings', { competition }, signal)
+export async function getStandings(competition, season, signal) {
+  const { status, data } = await get('/standings', { competition, ...(season && { season }) }, signal)
   if (status === 404) return { standings: null }
   if (status !== 200 || !Array.isArray(data?.groups)) return { error: failure(status, data) }
   return { standings: data }
