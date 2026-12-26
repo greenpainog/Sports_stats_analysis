@@ -24,7 +24,7 @@ import requests
 
 from database.aliases import normalize_name, resolve_player
 from database.db import get_connection
-from database.repositories import link_source_id, save_game_bundle
+from database.repositories import link_source_id, merge_rows, save_game_bundle
 
 SOURCE = "esake"
 BASE_URL = "https://www.esake.gr/el/action/EsakegameView"
@@ -62,13 +62,13 @@ TEAM_ROW, TOTAL_ROW = "ΟΜΑΔΙΚΑ - ΠΑΓΚΟΣ", "ΣΥΝΟΛΟ"
 TEAMS = {
     "00000001": ("Panathinaikos", [], "PAN"),
     "00000002": ("Olympiacos", [], "OLY"),
-    "00000010": ("AEK Athens", ["AEK", "AEK BC"], None),
+    "00000010": ("AEK Athens", ["AEK", "AEK BC"], "AEK"),  # EuroCup 2015-16
     "00000005": ("Aris Thessaloniki", ["Aris"], "ARI"),  # also EuroCup
     "0000000C": ("PAOK", ["PAOK Thessaloniki"], "PAO"),  # also EuroCup (2026-27)
     "0000000D": ("Peristeri", ["Peristeri Betsson"], None),
-    "2A25C696": ("Promitheas Patras", ["Promitheas", "Promitheas Vikos Cola"], None),
+    "2A25C696": ("Promitheas Patras", ["Promitheas", "Promitheas Vikos Cola"], "PAT"),  # also EuroCup
     "0000000A": ("Kolossos Rhodes", ["Kolossos", "Kolossos H Hotels"], None),
-    "0000000F": ("Maroussi", ["Marousi"], None),
+    "0000000F": ("Maroussi", ["Marousi"], "MAR"),  # Euroleague 2009-10
     "00000011": ("Iraklis Thessaloniki", ["Iraklis", "Heraklis"], None),
     "B742845D": ("Karditsa", ["Karditsa Iaponiki"], None),
     "BB4B460F": ("Mykonos", ["Mykonos Betsson"], None),
@@ -77,9 +77,39 @@ TEAMS = {
     # Only in older seasons:
     "00000003": ("Panionios", ["Panionios Cosmorama Travel"], "NIO"),  # EuroCup 2025-26
     "F7D46144": ("Lavrio", ["Lavrio DHI", "Lavrio Megabolt"], None),
+    "00000004": ("Apollon Patras", ["Apollon", "Apollon Patras Carna"], None),
+    "00000006": ("Ilysiakos", ["Ilisiakos"], None),
+    "00000007": ("Ikaros Kallitheas", ["Ikaros", "Ikaros Esperos"], None),
+    "00000008": ("Kavala", [], None),
+    "00000009": ("KAOD", ["KAOD Drama"], None),
+    "0000000B": ("Panelefsiniakos", ["Paneleysiniakos"], None),
+    "0000000E": ("Rethymno", ["Rethymno Cretan Kings", "Rethymno Aegean"], None),
+    "00000012": ("Panellinios", ["Panellinios Athens"], "PLL"),  # EuroCup 2007-08 to 2010-11
+    # Four different clubs from Larissa:
+    "00000013": ("Olympia Larissa", ["Gymnastikos S Olympia Larissa"], None),
+    "00000016": ("AEL Larissa", ["AEL"], None),
+    "72E93C58": ("Faros Larissa", ["GS Faros Larissa"], None),
+    "098B68C2": ("Larisa", ["Larissa"], None),
+    "00000014": ("Trikala", ["Trikala BC", "Trikala Aries", "Aries Trikala"], None),
+    "00000015": ("Egaleo", ["Aigaleo"], None),
+    "00000017": ("Olympiada Patras", ["AEP Olympias", "Olympias Patras"], None),
+    "367D6120": ("Cholargos", ["Holargos"], None),
+    "46130127": ("Messolonghi", ["Mesolongi", "Charilaos Trikoupis"], None),
+    "4C2C8907": ("Ionikos Nikaias", ["Ionikos"], None),
+    "7E7C484C": ("Kifisia", ["Kifissia"], None),
+    "B57FA140": ("Koroivos Amaliadas", ["Koroivos"], None),
+    "DD83ED41": ("Kymi", [], None),
+    "EC35D4E7": ("Ifaistos Limnou", ["Ifaistos", "Ifestos Limnou"], None),
+    "EDE2CA68": ("Arkadikos", ["Arkadikos Tripolis"], None),
 }
 # esake championship id per season, from the results page's season list.
-CHAMPIONSHIPS = {"2026-27": "184645B9", "2025-26": "44B80BEB", "2024-25": "4820C134"}
+CHAMPIONSHIPS = {
+    "2026-27": "184645B9", "2025-26": "44B80BEB", "2024-25": "4820C134", "2023-24": "C1AF5EF5",
+    "2022-23": "DC917125", "2021-22": "8C367D67", "2020-21": "03FFA3AC", "2019-20": "49EEB365",
+    "2018-19": "A12E05CD", "2017-18": "42C43378", "2016-17": "44323D2A", "2015-16": "38100B0B",
+    "2014-15": "3E05D578", "2013-14": "46F7BA21", "2012-13": "00000001", "2011-12": "00000002",
+    "2010-11": "00000003", "2009-10": "00000004", "2008-09": "00000005", "2007-08": "00000006",
+}
 # esake player id -> Euroleague player id, for the same person spelled
 # differently (reviewed by hand after the first 2026-27 load). Not linked on
 # purpose: Zeb Jackson (not Edwin Jackson), Jordan Floyd (not Jordan Loyd).
@@ -137,6 +167,91 @@ MANUAL_PLAYER_LINKS = {
     "22EF973B": "P013248",  # James Banks
     "91A60582": "P013849",  # Grant Golden
     "9B095932": "P014907",  # Elvar Fridriksson
+    # Older seasons: the same club in the same season, or a move between the leagues mid-season,
+    # or the same uncommon name with fitting years (checked 2026-12-26).
+    "0000027C": "PLIZ",  # Aaron Miles
+    "00000749": "PATH",  # Aleksandar Capin
+    "000006E5": "PBZO",  # Aloysius Anagonye
+    "000001AF": "PJEQ",  # Anatoly Kashirov
+    "00000384": "P003010",  # Andre Brown
+    "2E5E7A20": "PLUU",  # Andreja Milutinovic
+    "00000224": "PAON",  # Barisa Krasic
+    "0000031A": "PAEU",  # Bojan Bakic
+    "000003B6": "P000396",  # Brad Newley
+    "000002E0": "PBZP",  # Branko Milisavljevic
+    "000003C7": "P003048",  # Bryant Dunston
+    "6169F814": "PBXO",  # Cedomir Vitkovac
+    "69666692": "P006676",  # Chris Babb
+    "5D577741": "P006549",  # Chris Warren
+    "00000683": "PBCM",  # Christos Harissis
+    "DE3117F5": "P005147",  # D.J. Cooper
+    "00000315": "PAFG",  # Dalibor Bagaric
+    "0000030A": "PAPL",  # Damir Mulaomerovic
+    "000004DE": "PCIZ",  # Damir Rancic
+    "48B79789": "P011084",  # Dario Hunt
+    "10F19E3F": "P010609",  # Delroy James
+    "0000001D": "PBRM",  # Demetrius Alexander
+    "00000704": "P004217",  # Derwin Kitchen
+    "273B52B3": "P005094",  # Deshaun Thomas
+    "00000685": "PJXY",  # Dimitrios Haritopoulos
+    "00000412": "PAUK",  # Djuro Ostojic
+    "000003AE": "PKNG",  # Drew Nicholas
+    "0000051A": "PBLR",  # Eddie Shannon
+    "0000070A": "P005216",  # Errick Mccollum
+    "363B6DE0": "PJDZ",  # Filip Covic
+    "00000629": "PAQQ",  # Georgios Tsiaras
+    "000002E9": "P000265",  # Guy-Marc Michel
+    "E358C62B": "P007020",  # Hakim Warrick
+    "41C2BECE": "P005866",  # Halil Kanacevic
+    "000000B7": "PBZW",  # Ioannis Gkagkaloudis
+    "15798A8B": "PJKL",  # J.R. Bremer
+    "6D4FDF08": "P005145",  # Jake Cohen
+    "FE20CD83": "P005918",  # James Feldeine
+    "00000722": "P002980",  # James Gist
+    "0000028E": "PLFU",  # Jerry Mcnamara
+    "54A4797A": "PLBZ",  # Josh Fisher
+    "000003CF": "P000141",  # Joshua Davis
+    "58A08BB4": "P005724",  # Julian Vaughn
+    "0AC0488A": "P005954",  # Julian Wright
+    "17F7FEAD": "P002429",  # Kc Rivers
+    "3D733714": "P010093",  # Keifer Sykes
+    "000003F9": "PKXD",  # Larry OÂ´Bannon
+    "FE038A26": "P004244",  # Manny Harris
+    "000003DB": "PLKE",  # Mark Dickel
+    "00000279": "PJMF",  # Martynas Mazeika
+    "0000022B": "P003645",  # Matej Krusic
+    "0000067A": "P003416",  # Matt Howard
+    "00000433": "P001446",  # Matt Walsh
+    "297C0206": "P012796",  # Mfiondu Kabengele
+    "00000381": "P002906",  # Michael Bramos
+    "0000014E": "PLHD",  # Miha Zupan
+    "00000334": "PAJV",  # Mike Batiste
+    "00000600": "PJPE",  # Miroslav Todic
+    "0000007C": "PAPB",  # Nikola Vujcic
+    "00000143": "PABN",  # Nikos Zisis
+    "68F03044": "P006336",  # Okaro White
+    "00000678": "P005160",  # Othello Hunter
+    "A760A271": "P005984",  # Patric Young
+    "000003F4": "PKNI",  # Predrag Drobnjak
+    "F00C2D88": "P006533",  # Quino Colom
+    "000004D4": "PKSU",  # Rashad Wright
+    "000002B6": "P000670",  # Rawle Marshall
+    "000005B5": "PTEO",  # Reyshawn Terry
+    "00000021": "PJCF",  # Rolandas Alijevas
+    "00000497": "PBXD",  # Scoonie Penn
+    "000002B7": "P001254",  # Sean Marshall
+    "000001E2": "PBDK",  # Tadas Klimavicius
+    "000003D1": "PBUW",  # Tomas Delininkaitis
+    "000001C6": "PTFE",  # Tre Kelley
+}
+# esake player ids whose exact name match in the Euroleague data is somebody else
+# (a namesake, or a father and son); link_players() leaves them alone.
+NOT_THE_SAME_PLAYER = {
+    "6E2AFDA4",  # Jordan Walker, born 1999 (Promitheas, Maroussi); the one born 1997 played for Hamburg
+    "6F4C701D",  # Antonis Lagios, the twin brother of Angelos Lagios (both Promitheas)
+    "8E76E4FF",  # Will Carius, who shares only a birth date with Paul Scruggs
+    "C6E165D8",  # Stephen Brown, born 1996 (PAOK 2025-26), not Stephen Brun (Nancy 2009-10)
+    "462530C5",  # Nikola Pesakovic, born 1991 (Kifisia 2014-15), not Nikola Pekovic
 }
 # esake player id -> the real spelling, for players written only in Greek
 # letters who aren't linked to a Euroleague row (transliteration gives
@@ -176,6 +291,12 @@ MANUAL_NAMES = {
 }
 # Same surname, different people (reviewed): the Antetokounmpo and Kalaitzakis
 # brothers, and every common surname (Jones, Smith, Williams, Moore, ...).
+# Games whose page has a date that can't be read -> the real start (UTC).
+START_FIXES = {
+    # "Τετ 21 00": the page lost the month. The rest of round 15 is 21-22 January 2012, and the Wednesdays
+    # 21 December and 21 March don't fit (Panathinaikos had Euroleague games on 21 December and 20-22 March).
+    "41A2379D": "2012-01-21T15:00:00Z",
+}
 # Greek capitals that look like Latin ones. Pages sometimes mix them into
 # Latin text: "ΟΤ1" (overtime) and "ΤYSON WARD" both start with Greek letters.
 LOOKALIKES = str.maketrans("ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABEZHIKMNOPTYX")
@@ -365,11 +486,17 @@ def _number(text):
     return None if text in ("", "-") else int(text)
 
 
+class MalformedShots(ValueError):
+    """A made-attempted cell that can't be right, such as '0--1'."""
+
+
 def _made_attempted(text):
     if text.strip() in ("", "-"):
         return None
-    made, attempted = (int(x) for x in text.split("-"))
-    return made, attempted
+    match = re.fullmatch(r"(\d+)\s*-\s*(\d+)", text.strip())
+    if not match:  # "0--1" on a few 2010-13 pages
+        raise MalformedShots(f"shots made-attempted {text.strip()!r}")
+    return int(match.group(1)), int(match.group(2))
 
 
 def _minutes(text):
@@ -426,6 +553,8 @@ def _start_time(date_text, clock, season):
     first_year = int(season[:4])
     year = first_year if month >= 7 else first_year + 1  # a season runs from autumn to the next summer
     hour, minute = (int(x) for x in clock.split(":"))
+    if hour < 10:  # pages up to about 2011-12 write 5 in the afternoon as 05:00; no game starts that early
+        hour += 12
     local = datetime(year, month, int(day), hour, minute, tzinfo=ATHENS)
     return local.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -433,17 +562,48 @@ def _start_time(date_text, clock, season):
 def _page_championship(html):
     """The championship id (hex, as in CHAMPIONSHIPS) of a game page, or None.
 
-    Player links carry it in decimal minus 100,000,000 (checked on all three
-    seasons: 1052912363 = 0x44B80BEB - 10**8 for 2025-26).
+    Player links carry it as _link_championship() writes it (checked on every
+    season from 2007-08 on that has player links).
     """
-    found = set(re.findall(r"idchampionship=(\d+)", html))
+    found = set(re.findall(r"idchampionship=(\w+)", html))
     if len(found) > 1:
         raise ValueError(f"Page mixes championships {sorted(found)}.")
-    return f"{int(found.pop()) + 10**8:08X}" if found else None
+    if not found:
+        return None
+    link = found.pop()
+    return next((c for c in CHAMPIONSHIPS.values() if _link_championship(c) == link), link)
 
 
-def parse_game_page(html, idgame, season):
-    """Parse a saved EsakegameView mode=3 page. `season` is e.g. '2026-27' (the page has no year)."""
+def _link_championship(championship):
+    """How a player link writes a championship id.
+
+    The first ones as they are ('00000006'). The others as a number: the id as a signed 32-bit
+    integer without its sign, minus 100,000,000 when it is larger than that
+    ('44B80BEB' -> 1052912363, 'DC917125' -> 494448091, '03FFA3AC' -> 67085228). A nine-digit
+    number starting with 9 has an F there instead ('C1AF5EF5' -> F45471499; seen on two seasons).
+    """
+    number = int(championship, 16)
+    if number < 1000:
+        return championship
+    if number >= 2**31:
+        number = 2**32 - number
+    text = str(number - 10**8 if number > 10**8 else number)
+    return "F" + text[1:] if len(text) == 9 and text[0] == "9" else text
+
+
+TEAM_LOGO = r"/dat/(?:resize/)?esaketeam/(\w+)/"  # a club's logo path holds its id (old clubs: a resized copy)
+
+
+class NoBoxScore(ValueError):
+    """The page has the teams and the score but no player lines (some games of older seasons)."""
+
+
+def parse_game_page(html, idgame, season, incomplete=False):
+    """Parse a saved EsakegameView mode=3 page. `season` is e.g. '2026-27' (the page has no year).
+
+    With incomplete=True (older seasons) a page without player lines gives a game
+    with two empty boxes instead of NoBoxScore.
+    """
     # The "Stoiximan GBL 2026-2027" banner is the site header (always the
     # current season), so check the championship in the player links instead.
     page_championship = _page_championship(html)
@@ -457,7 +617,7 @@ def parse_game_page(html, idgame, season):
         raise ValueError(f"Game {idgame}: page header not found (not played yet, or the layout changed).")
     block = score_block.group(1)
     names = [" ".join(n.split()) for n in re.findall(r"<span>([^<&]+)</span>", block) if n.strip() != "vs"]
-    team_ids = re.findall(r"/dat/esaketeam/(\w+)/", block)
+    team_ids = re.findall(TEAM_LOGO, block)
     score = re.search(r"<span>(\d+)&nbsp;<span>vs</span>&nbsp;(\d+)</span>", block)
     if len(names) != 2 or len(team_ids) != 2 or not score:
         raise ValueError(f"Game {idgame}: couldn't read teams and score from the header.")
@@ -467,20 +627,34 @@ def parse_game_page(html, idgame, season):
     quarters = [(_number(_text(r[0])), _number(_text(r[2]))) for r in parser.tables[0]
                 if len(r) == 3 and re.fullmatch(r"(Q\d|OT\d?)", _text(r[1]).translate(LOOKALIKES))]
     boxes = [t for t in parser.tables if len(t) > 2 and _text(t[1][0]) == "ΠΑΙΚΤΗΣ"]
-    if len(boxes) != 2:
+    if not any(re.search(r"idplayer=\w", cell["href"] or "") for t in boxes for row in t for cell in row):
+        if not incomplete:
+            raise NoBoxScore(f"Game {idgame}: the page has no player lines.")
+        boxes = []
+    if boxes and len(boxes) != 2:
         raise ValueError(f"Game {idgame}: expected 2 box score tables, found {len(boxes)}.")
     # Each table follows "ΑΝΑΛΥΤΙΚΑ ΣΤΑΤΙΣΤΙΚΑ <team>"; check the order matches the header.
     labels = re.findall(r"ΑΝΑΛΥΤΙΚΑ ΣΤΑΤΙΣΤΙΚΑ\s*(?:<[^>]+>\s*)*([^<]+)", html)
-    if [" ".join(label.split()) for label in labels[:2]] != names:
+    if boxes and [" ".join(label.split()) for label in labels[:2]] != names:
         raise ValueError(f"Game {idgame}: box score tables {labels[:2]} don't match teams {names}.")
+
+    def box(side):
+        if not boxes:
+            return TeamBox(names[side], team_ids[side])
+        try:
+            return _parse_box(boxes[side], names[side], team_ids[side])
+        except MalformedShots:
+            if not incomplete:
+                raise
+            return TeamBox(names[side], team_ids[side])
 
     return EsakeGame(
         idgame=idgame,
         round_number=int(round_match.group(1)) if round_match else None,
-        start_time=_start_time(date_match.group(1), date_match.group(2), season),
+        start_time=START_FIXES.get(idgame) or _start_time(date_match.group(1), date_match.group(2), season),
         venue=" ".join(venue_match.group(1).split()) if venue_match else None,
-        home=_parse_box(boxes[0], names[0], team_ids[0]),
-        away=_parse_box(boxes[1], names[1], team_ids[1]),
+        home=box(0),
+        away=box(1),
         home_score=int(score.group(1)),
         away_score=int(score.group(2)),
         quarters=quarters,
@@ -500,6 +674,8 @@ def check_game(game):
         if side.totals.values["points"] != score:
             problems.append(f"{side.name}: totals {side.totals.values['points']} points, header {score}")
         for stat in _SUMMED + ("fg2", "fg3", "ft"):
+            if side.totals.values[stat] is None:
+                continue  # older pages leave some columns empty (blocks against)
             lines = side.players + ([side.team_row] if side.team_row else [])
             if stat in ("fg2", "fg3", "ft"):
                 got = tuple(sum((line.values[stat] or (0, 0))[i] for line in lines) for i in (0, 1))
@@ -513,6 +689,24 @@ def check_game(game):
             problems.append(f"quarters add up to {got}, final score {game.home_score}-{game.away_score}")
     if problems:
         raise ValueError(f"Game {game.idgame} doesn't add up: " + "; ".join(problems))
+
+
+def box_state(box, score):
+    """How far one team's box score of an older game can be trusted.
+
+    'complete': the totals reach the final score. 'player missing': the page
+    leaves someone out (his line and his points are gone, from the totals too),
+    so the listed players are right but the team's totals aren't. 'unusable':
+    no lines, more points than the final score, or lines that don't add up.
+    """
+    if box.totals is None or box.totals.values["points"] is None or box.totals.values["points"] > score:
+        return "unusable"
+    lines = box.players + ([box.team_row] if box.team_row else [])
+    for stat in _SUMMED:
+        total = box.totals.values[stat]
+        if total is not None and sum(line.values[stat] or 0 for line in lines) != total:
+            return "unusable"
+    return "complete" if box.totals.values["points"] == score else "player missing"
 
 
 def _items(values, entity_type, side, player=None):
@@ -534,11 +728,20 @@ def _items(values, entity_type, side, player=None):
     return items
 
 
-def build_game_bundle(game, season, phase="regular_season"):
-    """An EsakeGame -> a save_game_bundle() dict (same stat names as the Euroleague)."""
-    check_game(game)
+def build_game_bundle(game, season, phase="regular_season", incomplete=False):
+    """An EsakeGame -> a save_game_bundle() dict (same stat names as the Euroleague).
+
+    A game that doesn't add up is refused, unless incomplete=True (the older
+    seasons, where about four pages in ten miss something): then each team
+    keeps what box_state() says is right, at the least the final score.
+    """
+    if not incomplete:
+        check_game(game)
     appearances, stats = [], []
-    for side, box in (("home", game.home), ("away", game.away)):
+    for side, box, score in (("home", game.home, game.home_score), ("away", game.away, game.away_score)):
+        state = box_state(box, score) if incomplete else "complete"
+        if state == "unusable":
+            continue
         for line in box.players:
             if not line.values.get("minutes"):
                 continue  # listed but did not play
@@ -546,6 +749,8 @@ def build_game_bundle(game, season, phase="regular_season"):
                       "aliases": [line.raw_name], "transliterated": line.transliterated}
             appearances.append({"team": side, "player": player})  # the page doesn't mark starters
             stats.extend(_items(line.values, "player", side, player))
+        if state != "complete":
+            continue
         team_values = dict(box.totals.values)
         # The totals row has no minutes; the players' minutes add up to the
         # team's (200, or 225 with one overtime), as with the Euroleague.
@@ -580,7 +785,11 @@ def _team(box):
 # --- Linking to rows from other sources --------------------------------------------
 
 def link_teams(conn):
-    """Link the Greek clubs that also play in the Euroleague or EuroCup to those rows."""
+    """Link the Greek clubs that also play in the Euroleague or EuroCup to those rows.
+
+    A club that had only Greek games so far (its own esake row) is folded into
+    its European row; one whose European seasons aren't loaded keeps its own.
+    """
     cursor = conn.cursor()
     for esake_id, (_, _, euroleague_code) in TEAMS.items():
         if euroleague_code is None:
@@ -588,12 +797,14 @@ def link_teams(conn):
         row = cursor.execute("SELECT id FROM teams WHERE source = 'euroleague' AND source_team_id = ?",
                              (euroleague_code,)).fetchone()
         if row is None:
-            raise ValueError(f"No Euroleague team {euroleague_code} to link esake team {esake_id} to.")
+            continue
+        own = cursor.execute("SELECT id FROM teams WHERE source = ? AND source_team_id = ?", (SOURCE, esake_id)).fetchone()
+        if own:
+            merge_rows(cursor, "team", own[0], row[0], "manual")
         link_source_id(cursor, "team", SOURCE, esake_id, row[0], "manual")
-    conn.commit()
 
 
-def link_players(conn, bundle):
+def link_players(conn, bundle, suggest=True, by_name=True):
     """Link this game's new esake players to existing players from other sources.
 
     A link is made only when the esake name exactly matches one player (by
@@ -601,6 +812,8 @@ def link_players(conn, bundle):
     (linked, review): linked = [(esake name, player name)], review = esake
     players left unlinked although a similar name exists (a different spelling
     such as Kostas/Konstantinos); add those to MANUAL_PLAYER_LINKS if they match.
+    suggest=False (a bulk load) skips that slow search and returns no review;
+    by_name=False makes only the MANUAL_PLAYER_LINKS (match_players does the rest).
     """
     cursor = conn.cursor()
     linked, review = [], []
@@ -620,6 +833,8 @@ def link_players(conn, bundle):
                 raise ValueError(f"MANUAL_PLAYER_LINKS: no Euroleague player {MANUAL_PLAYER_LINKS[esake_id]}.")
             link_source_id(cursor, "player", SOURCE, esake_id, target[0], "manual")
             continue
+        if not by_name:
+            continue
         names = {normalize_name(player["name"]), *(normalize_name(a) for a in player.get("aliases", []))}
         if esake_id in MANUAL_NAMES:  # the real spelling, for a name written in Greek letters
             names.add(normalize_name(MANUAL_NAMES[esake_id]))
@@ -628,10 +843,10 @@ def link_players(conn, bundle):
             f"""SELECT DISTINCT p.id, p.name FROM players p JOIN player_aliases a ON a.player_id = p.id
                 WHERE p.source <> ? AND a.normalized IN ({marks})""",
             (SOURCE, *names)).fetchall()
-        if len(matches) == 1:
+        if len(matches) == 1 and esake_id not in NOT_THE_SAME_PLAYER:
             link_source_id(cursor, "player", SOURCE, esake_id, matches[0][0], "name")
             linked.append((player["name"], matches[0][1]))
-        else:
+        elif suggest:
             # Not linked. Flag it if a similar name exists, including the same
             # surname: "Kostas" vs "Konstantinos" Mitoglou is too far apart for
             # the fuzzy check, and a missed link makes the name ambiguous.
@@ -643,7 +858,6 @@ def link_players(conn, bundle):
                    WHERE p.source <> ? AND a.normalized = ?""", (SOURCE, *surname))} if surname else set()
             if candidates:
                 review.append((player["name"], esake_id, sorted(candidates)))
-    conn.commit()
     return linked, review
 
 
@@ -658,6 +872,7 @@ def ingest_game(idgame, season, download=True, phase="regular_season"):
         link_teams(conn)
         linked, review = link_players(conn, bundle)
         _keep_known_spellings(conn, bundle)
+        conn.commit()
     finally:
         conn.close()
     return save_game_bundle(bundle), linked, review
@@ -685,6 +900,12 @@ def _keep_known_spellings(conn, bundle):
 PLAYOFFS = "00000002"  # esake's "Β Φάση" (second phase): quarterfinals, semifinals, finals
 
 
+def round_path(championship, series, playoffs=False):
+    """Where a round's (or, with playoffs=True, a playoff series') page is saved."""
+    return RAW_DIR / (f"results_{championship}_B{series}.html" if playoffs
+                      else f"results_{championship}_r{series:02d}.html")
+
+
 def _round_page(championship, series, download=True, playoffs=False, max_age_hours=None):
     """A round's game list, saved as results_<championship>_r<NN>.html.
 
@@ -696,10 +917,7 @@ def _round_page(championship, series, download=True, playoffs=False, max_age_hou
     that (ingestion/fixtures.py uses it to catch moved games in the coming week).
     """
     global _last_request_time
-    if playoffs:
-        path = RAW_DIR / f"results_{championship}_B{series}.html"
-    else:
-        path = RAW_DIR / f"results_{championship}_r{series:02d}.html"
+    path = round_path(championship, series, playoffs)
     season = next(s for s, c in CHAMPIONSHIPS.items() if c == championship)
     stale = path.exists() and (
         any(g["start_passed"] and g["score"] is None for g in list_games(path.read_text(encoding="utf-8"), season))
@@ -727,7 +945,8 @@ def list_games(html, season):
 
     start_passed is True when the game started more than 3 hours ago (so a
     score is final, not a game in progress). `season` gives the year, since
-    the page shows only day and month.
+    the page shows only day and month. A date that can't be read counts as not
+    passed; the game and its score are still listed.
     """
     games = []
     for block in html.split('<div class="esake-program-game">')[1:]:
@@ -738,9 +957,13 @@ def list_games(html, season):
         when = re.search(r"clock\.svg[^>]*>\s*(\S+ \d{1,2} \S+) - (\d{1,2}:\d{2})", block)
         start_passed = False
         if when:
-            start = datetime.strptime(_start_time(when.group(1), when.group(2), season), "%Y-%m-%dT%H:%M:%SZ")
+            try:
+                start = datetime.strptime(START_FIXES.get(game_id.group(1))
+                                          or _start_time(when.group(1), when.group(2), season), "%Y-%m-%dT%H:%M:%SZ")
+            except (KeyError, ValueError):  # the site's own typo, e.g. "Τετ 21 00" (2011-12, round 15)
+                start = None
             now = datetime.now(ZoneInfo("UTC")).replace(tzinfo=None)
-            start_passed = (now - start).total_seconds() > 3 * 3600
+            start_passed = start is not None and (now - start).total_seconds() > 3 * 3600
         games.append({"idgame": game_id.group(1),
                       "score": (int(score.group(1)), int(score.group(2))) if score else None,
                       "start_passed": start_passed})
@@ -758,7 +981,7 @@ def program_games(html, season):
     games = []
     for block in html.split('<div class="esake-program-game">')[1:]:
         game_id = re.search(r"EsakegameView\?idgame=(\w+)", block)
-        team_ids = re.findall(r"/dat/esaketeam/(\w+)/", block)
+        team_ids = re.findall(TEAM_LOGO, block)
         if not game_id or len(team_ids) < 2:
             continue
         round_match = re.search(r"<h5>(\d+)η Αγωνιστική</h5>", block)
@@ -787,6 +1010,31 @@ def playoff_series(html):
     """
     return [code for label, code in re.findall(r"append\(new Option\('([^']*)', '(\d+)'\)", html)
             if re.fullmatch(r"(QF|SF|F)\d+|3P", label)]
+
+
+def playoff_codes(championship, download=True):
+    """The playoff rounds' page codes of a season: the listed series (QF1, ... since 2023-24)
+    or, when the site lists none, '01', '02', ... until two in a row are empty."""
+    def games(code):
+        try:
+            return "EsakegameView?idgame=" in _round_page(championship, code, download, playoffs=True)
+        except FileNotFoundError:
+            return False
+    try:
+        listed = playoff_series(_round_page(championship, "", download, playoffs=True))
+    except FileNotFoundError:
+        listed = []
+    if any(games(code) for code in listed):
+        return listed
+    found, empty, number = [], 0, 0
+    while empty < 2:
+        number += 1
+        if games(f"{number:02d}"):
+            found.append(f"{number:02d}")
+            empty = 0
+        else:
+            empty += 1
+    return found
 
 
 def _ingest_games(games, season, download, phase, report, skip=frozenset()):
@@ -832,7 +1080,7 @@ def ingest_season(season, download=True, verbose=True, max_rounds=40, playoffs=F
         if not finished:
             break  # the first round with no finished games ends the season so far
     if playoffs:
-        for code in playoff_series(_round_page(championship, "", download, playoffs=True)):
+        for code in playoff_codes(championship, download):
             games = list_games(_round_page(championship, code, download, playoffs=True), season)
             finished = _ingest_games(games, season, download, "playoffs", report, skip)
             if verbose:

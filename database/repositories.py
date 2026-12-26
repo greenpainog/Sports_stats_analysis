@@ -2,11 +2,25 @@ from database.aliases import normalize_name, save_aliases
 from database.db import get_connection
 
 
-def _find_or_create_named_row(cursor, table, name, source, source_id, extra=None):
+def _has_later_game(cursor, table, row_id, start_time):
+    """True when this team or player already has a saved game after start_time."""
+    if start_time is None:
+        return False
+    if table == "teams":
+        return cursor.execute("SELECT 1 FROM games WHERE (home_team_id = ? OR away_team_id = ?) AND start_time > ? LIMIT 1",
+                              (row_id, row_id, start_time)).fetchone() is not None
+    return cursor.execute("""SELECT 1 FROM game_appearances a JOIN games g ON g.id = a.game_id
+                             WHERE a.player_id = ? AND g.start_time > ? LIMIT 1""",
+                          (row_id, start_time)).fetchone() is not None
+
+
+def _find_or_create_named_row(cursor, table, name, source, source_id, extra=None, start_time=None):
     """Return a row ID, using the source's own ID when it is available.
 
     A source ID listed in source_links belongs to an existing row from another
-    source (the same player in two leagues); that row keeps its name.
+    source (the same player in two leagues); that row keeps its name. A known
+    row takes the name in its latest game: loading an older game (start_time)
+    never turns "Anadolu Efes Istanbul" back into "Efes Pilsen".
     """
     extra = extra or {}
     if source_id is not None:
@@ -33,11 +47,13 @@ def _find_or_create_named_row(cursor, table, name, source, source_id, extra=None
     row = cursor.fetchone()
     if row:
         row_id = row[0]
-        assignments = ["name = ?"]
-        values = [name]
-        for column, value in extra.items():
-            assignments.append(f"{column} = ?")
-            values.append(value)
+        new_values = dict(extra)
+        if not _has_later_game(cursor, table, row_id, start_time):
+            new_values["name"] = name
+        if not new_values:
+            return row_id
+        assignments = [f"{column} = ?" for column in new_values]
+        values = list(new_values.values())
         values.append(row_id)
         cursor.execute(
             f"UPDATE {table} SET {', '.join(assignments)} WHERE id = ?",
@@ -134,8 +150,11 @@ def _save_appearance(cursor, game_id, player_id, team_id, started=None):
     )
 
 
-def save_game_bundle(game_data):
+def save_game_bundle(game_data, conn=None):
     """Save one game and its team/player stats as a single database operation.
+
+    With `conn` (a bulk load) the game joins that connection's transaction and the
+    caller commits; if it fails, only this game is undone.
 
     ``game_data`` contains competition, season, home_team, away_team, and a
     ``stats`` list. Each stat names either a team side (``home``/``away``) or
@@ -154,9 +173,11 @@ def save_game_bundle(game_data):
     home = game_data["home_team"]
     away = game_data["away_team"]
 
-    conn = get_connection()
+    own_connection = conn is None
+    conn = conn or get_connection()
     try:
         cursor = conn.cursor()
+        cursor.execute("SAVEPOINT save_game")
 
         competition_id = _get_or_create_competition(
             cursor, game_data["competition"], source
@@ -167,11 +188,11 @@ def save_game_bundle(game_data):
 
         home_team_id = _find_or_create_named_row(
             cursor, "teams", home["name"], source,
-            home.get("source_team_id"), {"country": home.get("country")},
+            home.get("source_team_id"), {"country": home.get("country")}, game_data["start_time"],
         )
         away_team_id = _find_or_create_named_row(
             cursor, "teams", away["name"], source,
-            away.get("source_team_id"), {"country": away.get("country")},
+            away.get("source_team_id"), {"country": away.get("country")}, game_data["start_time"],
         )
         for team, team_id in ((home, home_team_id), (away, away_team_id)):
             save_aliases(cursor, "team", team_id, [team["name"], *team.get("aliases", [])])
@@ -186,6 +207,7 @@ def save_game_bundle(game_data):
                 player_id = _find_or_create_named_row(
                     cursor, "players", player["name"], source,
                     player.get("source_player_id"), {"country": player.get("country")},
+                    game_data["start_time"],
                 )
                 save_aliases(cursor, "player", player_id, [player["name"]], expand=True)
                 save_aliases(cursor, "player", player_id, player.get("aliases", []))
@@ -317,13 +339,17 @@ def save_game_bundle(game_data):
                     (game_id, person["role"], team_id, person["name"], normalize_name(person["name"])),
                 )
 
-        conn.commit()
+        cursor.execute("RELEASE save_game")
+        if own_connection:
+            conn.commit()
         return game_id
     except Exception:
-        conn.rollback()
+        conn.execute("ROLLBACK TO save_game")
+        conn.execute("RELEASE save_game")
         raise
     finally:
-        conn.close()
+        if own_connection:
+            conn.close()
 
 
 def save_match_data(match_data):
@@ -405,3 +431,40 @@ def link_source_id(cursor, kind, source, source_id, entity_id, method):
                method = excluded.method""",
         (kind, source, str(source_id), entity_id, method),
     )
+
+
+def merge_rows(cursor, kind, old_id, new_id, method):
+    """Fold one team or player row into another that is the same club or person (no commit).
+
+    Everything that points at old_id (games, stats, aliases, fixtures, ...) moves to
+    new_id, new_id's empty columns take old_id's values, and old_id's source ID
+    becomes a link, so later games of that source land on new_id too.
+    """
+    if old_id == new_id:
+        return
+    table = f"{kind}s"  # 'team' or 'player': names from this module's callers, never user input
+    if kind == "player":  # by game, so the index is used: game_stats has millions of rows
+        cursor.execute("""UPDATE game_stats SET player_id = ? WHERE entity_type = 'player' AND player_id = ?
+                          AND game_id IN (SELECT game_id FROM game_appearances WHERE player_id = ?)""",
+                       (new_id, old_id, old_id))
+    for (name,) in cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        for key in cursor.execute(f'PRAGMA foreign_key_list("{name}")').fetchall():
+            if key[2] != table or (kind == "player" and name == "game_stats"):
+                continue
+            if name.endswith("_aliases"):  # both rows may know the same alias
+                cursor.execute(f'UPDATE OR IGNORE "{name}" SET "{key[3]}" = ? WHERE "{key[3]}" = ?', (new_id, old_id))
+                cursor.execute(f'DELETE FROM "{name}" WHERE "{key[3]}" = ?', (old_id,))
+            else:
+                cursor.execute(f'UPDATE "{name}" SET "{key[3]}" = ? WHERE "{key[3]}" = ?', (new_id, old_id))
+    if kind == "team":  # not declared as a foreign key
+        cursor.execute("UPDATE players SET club_team_id = ? WHERE club_team_id = ?", (new_id, old_id))
+    cursor.execute("UPDATE source_links SET entity_id = ? WHERE kind = ? AND entity_id = ?", (new_id, kind, old_id))
+    columns = [row[1] for row in cursor.execute(f"PRAGMA table_info({table})")]
+    old = dict(zip(columns, cursor.execute(f"SELECT * FROM {table} WHERE id = ?", (old_id,)).fetchone()))
+    fill = [c for c in columns if c not in ("id", "name", "source", f"source_{kind}_id") and old[c] is not None]
+    if fill:
+        cursor.execute(f"UPDATE {table} SET {', '.join(f'{c} = COALESCE({c}, ?)' for c in fill)} WHERE id = ?",
+                       (*(old[c] for c in fill), new_id))
+    cursor.execute(f"DELETE FROM {table} WHERE id = ?", (old_id,))
+    if old[f"source_{kind}_id"] is not None:
+        link_source_id(cursor, kind, old["source"], old[f"source_{kind}_id"], new_id, method)

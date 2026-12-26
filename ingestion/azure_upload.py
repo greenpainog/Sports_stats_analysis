@@ -3,8 +3,9 @@
 The Azure app downloads the database from Blob Storage only when it starts (see
 database/remote.py). So when the data on this PC has changed, this module:
 
-1. takes a SQLite snapshot of the database (safe while it is open) and checks it;
-2. uploads it over the blob (readers see the old file or the new one, never half of each);
+1. takes a SQLite snapshot of the database (safe while it is open), builds the compact copy from
+   it (database/compact.py: the same answers in a third of the size) and checks that;
+2. uploads the compact copy over the blob (readers see the old file or the new one, never half of each);
 3. uploads each backtest result in data/projections/ that changed since the last upload, to
    projections/ next to the database (the game page's track records read them). A rerun
    backtest goes up even on a day with no new games;
@@ -25,6 +26,9 @@ What was last uploaded is kept in data/azure-upload.json, so a day with no new d
 nothing, and a day whose upload failed is retried the next day even with no new games. Besides
 the database only those two backtest files leave data/: never anything else (the odds above all).
 
+The first compact upload must be started by hand with the command below, once the site runs the code
+made for it. Until then the scheduled jobs upload nothing. After it, they upload as before.
+
     python -m ingestion.azure_upload          upload now if the data changed
     python -m ingestion.azure_upload --force  upload even if it didn't
 """
@@ -37,19 +41,28 @@ import sqlite3
 import sys
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from database import db
 from database import remote
+from database.compact import build_compact
 from database.remote import check_database
 
 UPLOAD_URL_SETTING = "SPORTS_UPLOAD_BLOB_URL"
 APP_ID_SETTING = "SPORTS_AZURE_APP_ID"
 STATE_FILE = db.PROJECT_ROOT / "data" / "azure-upload.json"
 SNAPSHOT_FILE = db.PROJECT_ROOT / "data" / "upload-snapshot.db"
+COMPACT_FILE = db.PROJECT_ROOT / "data" / "upload-compact.db"
+LOCK_FILE = db.PROJECT_ROOT / "data" / "upload-lock.db"
+LOCK_WAIT_SECONDS = 900
 MANAGEMENT = "https://management.azure.com"
 API_VERSION = "2024-03-01"
+
+# The public server has 1 GB of memory and 2 GB of disk, and downloads the file each time it wakes. The full
+# database with seasons back to 2007-08 is 1.5 GB, its compact copy about 475 MB. A copy over this is never sent.
+MAX_UPLOAD_BYTES = 600_000_000
 
 log = logging.getLogger("azure_upload")
 # The Azure libraries log every HTTP request at INFO; keep only their warnings in our logs.
@@ -128,7 +141,8 @@ def backtest_fingerprints(folder=None):
 
 
 def read_state(state_file=STATE_FILE):
-    """What was last uploaded: {"fingerprint": the data's, "backtests": {file: hash}}."""
+    """What was last uploaded: {"fingerprint": the data's, "backtests": {file: hash}, "compact": True once
+    the first compact copy has gone up}."""
     try:
         return json.loads(Path(state_file).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -157,6 +171,18 @@ def snapshot_database(source=None, target=SNAPSHOT_FILE):
         src.close()
         dst.close()  # closed, so Windows lets us delete it after the upload
     return target
+
+
+@contextmanager
+def one_at_a_time(lock_file=LOCK_FILE):
+    """Wait for another upload to finish: two scheduled jobs can start together. A lock inside a small
+    SQLite file, because Windows lets go of it even if the program crashes."""
+    lock = sqlite3.connect(lock_file, timeout=LOCK_WAIT_SECONDS, isolation_level=None)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+        yield
+    finally:
+        lock.close()
 
 
 def blob_client(blob_url):
@@ -201,11 +227,12 @@ def restart_app(app_id, management=None):
     return f"restarted {revision}: it downloads the new files (about a minute)"
 
 
-def publish(settings=None, force=False, state_file=STATE_FILE, snapshot_file=SNAPSHOT_FILE,
-            projections_dir=None, client_for=None, management=None):
+def publish(settings=None, force=False, by_hand=False, state_file=STATE_FILE, snapshot_file=SNAPSHOT_FILE,
+            compact_file=COMPACT_FILE, lock_file=LOCK_FILE, projections_dir=None, client_for=None, management=None):
     """Upload what changed (the database, backtest files) and restart. Returns 'skipped',
-    'not_set' or 'uploaded'.
+    'not_set', 'paused' or 'uploaded'.
 
+    'paused' means the first compact upload hasn't been made by hand yet: nothing is sent.
     Raises on failure; each file's fingerprint is saved only after its upload, so the next run
     tries again what didn't go up.
     """
@@ -213,11 +240,22 @@ def publish(settings=None, force=False, state_file=STATE_FILE, snapshot_file=SNA
     if settings is None:
         log.info("Azure upload: not set up on this PC (%s, %s), skipped", UPLOAD_URL_SETTING, APP_ID_SETTING)
         return "not_set"
+    with one_at_a_time(lock_file):
+        return _publish(settings, force, by_hand, state_file, snapshot_file, compact_file, projections_dir,
+                        client_for, management)
+
+
+def _publish(settings, force, by_hand, state_file, snapshot_file, compact_file, projections_dir, client_for,
+             management):
     client_for = client_for or blob_client
     projections_dir = Path(projections_dir or remote.PROJECTIONS_DIR)
     state = read_state(state_file)
+    if not state.get("compact") and not by_hand:
+        log.warning("Azure upload: PAUSED until the first compact upload is made by hand "
+                    "(python -m ingestion.azure_upload). The site keeps its last data.")
+        return "paused"
     fingerprint = data_fingerprint()
-    new_data = force or fingerprint != state.get("fingerprint")
+    new_data = force or not state.get("compact") or fingerprint != state.get("fingerprint")
     state["backtests"] = sent = dict(state.get("backtests") or {})
     backtests = backtest_fingerprints(projections_dir)
     new_backtests = [name for name, digest in backtests.items() if force or digest != sent.get(name)]
@@ -225,15 +263,21 @@ def publish(settings=None, force=False, state_file=STATE_FILE, snapshot_file=SNA
         log.info("Azure upload: no new data or backtests since the last upload, skipped")
         return "skipped"
     if new_data:
-        snapshot = snapshot_database(target=snapshot_file)
+        compact = Path(compact_file)
+        log.info("Azure upload: building the compact copy (about a minute)")
         try:
-            games = check_database(snapshot)
-            size = snapshot.stat().st_size / 1e6
-            log.info("Azure upload: sending %d games (%.0f MB) to %s", games, size, settings.blob_url)
-            upload(snapshot, client_for(settings.blob_url))
+            size = build_compact(snapshot_database(target=snapshot_file), compact)
+            Path(snapshot_file).unlink(missing_ok=True)
+            games = check_database(compact)
+            if size > MAX_UPLOAD_BYTES:
+                raise RuntimeError(f"the compact copy is {size / 1e6:.0f} MB and the public site takes at most "
+                                   f"{MAX_UPLOAD_BYTES / 1e6:.0f}: nothing was sent")
+            log.info("Azure upload: sending %d games (%.0f MB) to %s", games, size / 1e6, settings.blob_url)
+            upload(compact, client_for(settings.blob_url))
         finally:
-            snapshot.unlink(missing_ok=True)
-        state["fingerprint"] = fingerprint
+            Path(snapshot_file).unlink(missing_ok=True)
+            compact.unlink(missing_ok=True)
+        state["fingerprint"], state["compact"] = fingerprint, True
         save_state(state, state_file)
     for name in new_backtests:
         url = remote.backtest_url(settings.blob_url, name)
@@ -258,7 +302,7 @@ def main():
                         handlers=[logging.StreamHandler(sys.stdout)])
     os.chdir(db.PROJECT_ROOT)
     try:
-        publish(force=args.force)
+        publish(force=args.force, by_hand=True)
     except Exception:
         log.exception("Azure upload failed")
         sys.exit(3)

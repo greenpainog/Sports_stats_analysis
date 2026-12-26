@@ -2,7 +2,7 @@
 
 Everything comes from the loaded data: `players` (bio from ingestion/bios.py),
 `game_appearances` and `game_stats` (his games and lines), `fixtures` (his
-team's next game). "Career" means the loaded seasons only (2024-25 on).
+team's next game). "Career" means the loaded seasons only (2007-08 on).
 A player in two leagues (Euroleague and Greek league) is one player: his
 seasons are listed per league, and the game log mixes both, newest first.
 """
@@ -205,7 +205,12 @@ def player_page(player_id, season=None, now=None):
         log = _game_log(conn, player_id)
         team_id = current_team(conn, player_id, log[0].team_id if log else None,
                                log[0].start_time if log else None)
-        upcoming = _next_game(conn, team_id, now) if team_id is not None else None
+        # Retired, or gone to a league not loaded: his last club's next game isn't his. (Last season counts as
+        # still playing: he may be injured, or the new season has just begun.)
+        season_now = int(now[:4]) - (now[5:7] < "07")
+        moved = log and team_id != log[0].team_id  # registered with a new club since his last game
+        playing = moved or (log and season_now - int(log[0].season[:4]) <= 1)
+        upcoming = _next_game(conn, team_id, now) if team_id is not None and (playing or not log) else None
         team_ids = {g.team_id for g in log} | {g.opponent_id for g in log}
         if team_id is not None:
             team_ids.add(team_id)  # a registered club he hasn't played for or against yet

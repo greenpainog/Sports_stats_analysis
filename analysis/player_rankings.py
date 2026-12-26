@@ -178,27 +178,19 @@ def player_rankings(
 
         game_ids = sorted({row[4] for row in games})
         marks = ", ".join("?" for _ in game_ids)
-        player_rows = conn.execute(
+        player_games = _by_game(conn.execute(
             f"""SELECT game_id, player_id, stat_name, stat_value FROM game_stats
-                WHERE entity_type = 'player' AND period = 'match' AND game_id IN ({marks})""",
-            game_ids).fetchall() if game_ids else []
-        team_rows = conn.execute(
+                WHERE entity_type = 'player' AND period = 'match' AND game_id IN ({marks})""", game_ids))
+        team_games = _by_game(conn.execute(
             f"""SELECT game_id, team_id, stat_name, stat_value FROM game_stats
-                WHERE entity_type = 'team' AND period = 'match' AND game_id IN ({marks})""",
-            game_ids).fetchall() if game_ids else []
+                WHERE entity_type = 'team' AND period = 'match' AND game_id IN ({marks})""", game_ids))
     finally:
         conn.close()
-
-    player_games, team_games = {}, {}
-    for game_id, player_id, stat_name, value in player_rows:
-        player_games.setdefault((game_id, player_id), {})[stat_name] = value
-    for game_id, team_id, stat_name, value in team_rows:
-        team_games.setdefault((game_id, team_id), {})[stat_name] = value
 
     per_player = {}
     for player_id, name, team_name, started, game_id, team_id, opponent_id, team_score, opp_score in games:
         entry = per_player.setdefault(player_id, {"name": name, "games": {}, "team": [], "opp": [], "started": {}})
-        values = dict(player_games.get((game_id, player_id), {}))
+        values = player_games.pop((game_id, player_id), {})  # his only row for this game: no copy needed
         values["win"] = 1 if team_score > opp_score else 0
         entry["games"][game_id] = values
         entry["team"].append(team_games.get((game_id, team_id), {}))
@@ -236,6 +228,16 @@ def player_rankings(
                           players=ranked[:limit] if limit is not None else ranked,
                           ranked_count=len(ranked), unranked=len(rows) - len(ranked),
                           all_rows={row.player_id: row for row in rows})
+
+
+def _by_game(rows):
+    """{(game id, player or team id): {stat: value}}, read row by row. All seasons of a league are millions of
+    rows, and SQLite hands out a new string and number for each: every equal one is kept once, or this would
+    take over 1 GB (the public server's whole memory)."""
+    found, one = {}, {}
+    for game_id, entity_id, stat_name, value in rows:
+        found.setdefault((game_id, entity_id), {})[one.setdefault(stat_name, stat_name)] = one.setdefault(value, value)
+    return found
 
 
 def _available(stat, stored, stored_team):

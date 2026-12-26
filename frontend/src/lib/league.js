@@ -19,7 +19,7 @@ export function stripGames(games, limit = STRIP_GAMES) {
 /** 'Sat, Dec 5' for a strip card. */
 export const stripDay = (game) => shortDayLabel(dayKey(new Date(game.start_time)))
 
-const PHASES = { play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
+const PHASES = { second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
 
 /**
  * The performances heading: 'Round 15 · 7 of 10 games played', 'Round 8 · all 7 games played',

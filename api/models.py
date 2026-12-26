@@ -31,7 +31,7 @@ COMPETITION_DESCRIPTION = (
     "A player or club in several leagues is one subject; this picks the games."
 )
 SeasonName = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}$")]
-Phase = Literal["regular_season", "play_in", "playoffs", "final_four"]
+Phase = Literal["regular_season", "second_round", "play_in", "playoffs", "final_four"]
 
 
 class PlayerThreshold(BaseModel):
@@ -936,7 +936,7 @@ class PlayerPageResponse(BaseModel):
     bio: PlayerBio
     season: Optional[str] = Field(description="The season of `games`.")
     seasons: list[PlayerSeason] = Field(description="Per league and season, newest first.")
-    career: list[PlayerSeason] = Field(description="Per league, over the loaded seasons only (2024-25 on).")
+    career: list[PlayerSeason] = Field(description="Per league, over the loaded seasons only (2007-08 on).")
     games: list[PlayerGame] = Field(description="Game log of `season`, every league, newest first.")
     next_game: Optional[PlayerNextGame]
 
@@ -955,7 +955,7 @@ class GameShot(BaseModel):
 
 class GamePeriodLine(BaseModel):
     period: int = Field(description="1-4, 5+ for overtimes.")
-    stats: dict[str, float] = Field(description="Counted from his play-by-play events; minutes from the stints.")
+    stats: dict[str, Optional[float]] = Field(description="Counted from his play-by-play events; minutes from the stints.")
 
 
 class PlayerGameResponse(BaseModel):
@@ -1135,7 +1135,7 @@ class PreviewPlayer(BaseModel):
     bio: PlayerBio
     averages: PlayerAverages = Field(description="For this team, this league and season.")
     versus: Optional[PlayerAverages] = Field(
-        description="His loaded games against the other team (any club, every league, 2024-25 on), null if none.")
+        description="His loaded games against the other team (any club, every league, 2007-08 on), null if none.")
 
 
 InjuryStatus = Literal["out", "doubtful", "questionable", "probable", "available", "listed"]

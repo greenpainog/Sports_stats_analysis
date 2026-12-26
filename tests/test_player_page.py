@@ -192,3 +192,14 @@ def test_api():
     assert body["bio"]["height_cm"] is None  # no people list loaded
     assert client.get("/players/999999").status_code == 404
     assert client.get(f"/players/{_player_id()}", params={"season": "2025"}).status_code == 422
+
+
+def test_a_retired_player_has_no_next_game():
+    conn = db.get_connection()
+    with conn:  # his latest game was two seasons ago, though his last club still plays
+        conn.execute("""UPDATE games SET season_id = (SELECT s.id FROM seasons s WHERE s.name = '2025-26'),
+                        start_time = '2025-04-01T19:00:00Z'""")
+        conn.execute("UPDATE seasons SET name = '2024-25' WHERE name = '2025-26'")
+    conn.close()
+    page = player_page(_player_id(), now=NOW)
+    assert page.next_game is None and page.team_names[page.team_id] in ("Alpha", "Gamma")

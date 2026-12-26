@@ -55,6 +55,7 @@ The model (the "minutes x output" plan, with absences and the opponent):
 Projections are for a player who plays: bookmakers void a player's line when he doesn't.
 The backtest (eval/backtest_player_projections.py) says how they did.
 """
+import json
 import math
 from collections import deque
 from dataclasses import dataclass, field
@@ -813,8 +814,9 @@ def load_player_lines(games_by_competition):
     try:
         rows = conn.execute(
             f"""SELECT game_id, team_id, player_id, stat_name, stat_value FROM game_stats
-                WHERE entity_type = 'player' AND period = 'match' AND stat_name IN ({','.join('?' * len(stats))})""",
-            stats).fetchall()
+                WHERE entity_type = 'player' AND period = 'match' AND stat_name IN ({','.join('?' * len(stats))})
+                  AND game_id IN (SELECT value FROM json_each(?))""",
+            (*stats, json.dumps(list(possessions)))).fetchall()
         positions = dict(conn.execute("SELECT id, position FROM players").fetchall())
     finally:
         conn.close()
@@ -844,12 +846,16 @@ def load_floor_time(games_by_competition):
     """{(game_id, team_id): [(seconds, frozenset of the players on the floor)]}: the stints of the played games
     given whose play-by-play substitutions add up (pbp_checks), for who comes on when a player sits."""
     wanted = {g.game_id for games in games_by_competition.values() for g in games}
+    games = json.dumps(sorted(wanted))
     conn = get_connection()
     try:
         sound = {g for (g,) in conn.execute("SELECT game_id FROM pbp_checks WHERE problems IS NULL")} & wanted
         stints = {stint_id: (game_id, team_id, seconds, set()) for stint_id, game_id, team_id, seconds in conn.execute(
-            "SELECT id, game_id, team_id, end_elapsed - start_elapsed FROM stints") if game_id in sound and seconds > 0}
-        for stint_id, player_id in conn.execute("SELECT stint_id, player_id FROM stint_players"):
+            """SELECT id, game_id, team_id, end_elapsed - start_elapsed FROM stints
+               WHERE game_id IN (SELECT value FROM json_each(?))""", (games,)) if game_id in sound and seconds > 0}
+        for stint_id, player_id in conn.execute(
+                """SELECT stint_id, player_id FROM stint_players
+                   WHERE stint_id IN (SELECT id FROM stints WHERE game_id IN (SELECT value FROM json_each(?)))""", (games,)):
             if stint_id in stints:
                 stints[stint_id][3].add(player_id)
     finally:
@@ -942,11 +948,11 @@ def roster(conn, team_id, season, before):
     """[(player_id, name)]: who played for the team this season (any league) before `before`, and whose
     latest game was for this team (a player who moved on is left out). Most minutes first."""
     rows = conn.execute(
-        """SELECT a.player_id, p.name, SUM(COALESCE(gs.stat_value, 0)) AS minutes
+        """SELECT a.player_id, p.name, SUM(COALESCE(
+                  (SELECT gs.stat_value FROM game_stats gs WHERE gs.game_id = a.game_id AND gs.player_id = a.player_id
+                   AND gs.entity_type = 'player' AND gs.stat_name = 'minutes' AND gs.period = 'match'), 0)) AS minutes
            FROM game_appearances a JOIN games g ON g.id = a.game_id JOIN seasons s ON s.id = g.season_id
            JOIN players p ON p.id = a.player_id
-           LEFT JOIN game_stats gs ON gs.game_id = a.game_id AND gs.player_id = a.player_id
-                AND gs.entity_type = 'player' AND gs.stat_name = 'minutes' AND gs.period = 'match'
            WHERE a.team_id = ? AND s.name = ? AND g.start_time < ?
              AND NOT EXISTS (SELECT 1 FROM game_appearances la JOIN games lg ON lg.id = la.game_id
                              WHERE la.player_id = a.player_id AND la.team_id <> ?

@@ -26,7 +26,7 @@ from analysis.stat_query import COMPETITIONS, QueryError
 from database.db import get_connection
 
 LEAGUE = {code: name for name, code in COMPETITIONS.items()}
-PHASES = ("regular_season", "play_in", "playoffs", "final_four")  # how far a season went, in order
+PHASES = ("regular_season", "second_round", "play_in", "playoffs", "final_four")  # how far a season went, in order
 
 # The stats tab. Box-score stats get the opponents' numbers too; advanced ones are the team's own.
 BOX_STATS = ("points", "fastbreak_points", "paint_points", "second_chance_points", "points_off_turnovers",
@@ -102,7 +102,7 @@ class HistoryRow:
     rank: int | None  # regular-season place (in its group for the EuroCup)
     group: str | None
     teams_in_table: int | None
-    furthest: str  # the latest phase it played in: 'regular_season', 'play_in', 'playoffs', 'final_four'
+    furthest: str  # the latest phase it played in: 'regular_season', 'second_round', 'play_in', 'playoffs', 'final_four'
     points_per_game: float
     allowed_per_game: float
     margin_per_game: float  # from the exact averages, so it can differ from the rounded two above

@@ -125,6 +125,8 @@ _stored_cache = {}
 def stored_stats(conn, competition, entity_type=None):
     """Stat names stored for this competition's games (the Greek league has no
     plus_minus or shot-list stats). Cached until the number of games changes.
+    Read from the league's newest three seasons: a stat kept in an older one is
+    still kept today, and reading every season would take seconds.
     For all leagues: the stats stored in at least one of them."""
     import database.db as db
 
@@ -133,11 +135,18 @@ def stored_stats(conn, competition, entity_type=None):
     games = conn.execute("SELECT COUNT(*), MAX(id) FROM games").fetchone()
     key = (db.DATABASE_FILE, competition, entity_type, *games)
     if key not in _stored_cache:
-        sql = f"""SELECT DISTINCT stat_name, period FROM game_stats WHERE game_id IN (
-                     SELECT g.id FROM games g JOIN seasons s ON s.id = g.season_id
-                     JOIN competitions c ON c.id = s.competition_id WHERE c.source_competition_id = ?)
-                  {"AND entity_type = ?" if entity_type else ""}"""
-        params = [COMPETITIONS[competition]] + ([entity_type] if entity_type else [])
+        # entity_type written out (one of two fixed words): only then do the per-game indexes serve,
+        # and otherwise SQLite reads the whole table.
+        kinds = [entity_type] if entity_type else ["player", "team"]
+        if not set(kinds) <= {"player", "team"}:
+            raise ValueError(f"Unknown entity type {entity_type!r}.")
+        sql = " UNION ".join(f"""SELECT DISTINCT stat_name, period FROM game_stats WHERE entity_type = '{kind}' AND game_id IN (
+                     SELECT id FROM games WHERE season_id IN (
+                         SELECT s.id FROM seasons s JOIN competitions c ON c.id = s.competition_id
+                         WHERE c.source_competition_id = ? AND EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id)
+                         ORDER BY s.name DESC LIMIT 3))
+                  """ for kind in kinds)
+        params = [COMPETITIONS[competition]] * len(kinds)
         names = {period_stat_name(stat, period) for stat, period in conn.execute(sql, params)}
         _stored_cache[key] = names | {half for half, quarters in HALVES.items() if set(quarters) <= names}
     return _stored_cache[key]
@@ -714,7 +723,7 @@ def _pbp_values(conn, subject_type, subject_id, game_ids, stats, clutch, with_na
 
     # A team's clutch stats need no lineups; anything about who was on the floor does.
     need_lineups = bool(all_ids) or subject_type == "player" or not clutch
-    usable = pbp_query.usable_games(conn, game_ids, need_lineups, notes)
+    usable = pbp_query.usable_games(conn, game_ids, need_lineups, notes, need_clock=clutch)
     if not usable:
         return {}
     failed = pbp_query.check_teammates(conn, subject_type, subject_id, usable, named)

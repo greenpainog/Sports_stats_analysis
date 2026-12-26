@@ -18,7 +18,8 @@ import requests
 
 from database.db import get_connection
 from database.repositories import save_game_bundle
-from ingestion.play_by_play import POSSESSION_WEIGHTS, build_stints, compare_with_box, parse_events
+from ingestion.play_by_play import (CLOCK_PROBLEM, CLOCK_UNUSABLE_SECONDS, POSSESSION_WEIGHTS, SHOT_CODES,
+                                    build_stints, compare_with_box, parse_events)
 
 SOURCE = "euroleague"
 BASE_URL = "https://live.euroleague.net/api"
@@ -61,6 +62,32 @@ TEAM_NICKNAMES = {
 PLAYER_CODE_FIXES = {
     "P015182": "P009911",  # Gary Browne, Bosna Sarajevo (EuroCup 2026-27)
     "P014175": "P003215",  # Aurimas Majauskas, Neptunas Klaipeda (EuroCup 2025-26)
+    # Older seasons: a stray code for a game or two, same name and same club (checked 2026-12-26).
+    "000231": "P000231",  # Antoine Eito
+    "000595": "P000595",  # Josep Franch
+    "124": "PKGH",  # Aleksandar Rasic
+    "1977": "PBGC",  # Rodney Buford
+    "24": "PKPR",  # Marius Prekevicius
+    "4": "PADP",  # Gregor Fucka
+    "A1": "PJDQ",  # Luksa Andric
+    "AVD": "PAVD",  # Melvin Booker
+    "AVJ": "PAVJ",  # Marko Tusek
+    "KAL1": "P000638",  # Howard Frier
+    "MAD991": "PKSF",  # Pablo Aguilar
+    "OVA1": "P000463",  # Nuno Cortez
+    "P000254": "PCPJ",  # Yahor Meshcharakou
+    "wlo1": "P000587",  # Alan Daniels
+    "z02": "P001532",  # Alejandro Lopez
+    "P002445": "P002457",  # Ivan Paunic
+    "P03384": "P003384",  # Valentin Bigote
+    "P03463": "P003463",  # Nikola Vucevic
+    "P005983": "P005353",  # Omer Yurtseven
+    "P6604": "P006604",  # Alvaro Munoz-Borchers
+    "P011974": "P010754",  # Lucas Mari
+    "anwil24": "PAGR",  # Zelimir Zagorac
+    "WRO1": "PLBP",  # Rashid Atkins
+    "PTGY": "PTHY",  # Strahinja Milosevic
+    "P015157": "P003600",  # Nikolay Grozev: 2013-14 and 2026-27, same birth date
 }
 
 
@@ -80,6 +107,11 @@ PHASES = {
     "4F": "playoffs",
     "2F": "playoffs",
     "Final": "playoffs",
+    # A second round of groups, between the regular season and the playoffs: the Top 16
+    # (Euroleague to 2015-16, EuroCup to 2020-21) and the EuroCup's Last 16 / Last 32 groups.
+    "TS": "second_round",
+    "L16": "second_round",
+    "L32": "second_round",
 }
 
 # Source column -> our stat_name. Makes and attempts stay separate so that
@@ -286,6 +318,9 @@ def _phase(schedule_game, label):
     if code not in PHASES:
         # Fail loudly so a new phase (e.g. a format change) gets a proper name.
         raise ValueError(f"Unknown phase code {code!r} for {label}.")
+    # In 2007-08 the EuroCup's Last 32 and Last 16 were knockout ties ("Eliminatory A"), not groups.
+    if PHASES[code] == "second_round" and "eliminatory" in ((schedule_game.get("group") or {}).get("rawName") or "").lower():
+        return "playoffs"
     return PHASES[code]
 
 
@@ -351,11 +386,17 @@ def in_paint(x, y):
     return abs(x) <= PAINT_HALF_WIDTH and PAINT_BACK <= y <= PAINT_FRONT
 
 
+def shot_action(row):
+    """A shot-list row's action in today's codes (older seasons also say LAYUPMD, DUNK, 2FGAB...)."""
+    action = _clean(row.get("ID_ACTION"))
+    return SHOT_CODES.get(action, action)
+
+
 def shot_totals(rows):
     """{SHOT_STATS name: value} for a list of shot-list rows (one team's or one player's)."""
     totals = dict.fromkeys(SHOT_STATS, 0)
     for row in rows:
-        action, points = row["ID_ACTION"], row.get("POINTS") or 0
+        action, points = shot_action(row), row.get("POINTS") or 0
         if action in _FIELD_GOALS:
             value, made = _FIELD_GOALS[action]
             # Only 2-point shots can be in the paint; a three never is.
@@ -384,7 +425,7 @@ def check_shots_match_box(rows, team_code, team_total):
     allowed and reported.
     """
     mine = [r for r in rows if _clean(r["TEAM"]) == team_code]
-    count = {a: sum(r["ID_ACTION"] == a for r in mine) for a in ("2FGM", "2FGA", "3FGM", "3FGA", "FTM")}
+    count = {a: sum(shot_action(r) == a for r in mine) for a in ("2FGM", "2FGA", "3FGM", "3FGA", "FTM")}
     makes = (count["2FGM"], count["3FGM"], count["FTM"])
     want = (team_total["FieldGoalsMade2"], team_total["FieldGoalsMade3"], team_total["FreeThrowsMade"])
     if makes != want:
@@ -514,14 +555,37 @@ def build_game_bundle(header, boxscore, schedule_game, competition, season, game
     }
 
 
-def ingest_game(competition, season, gamecode, download=True):
+def score_only_bundle(schedule_game, competition, season, gamecode):
+    """A game known only from the season list (an older one whose box score is missing or stopped halfway)."""
+    phase = _phase(schedule_game, f"{competition}{season} game {gamecode}")
+    home, away = schedule_game["local"], schedule_game["road"]
+    return {
+        "source": SOURCE,
+        "source_game_id": f"{competition}{season}-{gamecode}",
+        "competition": {"name": COMPETITION_NAMES[competition], "source_competition_id": competition, "gender": "men"},
+        "season": {"name": season_name(season)},
+        "home_team": _team(home["club"], None),
+        "away_team": _team(away["club"], None),
+        "start_time": utc_start_time(schedule_game),
+        "round_number": schedule_game.get("round"),
+        "phase": phase,
+        "group_name": group_name(schedule_game),
+        "is_neutral_venue": _is_neutral_venue(schedule_game, phase),
+        "status": "finished",
+        "home_score": home["score"],
+        "away_score": away["score"],
+    }
+
+
+def ingest_game(competition, season, gamecode, download=True, conn=None, schedule_game=None):
     """Fetch (or read cached) data for one game and save it.
 
     Returns (game id, note): the note says if the shot-list stats were left
     out or are incomplete, else it is "". With download=False only cached files
     are used, and a game without a cached shot list is saved without shot stats.
+    A bulk load passes its connection (it commits) and the game's season-list entry.
     """
-    schedule_game = fetch_season_games(competition, season, download)[gamecode]
+    schedule_game = schedule_game or fetch_season_games(competition, season, download)[gamecode]
     header = fetch_json("Header", competition, season, gamecode, download)
     boxscore = fetch_json("Boxscore", competition, season, gamecode, download)
     try:
@@ -535,7 +599,7 @@ def ingest_game(competition, season, gamecode, download=True):
         bundle = build_game_bundle(header, boxscore, schedule_game, competition, season, gamecode)
         note = f"no shot stats: {exc}"
     note = note or "; ".join(bundle["shot_notes"])
-    return save_game_bundle(bundle), note
+    return save_game_bundle(bundle, conn), note
 
 
 class GameInProgress(Exception):
@@ -624,6 +688,7 @@ def fetch_play_by_play(conn, competitions=("E", "U"), verbose=True):
     """
     rows = conn.execute(
         f"""SELECT source_game_id FROM games WHERE source = ? AND status = 'finished'
+            AND id IN (SELECT game_id FROM game_appearances)  -- not the few known only by their score
             AND substr(source_game_id, 1, 1) IN ({', '.join('?' for _ in competitions)})
             ORDER BY source_game_id""", (SOURCE, *competitions)).fetchall()
     games = []
@@ -696,16 +761,18 @@ def update_stint_possessions(conn, game_ids=None):
     for start in range(0, len(stint_ids), 900):  # SQLite caps the number of ? per statement
         chunk = stint_ids[start:start + 900]
         placeholders = ", ".join("?" for _ in chunk)
+        # Only these games' events: without it every update reads the whole table.
+        games = (f"WHERE game_id IN ({', '.join('?' for _ in game_ids)})" if game_ids is not None else "")
         rows = conn.execute(
             f"""SELECT s.id,
                        SUM(CASE WHEN e.team_id = s.team_id THEN {weight} ELSE 0 END),
                        SUM(CASE WHEN e.team_id <> s.team_id THEN {weight} ELSE 0 END)
                 FROM stints s
-                JOIN (SELECT home_stint_id AS stint_id, team_id, play_type FROM pbp_events
+                JOIN (SELECT home_stint_id AS stint_id, team_id, play_type FROM pbp_events {games}
                       UNION ALL
-                      SELECT away_stint_id, team_id, play_type FROM pbp_events) e ON e.stint_id = s.id
+                      SELECT away_stint_id, team_id, play_type FROM pbp_events {games}) e ON e.stint_id = s.id
                 WHERE s.id IN ({placeholders}) AND e.team_id IS NOT NULL
-                GROUP BY s.id""", chunk).fetchall()
+                GROUP BY s.id""", (*(game_ids or ()), *(game_ids or ()), *chunk)).fetchall()
         conn.executemany("UPDATE stints SET own_possessions = ?, opponent_possessions = ? WHERE id = ?",
                          [(own, opp, stint_id) for stint_id, own, opp in rows])
     return len(stint_ids)
@@ -723,6 +790,8 @@ def store_game_play_by_play(conn, game_id, data, home_code, away_code):
     events = parse_events(data, player_code=_player_code)
     stints, problems = build_stints(events, starters, home_code, away_code)
     max_diff, mismatches = compare_with_box(stints, box)
+    if max_diff > CLOCK_UNUSABLE_SECONDS:
+        problems.append(f"{CLOCK_PROBLEM}: minutes up to {max_diff} s off")
 
     for table in ("pbp_events", "stints", "pbp_checks"):
         conn.execute(f"DELETE FROM {table} WHERE game_id = ?", (game_id,))
@@ -773,6 +842,7 @@ def store_play_by_play(conn, rebuild=False, verbose=True):
         """SELECT g.id, g.source_game_id, th.source_team_id, ta.source_team_id
            FROM games g JOIN teams th ON th.id = g.home_team_id JOIN teams ta ON ta.id = g.away_team_id
            WHERE g.source = ? AND g.status = 'finished'
+             AND g.id IN (SELECT game_id FROM game_appearances)  -- not the few known only by their score
              AND (? OR g.id NOT IN (SELECT game_id FROM pbp_checks))
            ORDER BY g.source_game_id""", (SOURCE, int(rebuild))).fetchall()
     checks = []

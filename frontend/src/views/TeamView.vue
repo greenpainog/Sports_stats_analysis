@@ -338,7 +338,7 @@ function openPlayer(id) {
 
         <!-- History -->
         <section v-else class="card table-card">
-          <h2>{{ leagueName(page.competition) }} seasons <span class="muted small">Loaded seasons only (2024-25 on)</span></h2>
+          <h2>{{ leagueName(page.competition) }} seasons <span class="muted small">Loaded seasons only (2007-08 on)</span></h2>
           <div class="scroll">
             <table>
               <thead><tr>

@@ -46,7 +46,7 @@ export function lineFor(game, wanted) {
 /** The popup's stat boxes. PIR and +/- exist for the whole game only (the box score has them). */
 export function lineCells(line, wanted) {
   const cells = [
-    { label: 'MIN', value: line.minutes ? minutesText(line.minutes) : '0:00' },
+    { label: 'MIN', value: line.minutes === null ? '–' : line.minutes ? minutesText(line.minutes) : '0:00' },
     { label: 'PTS', value: formatNumber(line.points ?? 0), strong: true },
     { label: 'REB', value: formatNumber(line.total_rebounds ?? 0) },
     { label: 'AST', value: formatNumber(line.assists ?? 0) },
