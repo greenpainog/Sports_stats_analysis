@@ -29,15 +29,13 @@ The app never claims these are certain: they are suggestions, with their reasons
 (analysis/edges.py) and the backtest's record (eval/backtest_projections.py).
 """
 import math
-import os
-import threading
-from collections import OrderedDict, deque
+from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from analysis.advanced import possessions
+from analysis.cache import Cache
 from analysis.stat_query import COMPETITIONS, QueryError
-import database.db as db
 from database.db import get_connection
 
 POSSESSION_STATS = ("points", "fg2_attempted", "fg3_attempted", "offensive_rebounds", "turnovers", "ft_attempted")
@@ -515,6 +513,7 @@ class Model:
         self.history = {}  # team_id -> [(season, possessions, points for, points against)]
         self.factor_history = {}  # team_id -> [(season, own factor parts, the opponent's factor parts)]
         self.recent = deque(maxlen=LEAGUE_WINDOW // 2)  # Played, for the league averages
+        self.recent_parts = deque(maxlen=LEAGUE_WINDOW // 2)  # their (home, away) factor parts; None without boxes
         self.residuals = {}  # (period, part) -> deque of actual - projected
         self.total_misses = deque(maxlen=TOTAL_CORRECTION_GAMES)  # actual total - total before the correction
 
@@ -535,14 +534,15 @@ class Model:
             for period in PERIODS[1:]:
                 shares[period] = sum(sum(g.periods[period]) for g in with_periods) / full
         factors = {}
-        boxed = [g for g in games if g.boxes]
+        boxed = [parts for parts in self.recent_parts if parts]
         if boxed:
             for name in FACTORS:
                 num = den = 0.0
-                for g in boxed:
-                    for own, opp in ((g.boxes[0], g.boxes[1]), (g.boxes[1], g.boxes[0])):
-                        n, d = _factor_parts(own, opp, g.possessions)[name]
-                        num, den = num + n, den + d
+                for home, away in boxed:
+                    n, d = home[name]
+                    num, den = num + n, den + d
+                    n, d = away[name]
+                    num, den = num + n, den + d
                 factors[name] = (num / (2 * len(boxed)), den / (2 * len(boxed)))
         return League(points, poss, rating, edge, shares, len(games), factors)
 
@@ -615,7 +615,9 @@ class Model:
         mean = sum(misses) / len(misses)
         return math.sqrt(sum((m - mean) ** 2 for m in misses) / (len(misses) - 1))
 
-    def project(self, competition, season, home_id, away_id, neutral=False, start_time=None):
+    def project(self, competition, season, home_id, away_id, neutral=False, start_time=None, spreads=True):
+        """The Projection of a game from the games added so far; None before the first one.
+        spreads=False leaves out the standard deviations: slow, and a replay only learns from the means."""
         league = self.league()
         if league is None:
             return None
@@ -650,7 +652,11 @@ class Model:
             means.update({(period, "home"): h, (period, "away"): a, (period, "total"): h + a,
                           (period, "margin"): h - a})
         # Team points pool both teams' misses (home and away miss about the same).
-        sds = {key: self.sd((key[0], "team") if key[1] in ("home", "away") else key) for key in means}
+        sds = {}
+        if spreads:
+            kinds = {key: (key[0], "team") if key[1] in ("home", "away") else key for key in means}
+            found = {kind: self.sd(kind) for kind in set(kinds.values())}
+            sds = {key: found[kind] for key, kind in kinds.items()}
         return Projection(competition, season, home, away, league, neutral, poss, means, sds, self.settings,
                           base_margin, total_shift, form)
 
@@ -671,12 +677,15 @@ class Model:
         for team, scored, allowed in ((game.home_id, game.home_points, game.away_points),
                                       (game.away_id, game.away_points, game.home_points)):
             self.history.setdefault(team, []).append((game.season, game.possessions, scored, allowed))
+        parts = None
         if game.boxes:
             home = _factor_parts(game.boxes[0], game.boxes[1], game.possessions)
             away = _factor_parts(game.boxes[1], game.boxes[0], game.possessions)
             self.factor_history.setdefault(game.home_id, []).append((game.season, home, away))
             self.factor_history.setdefault(game.away_id, []).append((game.season, away, home))
+            parts = (home, away)
         self.recent.append(game)
+        self.recent_parts.append(parts)
         # Form: the margin against the ratings alone, so form never feeds on itself.
         miss = None if projection is None else (game.home_points - game.away_points) - projection.base_margin
         competition = projection.competition if projection is not None else ""
@@ -727,70 +736,65 @@ def load_all_games():
 def models_before(before=None, settings_by_competition=None, games_by_competition=None):
     """{competition: Model} after every played game that started before `before`, in every league."""
     games = games_by_competition if games_by_competition is not None else load_all_games()
-    return _replay(games, settings_by_competition or LEAGUE_SETTINGS, before)
+    return _replay(games, settings_by_competition or LEAGUE_SETTINGS, before)[0]
 
 
 # A replay of every game takes seconds, too slow for each page view on the public site. The replays
 # are kept until the database file changes, and every upcoming game shares one: the key is the last
 # played game before tip-off, not the tip-off itself.
-_CACHE_SIZE = 4
-_cache = OrderedDict()
-_cache_lock = threading.Lock()
-
-
-def _database_version():
-    """Changes whenever the database file is replaced or written (the daily update, an upload)."""
-    try:
-        stat = os.stat(db.DATABASE_FILE)
-    except OSError:
-        return (db.DATABASE_FILE, None, None)
-    return (db.DATABASE_FILE, stat.st_mtime_ns, stat.st_size)
-
-
-def _cached(key, make):
-    with _cache_lock:
-        if key in _cache:
-            _cache.move_to_end(key)
-            return _cache[key]
-    value = make()
-    with _cache_lock:
-        _cache[key] = value
-        while len(_cache) > _CACHE_SIZE:
-            _cache.popitem(last=False)
-    return value
+# Six results: every league's games, the players' lines, and the team and player replays of two dates
+# (with fewer, one page's results would push each other out and be made again on every view).
+_cache = Cache(6)
 
 
 def clear_cache():
-    with _cache_lock:
-        _cache.clear()
+    _cache.clear()
+
+
+def cached_games():
+    """load_all_games(), kept while the database is unchanged."""
+    return _cache.get("games", load_all_games)
+
+
+def last_game_before(before):
+    """The start of the last played game before `before` ("" before the first one)."""
+    return max((g.start_time for games in cached_games().values() for g in games if g.start_time < before), default="")
+
+
+def cached_replay(before):
+    """(models_before(before), {game_id: (projected possessions, projected home margin)}) with the league
+    settings, reusing a replay while the database is unchanged."""
+    last = last_game_before(before)
+    # Every game that started at or before `last` and nothing later: the same games as `before`.
+    return _cache.get(("replay", last), lambda: _replay(cached_games(), LEAGUE_SETTINGS, last + "~" if last else ""))
 
 
 def cached_models_before(before):
-    """models_before(before) with the league settings, reusing a replay while the database is unchanged."""
-    version = _database_version()
-    games = _cached(("games", version), load_all_games)
-    last = max((g.start_time for gs in games.values() for g in gs if g.start_time < before), default="")
-    # Every game that started at or before `last` and nothing later: the same games as `before`.
-    return _cached(("models", version, last),
-                   lambda: models_before(before=last + "~" if last else "", games_by_competition=games))
+    return cached_replay(before)[0]
 
 
 def _replay(games, settings, before):
-    """The same walk as walk_all, keeping the models."""
+    """The same walk as walk_all, keeping the models: (models, {game_id: (possessions, home margin)} as
+    projected before each game, which the player model's own replay needs)."""
     form = Form()
     models = {c: Model(settings.get(c, DEFAULT_SETTINGS), form) for c in games}
     merged = sorted(((g.start_time, c, g.game_id, g) for c, gs in games.items() for g in gs), key=lambda x: x[:3])
+    expected = {}
     for start, competition, _id, game in merged:
         if before is not None and start >= before:
             break
         model = models[competition]
-        model.add(game, model.project(competition, game.season, game.home_id, game.away_id, game.neutral, start))
-    return models
+        projection = model.project(competition, game.season, game.home_id, game.away_id, game.neutral, start,
+                                   spreads=False)
+        if projection is not None:
+            expected[game.game_id] = (projection.possessions, projection.means[("game", "margin")])
+        model.add(game, projection)
+    return models, expected
 
 
 def model_before(competition, before=None, settings=DEFAULT_SETTINGS, games=None):
     """One league's Model after its games before `before`. With `games`, that league alone;
     otherwise every league is walked, so form and rest include the other leagues' games."""
     if games is not None:
-        return _replay({competition: games}, {competition: settings}, before)[competition]
-    return _replay(load_all_games(), LEAGUE_SETTINGS, before)[competition]
+        return _replay({competition: games}, {competition: settings}, before)[0][competition]
+    return _replay(load_all_games(), LEAGUE_SETTINGS, before)[0][competition]

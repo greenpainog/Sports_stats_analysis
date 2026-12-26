@@ -19,7 +19,7 @@ from analysis.stat_query import (
     PERCENTAGE_STATS,
     QUARTER_STATS,
     RESULT_STATS,
-    TEAM_GAMES_CTE,
+    SIDES_CTE,
     QueryError,
     StatSummary,
     _check_stats,
@@ -188,11 +188,11 @@ def team_rankings(
     # Games without a final score (not played yet) never count.
     where.append("tg.team_score IS NOT NULL AND tg.opponent_score IS NOT NULL")
 
-    sql = f"""{TEAM_GAMES_CTE},
+    sql = f"""{SIDES_CTE},
         picked AS (
             SELECT tg.game_id, tg.team_id, tg.opponent_id, tg.team_score, tg.opponent_score,
                    ROW_NUMBER() OVER (PARTITION BY tg.team_id ORDER BY tg.start_time DESC) AS recent
-            FROM team_games tg WHERE {' AND '.join(where)}
+            FROM sides tg WHERE {' AND '.join(where)}
         )
         SELECT p.game_id, p.team_id, p.opponent_id, p.team_score, p.opponent_score, t.name
         FROM picked p JOIN teams t ON t.id = p.team_id

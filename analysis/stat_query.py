@@ -267,7 +267,8 @@ def _resolve(resolver, text, label):
 # its first game), in any loaded competition: a Panathinaikos Greek league game
 # on Sunday makes its Euroleague game on Tuesday short rest. Leagues that are
 # not loaded are invisible, so for other clubs this is an upper bound.
-TEAM_GAMES_CTE = """
+# Every game twice, once from each team's side.
+SIDES_CTE = """
 WITH sides AS (
     SELECT g.id AS game_id, g.season_id, g.start_time, g.phase,
            g.home_team_id AS team_id, g.away_team_id AS opponent_id,
@@ -280,7 +281,11 @@ WITH sides AS (
            CASE WHEN g.is_neutral_venue = 1 THEN 'neutral' ELSE 'away' END,
            g.away_score, g.home_score
     FROM games g
-),
+)"""
+
+# ... with the rest since each team's previous game. The rest needs every game of the team, so a filter only
+# applies after all of them are read: use SIDES_CTE where the rest isn't needed.
+TEAM_GAMES_CTE = SIDES_CTE + """,
 team_games AS (
     SELECT sides.*,
            ROUND((julianday(start_time) - julianday(

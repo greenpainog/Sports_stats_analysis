@@ -30,11 +30,11 @@ from analysis.game_preview import _find_game
 from analysis.injuries import team_injuries
 from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKET_NAMES, MARKETS, PICK_FROM,
                                          PICK_MARKETS, PICK_MIN_MOVE, REGULAR_MINUTES, SAME_POSITION,
-                                         game_player_projections, load_player_lines, market_value,
+                                         cached_player_lines, game_player_projections, market_value,
                                          season_average_pick)
 
 OPPONENT_SMALL_GAMES = 5  # fewer of the opponent's games this season: flagged as a small sample
-from analysis.projections import _cached, _database_version, cached_models_before, load_all_games
+from analysis.projections import cached_games, cached_models_before
 from analysis.stat_query import COMPETITIONS, QueryError
 from database.db import get_connection
 
@@ -150,9 +150,7 @@ class _Game:
 
 def _season_games(player_ids, season, before):
     """{player_id: [_Game]} this season before `before`, every league, oldest first."""
-    version = _database_version()
-    games = _cached(("games", version), load_all_games)
-    lines, _ = _cached(("player_lines", version), lambda: load_player_lines(games))
+    games, (lines, _) = cached_games(), cached_player_lines()
     wanted = set(player_ids)
     found = {player_id: [] for player_id in wanted}
     for competition, played in games.items():

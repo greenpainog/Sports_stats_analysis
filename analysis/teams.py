@@ -21,6 +21,7 @@ from datetime import date, datetime, timezone
 from analysis.advanced import ADVANCED_TEAM_STATS
 from analysis.players import BIO_COLUMNS, GameLogRow, averages, _age
 from analysis.rankings import team_rankings
+from analysis.cache import Cache
 from analysis.standings import standings as league_standings
 from analysis.stat_query import COMPETITIONS, QueryError
 from database.db import get_connection
@@ -160,6 +161,22 @@ def _ranked(rows, stat, team_id, lower_is_better):
     return mine, better + 1
 
 
+# One league's rankings and tables serve every team in it: a team page needs the table of each of its seasons,
+# and a game preview the rankings of six kinds (all, home and away games; own and allowed) for both teams.
+_cache = Cache(100)
+
+
+def _rankings(competition, season, venue):
+    """(what each team did, what it allowed): every stat of the league's teams. Shared: only read it."""
+    return _cache.get(("rankings", competition, season, venue), lambda: tuple(
+        team_rankings(season=season, competition=competition, side=side, venue=venue) for side in ("team", "opponent")))
+
+
+def _standings(competition, season):
+    """The league's table(s) that season, or None. Shared: only read it."""
+    return _cache.get(("standings", competition, season), lambda: league_standings(competition, season))
+
+
 def _team_stats(team_id, competition, season, venue=None, advanced=ADVANCED_STATS):
     """(teams ranked, [StatLine]) or (0, []) when the league has no played games that season.
 
@@ -168,8 +185,7 @@ def _team_stats(team_id, competition, season, venue=None, advanced=ADVANCED_STAT
     advanced: the advanced stats to add after the box-score ones (ALL_ADVANCED_STATS for all).
     """
     try:
-        own = team_rankings(season=season, competition=competition, venue=venue)
-        allowed = team_rankings(season=season, competition=competition, side="opponent", venue=venue)
+        own, allowed = _rankings(competition, season, venue)
     except QueryError:
         return 0, []
     if own.row(team_id) is None:
@@ -280,7 +296,7 @@ def _history(conn, team_id, competition, seasons):
         if not games:
             continue
         regular = [g for g in games if g.phase == "regular_season"]
-        table = league_standings(competition, season)
+        table = _standings(competition, season)
         group, row = None, None
         for g in (table.groups if table else []):
             row = next((r for r in g.teams if r.team_id == team_id), None)
@@ -347,7 +363,7 @@ def team_page(team_id, competition=None, season=None, now=None):
             mine = [g for g in page.games if g.venue == venue]
             record = (sum(g.team_score > g.opponent_score for g in mine), sum(g.team_score < g.opponent_score for g in mine))
             setattr(page, venue, record)
-    table = league_standings(competition, season)
+    table = _standings(competition, season)
     for group in (table.groups if table else []):
         row = next((r for r in group.teams if r.team_id == team_id), None)
         if row:
