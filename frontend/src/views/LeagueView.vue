@@ -1,7 +1,7 @@
 <!-- One league's page. The green header has the season picker and the tabs:
      Preview: the season's latest games (this season: the next ones too), its standings and its best
      single games. Standings, Match history (every played game) and Schedule (games to come) are the
-     full lists. The season and tab live in the address (/league/euroleague?season=2011-12&tab=history).
+     full lists. A finished season has a Playoffs tab too, with its bracket. The season and tab live in the address (/league/euroleague?season=2011-12&tab=history).
      The parts load on their own (GET /seasons, /games, /standings, /performances), so a slow or
      failing one doesn't hold up the others. -->
 <script setup>
@@ -10,9 +10,11 @@ import { useRoute, useRouter } from 'vue-router'
 import ExampleList from '../components/ExampleList.vue'
 import GameRounds from '../components/GameRounds.vue'
 import GamesStrip from '../components/GamesStrip.vue'
+import PlayoffBracket from '../components/PlayoffBracket.vue'
 import PerformanceCard from '../components/PerformanceCard.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import { getPerformances, getSeasonGames, getSeasons, getStandings } from '../lib/api.js'
+import { bracket } from '../lib/bracket.js'
 import { EXAMPLES } from '../lib/examples.js'
 import { PERFORMANCE_STATS, stripGames } from '../lib/league.js'
 import { leagueName, LEAGUES } from '../lib/stats.js'
@@ -25,6 +27,7 @@ const known = computed(() => LEAGUES.some((l) => l.id === props.id))
 const TABS = [
   { id: 'preview', label: 'Preview' }, { id: 'standings', label: 'Standings' },
   { id: 'history', label: 'Match history' }, { id: 'schedule', label: 'Schedule' },
+  { id: 'playoffs', label: 'Playoffs' },
 ]
 const tab = computed(() => (TABS.some((t) => t.id === route.query.tab) ? route.query.tab : 'preview'))
 // The address's season; null means the league's newest.
@@ -73,6 +76,9 @@ const games = computed(() => state.games.data?.games ?? [])
 const strip = computed(() => stripGames(games.value))
 const played = computed(() => games.value.filter((g) => g.status === 'final'))
 const coming = computed(() => games.value.filter((g) => g.status !== 'final'))
+const playoffs = computed(() => bracket(games.value))
+// The Playoffs tab is there when the season has a bracket (or the address asks for it).
+const tabs = computed(() => TABS.filter((t) => t.id !== 'playoffs' || playoffs.value || tab.value === 'playoffs'))
 const performances = computed(() => state.performances.data)
 const standings = computed(() => state.standings.data)
 
@@ -96,7 +102,7 @@ const pickSeason = (event) => {
         </select>
       </div>
       <nav class="tabs" :aria-label="`${leagueName(id)} pages`">
-        <RouterLink v-for="t in TABS" :key="t.id" :to="tabLink(t.id)" replace class="tab"
+        <RouterLink v-for="t in tabs" :key="t.id" :to="tabLink(t.id)" replace class="tab"
                     :class="{ active: tab === t.id }" :aria-current="tab === t.id ? 'page' : undefined"
                     active-class="" exact-active-class="">{{ t.label }}</RouterLink>
       </nav>
@@ -164,6 +170,16 @@ const pickSeason = (event) => {
       </p>
     </section>
 
+    <section v-if="tab === 'playoffs'" class="block">
+      <div class="head"><h2>Playoffs</h2></div>
+      <p v-if="state.games.loading" class="card note muted">Loading games…</p>
+      <p v-else-if="state.games.error" class="card note error">{{ state.games.error }}</p>
+      <PlayoffBracket v-else-if="playoffs" :bracket="playoffs" />
+      <p v-else class="card note muted">
+        {{ past ? `The ${season} season has no finished playoffs.` : 'The bracket appears here once the playoffs are over.' }}
+      </p>
+    </section>
+
     <ExampleList v-if="tab === 'preview' && !past" :title="`Ask about the ${leagueName(id)}`" :questions="EXAMPLES[id]" />
   </div>
   <section v-else class="card note"><h1>Unknown league</h1></section>
@@ -204,8 +220,9 @@ const pickSeason = (event) => {
 .tables { display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 640px) {
   .perfs { grid-template-columns: 1fr; }
-  .banner { padding: 20px 18px 0; }
-  .tabs { gap: 16px; }
-  .tab { font-size: 14px; }
+  .banner { padding: 20px 14px 0; }
+  /* to the header's edges, so a fifth tab shows (and scrolls) instead of hiding */
+  .tabs { gap: 12px; margin-inline: -14px; padding-inline: 14px; }
+  .tab { font-size: 13px; }
 }
 </style>
