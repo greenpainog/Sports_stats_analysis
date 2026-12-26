@@ -19,6 +19,7 @@ from typing import Literal, Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import APIKeyHeader
 from openai import OpenAIError
@@ -84,6 +85,7 @@ from api.models import (
     ResolveResponse,
     ScheduleGame,
     ScheduleTeam,
+    SeasonsResponse,
     StandingGroup,
     StandingRow,
     StandingsResponse,
@@ -154,14 +156,14 @@ from analysis.projections import cached_models_before
 from analysis.injuries import SOURCE_NAMES, clear_team
 from analysis.injury_report import team_report
 from analysis.images import pictures
-from analysis.performances import MAX_LIMIT, round_leaders
+from analysis.performances import MAX_LIMIT, round_leaders, season_leaders
 from analysis.players import player_page
 from analysis.market_history import market_record
 from analysis.market_lines import SOURCE
 from analysis.odds import BOOKMAKER_NAMES, OddsError, store_page
 from analysis.player_game import player_game
 from analysis.teams import team_page
-from analysis.schedule import games_between
+from analysis.schedule import games_between, season_games, season_names
 from analysis.standings import standings as league_standings
 from agent.conversations import conversation_store
 from api import accounts
@@ -313,6 +315,7 @@ class ApiPrefix:
 
 
 app.add_middleware(ApiPrefix)
+app.add_middleware(GZipMiddleware, minimum_size=2000)  # a season's games: 200 KB, 15 compressed
 
 
 @app.exception_handler(QueryError)
@@ -581,24 +584,40 @@ def lineups(spec: LineupSpec, all_seasons: bool = ALL_SEASONS):
     responses={400: {"model": ErrorResponse, "description": "Bad range or competition"}},
 )
 def games(
-    start: str = Query(description="From this moment (ISO 8601, e.g. 2026-12-01T00:00:00Z)."),
-    end: str = Query(description="Up to this moment, not included. At most 62 days after start."),
+    start: str | None = Query(None, description="From this moment (ISO 8601, e.g. 2026-12-01T00:00:00Z)."),
+    end: str | None = Query(None, description="Up to this moment, not included. At most 62 days after start."),
     competition: Literal["euroleague", "eurocup", "greek_league"] | None = Query(
         None, description="One league; leave out for all three."),
+    season: str | None = Query(None, pattern=r"^(\d{4}-\d{2}|latest)$",
+                               description="Instead of start and end: a league's whole season, e.g. 2011-12, or "
+                                           "'latest'."),
 ):
-    """Played and scheduled games in a time range, for the scores calendar.
+    """Played and scheduled games in a time range (the scores calendar) or of one league's season (its page).
 
     Played games have their final score; scheduled ones their arena and whether
     the tip-off time is confirmed yet. There are no live scores.
     """
-    found = games_between(start, end, competition)
+    if season is not None:
+        if competition is None or start is not None or end is not None:
+            raise QueryError("A season needs a competition, and no start or end.")
+        season, found = season_games(competition, None if season == "latest" else season)
+    elif start is None or end is None:
+        raise QueryError("Give start and end, or a competition and a season.")
+    else:
+        found = games_between(start, end, competition)
     images = pictures(team_ids=[i for g in found for i in (g.home_team_id, g.away_team_id)])
-    return GamesResponse(start=start, end=end, competition=competition, games=[
+    return GamesResponse(start=start, end=end, season=season, competition=competition, games=[
         ScheduleGame(**{k: v for k, v in vars(g).items() if not k.startswith(("home_team", "away_team"))},
                      home=ScheduleTeam(id=g.home_team_id, name=g.home_team, image=images.team(g.home_team_id)),
                      away=ScheduleTeam(id=g.away_team_id, name=g.away_team, image=images.team(g.away_team_id)))
         for g in found])
 
+
+@app.get("/seasons", response_model=SeasonsResponse)
+def seasons(competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league.")):
+    """A league's seasons, newest first."""
+    names, latest = season_names(competition)
+    return SeasonsResponse(competition=competition, seasons=names, latest=latest)
 
 
 @app.get(
@@ -639,14 +658,19 @@ def boxscore(game_id: int):
 def performances(
     competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league."),
     limit: int = Query(5, ge=1, le=MAX_LIMIT, description="Players per list."),
+    scope: Literal["round", "season"] = Query("round", description="The latest round, or a whole season."),
+    season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
+                               description="With scope=season: e.g. 2011-12; the newest if left out."),
 ):
-    """The latest round's best single-game lines: points, PIR, rebounds and assists.
+    """The latest round's (or a season's) best single-game lines: points, PIR, rebounds and assists.
 
     The latest round is the round of the league's newest loaded game, so while a
     round is being played it is that round, partly played (games_played of
     games_in_round).
     """
-    found = round_leaders(competition, limit)
+    if season is not None and scope != "season":
+        raise QueryError("A season needs scope=season.")
+    found = season_leaders(competition, season, limit) if scope == "season" else round_leaders(competition, limit)
     if found is None:
         raise HTTPException(status_code=404, detail=f"No {competition} games are loaded.")
     shown = [line for stat_lines in found.leaders.values() for line in stat_lines]

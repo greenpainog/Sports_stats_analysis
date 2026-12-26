@@ -1,4 +1,5 @@
-"""Games in a time range for the scores calendar: played games and fixtures together.
+"""Games in a time range (the scores calendar) or a whole season (a league's page): played games and
+fixtures together.
 
 Played games come from `games` (with their final score); upcoming ones from
 `fixtures` (ingestion/fixtures.py). A fixture whose game is already in `games`
@@ -69,36 +70,76 @@ def games_between(start, end, competition=None, now=None):
         raise QueryError(f"Ask for at most {MAX_RANGE.days} days at a time.")
     if competition is not None and competition not in COMPETITIONS:
         raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    league = {code: name for name, code in COMPETITIONS.items()}
-    now = now or datetime.now(timezone.utc)
-
-    where, params = "", []
+    where, params = "{t}.start_time >= ? AND {t}.start_time < ?", [_iso(start), _iso(end)]
     if competition is not None:
-        where = "AND c.source_competition_id = ?"
-        params = [COMPETITIONS[competition]]
+        where += " AND c.source_competition_id = ?"
+        params.append(COMPETITIONS[competition])
     conn = get_connection()
     try:
-        # Both halves select the same columns; `played` tells them apart.
-        rows = conn.execute(
-            f"""SELECT c.source_competition_id, g.source_game_id, g.id, g.start_time, 1, g.round_number, g.phase,
-                       NULL, g.home_team_id, ht.name, g.away_team_id, at.name, g.home_score, g.away_score, 1
-                FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
-                JOIN teams ht ON ht.id = g.home_team_id JOIN teams at ON at.id = g.away_team_id
-                WHERE g.start_time >= ? AND g.start_time < ? {where}
-                UNION ALL
-                SELECT c.source_competition_id, f.source_game_id, NULL, f.start_time, f.time_confirmed,
-                       f.round_number, f.phase, f.venue, f.home_team_id, ht.name, f.away_team_id, at.name,
-                       NULL, NULL, 0
-                FROM fixtures f JOIN seasons s ON s.id = f.season_id JOIN competitions c ON c.id = s.competition_id
-                JOIN teams ht ON ht.id = f.home_team_id JOIN teams at ON at.id = f.away_team_id
-                WHERE f.start_time >= ? AND f.start_time < ? {where}
-                  AND NOT EXISTS (SELECT 1 FROM games g2
-                                  WHERE g2.source = f.source AND g2.source_game_id = f.source_game_id)
-                ORDER BY 4, 2""",
-            [_iso(start), _iso(end), *params, _iso(start), _iso(end), *params]).fetchall()
+        return _games(conn, where, params, now)
     finally:
         conn.close()
+
+
+def _games(conn, where, params, now=None):
+    """The played games and the fixtures that `where` picks ({t}: the table it is asked of), by start time."""
+    league = {code: name for name, code in COMPETITIONS.items()}
+    now = now or datetime.now(timezone.utc)
+    # Both halves select the same columns; `played` tells them apart.
+    rows = conn.execute(
+        f"""SELECT c.source_competition_id, g.source_game_id, g.id, g.start_time, 1, g.round_number, g.phase,
+                   NULL, g.home_team_id, ht.name, g.away_team_id, at.name, g.home_score, g.away_score, 1
+            FROM games g JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
+            JOIN teams ht ON ht.id = g.home_team_id JOIN teams at ON at.id = g.away_team_id
+            WHERE {where.format(t="g")}
+            UNION ALL
+            SELECT c.source_competition_id, f.source_game_id, NULL, f.start_time, f.time_confirmed,
+                   f.round_number, f.phase, f.venue, f.home_team_id, ht.name, f.away_team_id, at.name,
+                   NULL, NULL, 0
+            FROM fixtures f JOIN seasons s ON s.id = f.season_id JOIN competitions c ON c.id = s.competition_id
+            JOIN teams ht ON ht.id = f.home_team_id JOIN teams at ON at.id = f.away_team_id
+            WHERE {where.format(t="f")}
+              AND NOT EXISTS (SELECT 1 FROM games g2
+                              WHERE g2.source = f.source AND g2.source_game_id = f.source_game_id)
+            ORDER BY 4, 2""",
+        [*params, *params]).fetchall()
     return [ScheduledGame(league[comp], source_id, game_id, when, bool(confirmed), round_number, phase, venue,
                           home_id, home, away_id, away, home_score, away_score, _status(when, played, now))
             for (comp, source_id, game_id, when, confirmed, round_number, phase, venue, home_id, home, away_id,
                  away, home_score, away_score, played) in rows]
+
+
+def season_names(competition):
+    """(the league's seasons with games or fixtures, newest first, the newest with a played game or None).
+
+    The two differ before a season starts: its schedule is out, but the latest results are last season's."""
+    if competition not in COMPETITIONS:
+        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """SELECT s.name, EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id)
+               FROM seasons s JOIN competitions c ON c.id = s.competition_id
+               WHERE c.source_competition_id = ?
+                 AND (EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id)
+                      OR EXISTS (SELECT 1 FROM fixtures f WHERE f.season_id = s.id))
+               ORDER BY s.name DESC""", (COMPETITIONS[competition],)).fetchall()
+    finally:
+        conn.close()
+    return [name for name, _ in rows], next((name for name, played in rows if played), None)
+
+
+def season_games(competition, season=None, now=None):
+    """(season, every played or scheduled game of it in this league, by start time).
+
+    season: e.g. '2011-12'; the newest one with a played game by default. (None, []) without any."""
+    _names, latest = season_names(competition)
+    season = season or latest
+    if season is None:
+        return None, []
+    conn = get_connection()
+    try:
+        return season, _games(conn, "c.source_competition_id = ? AND s.name = ?",
+                              [COMPETITIONS[competition], season], now)
+    finally:
+        conn.close()

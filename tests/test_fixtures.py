@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import database.db as db
-from analysis.schedule import games_between
+from analysis.schedule import games_between, season_games, season_names
 from analysis.stat_query import QueryError
 from api.main import app
 from database.repositories import save_game_bundle
@@ -233,6 +233,61 @@ def test_bad_ranges_are_refused(league, start, end, competition, message):
         games_between(start, end, competition)
 
 
+# --- a league's seasons -----------------------------------------------------------------
+
+def _add_season(name):
+    conn = db.get_connection()
+    try:
+        with conn:
+            conn.execute("INSERT INTO seasons (competition_id, name) SELECT id, ? FROM competitions "
+                         "WHERE source_competition_id = 'E'", (name,))
+            return conn.execute("SELECT id FROM seasons WHERE name = ?", (name,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_a_whole_season_with_its_games_to_come(league):
+    _add_fixture("test", "g2", "2024-10-08T19:00:00Z")   # already played: shown once
+    _add_fixture("test", "g9", "2025-04-30T19:00:00Z")   # far more than 62 days after the first game
+    season, games = season_games("euroleague", "2024-25", now=datetime(2024, 12, 1, tzinfo=timezone.utc))
+    ids = [g.source_game_id for g in games]
+    assert season == "2024-25" and ids[0] == "g1" and ids[-1] == "g9" and ids.count("g2") == 1
+    assert {g.competition for g in games} == {"euroleague"}
+    assert [g.status for g in games if g.source_game_id in ("g1", "g9")] == ["final", "scheduled"]
+    assert [g.source_game_id for g in season_games("euroleague", "2025-26")[1]] == ["g6"]
+    assert season_games("euroleague", "1999-00") == ("1999-00", [])
+
+
+def test_the_season_opened_first_is_the_newest_with_a_played_game(league):
+    _add_season("2023-24")  # nothing in it: not listed
+    coming = _add_season("2026-27")
+    conn = db.get_connection()
+    try:
+        with conn:  # next season's schedule is out, but no game is played yet
+            conn.execute("""INSERT INTO fixtures (season_id, source, source_game_id, start_time, home_team_id,
+                            away_team_id, round_number, phase, venue, time_confirmed)
+                            SELECT ?, 'test', 'n1', '2026-10-01T19:00:00Z', MIN(id), MAX(id), 1, 'regular_season',
+                                   'Hall', 1 FROM teams""", (coming,))
+    finally:
+        conn.close()
+    assert season_names("euroleague") == (["2026-27", "2025-26", "2024-25"], "2025-26")
+    assert season_games("euroleague")[0] == "2025-26"
+    with pytest.raises(QueryError, match="competition must be"):
+        season_names("nba")
+
+
+def test_season_endpoints(league):
+    client = TestClient(app)
+    assert client.get("/seasons", params={"competition": "euroleague"}).json() == \
+        {"competition": "euroleague", "seasons": ["2025-26", "2024-25"], "latest": "2025-26"}
+    assert client.get("/seasons", params={"competition": "nba"}).status_code == 422
+    latest = client.get("/games", params={"competition": "euroleague", "season": "latest"}).json()
+    named = client.get("/games", params={"competition": "euroleague", "season": "2025-26"}).json()
+    assert latest == named and (latest["season"], latest["start"]) == ("2025-26", None) and latest["games"]
+    assert client.get("/games", params={"season": "2024-25"}).status_code == 400  # which league?
+    assert client.get("/games", params={"competition": "euroleague", "season": "2024"}).status_code == 422
+
+
 # --- /games endpoint --------------------------------------------------------------------
 
 def test_games_endpoint(league):
@@ -254,7 +309,7 @@ def test_games_endpoint_errors(league):
     assert bad.status_code == 400 and "after start" in bad.json()["detail"]
     assert client.get("/games", params={"start": "2024-10-01T00:00:00Z", "end": "2024-10-09T00:00:00Z",
                                         "competition": "nba"}).status_code == 422
-    assert client.get("/games", params={"start": "2024-10-01T00:00:00Z"}).status_code == 422
+    assert client.get("/games", params={"start": "2024-10-01T00:00:00Z"}).status_code == 400  # no end
 
 
 # --- Azure upload -------------------------------------------------------------------------

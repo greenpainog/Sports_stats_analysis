@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import database.db as db
-from analysis.performances import round_leaders
+from analysis.performances import round_leaders, season_leaders
 from analysis.stat_query import QueryError
 from api.main import app
 from database.repositories import save_game_bundle
@@ -129,6 +129,44 @@ def test_a_league_without_games(league):
     assert round_leaders("eurocup") is None
     with pytest.raises(QueryError, match="competition must be"):
         round_leaders("nba")
+
+
+def test_a_whole_season(league):
+    found = season_leaders("euroleague")
+    assert (found.season, found.phase, found.round_number, found.games_played, found.games_in_round) == \
+        ("2024-25", None, None, 3, None)
+    assert (found.first_game, found.last_game) == ("2024-10-01T19:00:00Z", "2024-10-09T19:00:00Z")
+    # Every round counts, and a player can be there twice.
+    assert _names(found.leaders["points"]) == ["Ann One", "Amy Two", "Gus Gamma", "Ben Beta", "Ben Beta"]
+    assert _names(found.leaders["pir"]) == ["Ben Beta", "Ann One", "Amy Two", "Gus Gamma", "Ben Beta"]
+    assert _names(season_leaders("greek_league").leaders["points"]) == ["Old Star", "Ben Beta", "Ann One"]
+
+
+def test_a_season_keeps_every_tie_for_the_last_place(league):
+    # 25 points twice: with one place left, the higher PIR gets it (as when every line is read).
+    assert _names(season_leaders("euroleague", limit=2).leaders["points"]) == ["Ann One", "Amy Two"]
+
+
+def test_an_older_season_and_one_without_games(league):
+    old = _game("o1", "2011-10-01", "BET", "ALP", 60, 90, round_number=1, players=[("Ann One", "away", 44, 50, 9, 9)])
+    save_game_bundle({**old, "season": {"name": "2011-12"}})
+    (top,) = season_leaders("euroleague", "2011-12").leaders["points"]
+    assert (top.player, top.stats["points"], top.opponent) == ("Ann One", 44, "Beta")
+    assert season_leaders("euroleague").season == "2024-25"
+    assert season_leaders("euroleague", "1999-00") is None and season_leaders("eurocup") is None
+    with pytest.raises(QueryError, match="competition must be"):
+        season_leaders("nba")
+
+
+def test_the_endpoint_for_a_season(league):
+    client = TestClient(app)
+    ask = lambda **params: client.get("/performances", params={"competition": "euroleague", **params})
+    body = ask(scope="season", season="2024-25", limit=1).json()
+    assert (body["season"], body["phase"], body["games_played"]) == ("2024-25", None, 3)
+    assert body["leaders"]["points"][0]["player"]["name"] == "Ann One"
+    assert ask(scope="season", season="1999-00").status_code == 404
+    assert ask(season="2024-25").status_code == 400  # the latest round has no season to choose
+    assert ask(scope="season", season="2024").status_code == 422
 
 
 def test_performances_endpoint(league):
