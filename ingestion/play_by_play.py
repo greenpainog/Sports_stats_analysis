@@ -18,6 +18,7 @@ SHOT_CODES = {"LAYUPMD": "2FGM", "DUNK": "2FGM", "LAYUPATT": "2FGA", "2FGAB": "2
 QUARTER_KEYS = ["FirstQuarter", "SecondQuarter", "ThirdQuarter", "ForthQuarter"]
 OVERTIME_KEY = "ExtraTime"
 QUARTER_SECONDS = 600
+NBA_QUARTER_SECONDS = 720
 OVERTIME_SECONDS = 300
 SUBSTITUTIONS = {"IN", "OUT"}
 # Markers with no clock or player: begin/end of a period and end of game.
@@ -50,8 +51,8 @@ EVENT_STATS = {
 POSSESSION_WEIGHTS = {"2FGM": 1, "2FGA": 1, "3FGM": 1, "3FGA": 1, "TO": 1, "O": -1, "FTM": 0.44, "FTA": 0.44}
 
 
-def is_clutch(period, elapsed, margin_before):
-    left = period_start(period) + period_length(period) - elapsed
+def is_clutch(period, elapsed, margin_before, quarter=QUARTER_SECONDS):
+    left = period_start(period, quarter) + period_length(period, quarter) - elapsed
     return period >= 4 and left <= CLUTCH_SECONDS_LEFT and abs(margin_before) <= CLUTCH_MARGIN
 
 
@@ -67,15 +68,15 @@ CLOCK_UNUSABLE_SECONDS = 300
 CLOCK_PROBLEM = "the clock can't be used"
 
 
-def period_start(period):
+def period_start(period, quarter=QUARTER_SECONDS):
     """Seconds of game time before `period` starts (1-4 quarters, 5+ overtimes)."""
     if period <= 4:
-        return (period - 1) * QUARTER_SECONDS
-    return 4 * QUARTER_SECONDS + (period - 5) * OVERTIME_SECONDS
+        return (period - 1) * quarter
+    return 4 * quarter + (period - 5) * OVERTIME_SECONDS
 
 
-def period_length(period):
-    return QUARTER_SECONDS if period <= 4 else OVERTIME_SECONDS
+def period_length(period, quarter=QUARTER_SECONDS):
+    return quarter if period <= 4 else OVERTIME_SECONDS
 
 
 def _clock_seconds(text):
@@ -136,7 +137,7 @@ def parse_events(data, player_code=_text):
     return events
 
 
-def build_stints(events, starters, code_a, code_b):
+def build_stints(events, starters, code_a, code_b, quarter=QUARTER_SECONDS):
     """Split the game into stints for both teams.
 
     starters: {team_code: set of the five player codes who started}.
@@ -182,7 +183,7 @@ def build_stints(events, starters, code_a, code_b):
 
     for event in events:
         code, play_type = event["team_code"], event["play_type"]
-        event["clutch"] = is_clutch(event["period"], event["elapsed"], score[code_a] - score[code_b])
+        event["clutch"] = is_clutch(event["period"], event["elapsed"], score[code_a] - score[code_b], quarter)
         event["points_a"] = event["points_b"] = 0
         if play_type in SUBSTITUTIONS:
             event["stint_a"], event["stint_b"] = open_stints[code_a], open_stints[code_b]

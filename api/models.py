@@ -246,9 +246,9 @@ class QuerySpec(Filters):
                                  "(clutch time has no minutes, possessions or ratings; quarter points, shot-list and paint stats need "
                                  "the box score).")
         if (pbp_mode or (self.player is not None and set(self.stats) & set(QUARTER_STATS))) \
-                and self.competition in ("greek_league", "nba", "all"):
-            raise ValueError("Clutch, on-floor and a player's quarter stats need play-by-play: Euroleague and "
-                             "EuroCup only.")
+                and self.competition in ("greek_league", "all"):
+            raise ValueError("Clutch, on-floor and a player's quarter stats need play-by-play: Euroleague, "
+                             "EuroCup and NBA only.")
         if self.compare:
             self.side_specs()  # raises if a side is empty, repeated or invalid once merged
         return self
@@ -678,8 +678,8 @@ class LineupSpec(BaseModel):
     size: Literal[2, 3, 4, 5] = Field(2, description="Players in the group: 2 = duos, 3 = trios, 5 = full lineups.")
     with_players: Optional[list[str]] = Field(
         None, max_length=4, description="Only groups that include all of these players, e.g. the best duo with one player.")
-    competition: Literal["euroleague", "eurocup"] = Field(
-        "euroleague", description="Lineups need play-by-play: Euroleague and EuroCup only.")
+    competition: Literal["euroleague", "eurocup", "nba"] = Field(
+        "euroleague", description="Lineups need play-by-play: Euroleague, EuroCup and NBA only.")
     season: Optional[SeasonName] = None
     seasons: Optional[list[SeasonName]] = Field(None, min_length=2, max_length=10)
     phase: Optional[Phase] = None
@@ -1136,7 +1136,7 @@ class WithoutPlayerResponse(BaseModel):
     absent: Optional[StepUpLine] = Field(description="His own numbers per game in the games he played.")
     missed: StepUpView = Field(description="The games he missed, from the box scores (every league).")
     on_floor: StepUpView = Field(description="The minutes he sat in the games he played, from the play-by-play "
-                                             "(Euroleague and EuroCup only).")
+                                             "(not the Greek league).")
 
 
 # --- One game's preview -------------------------------------------------------------

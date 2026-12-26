@@ -13,7 +13,7 @@ from analysis.projections import LEAGUE_SETTINGS, Played, clear_cache, load_all_
 from api.main import app
 from database.repositories import save_game_bundle
 from database.schema import create_tables
-from ingestion import daily_update, nba, odds_api
+from ingestion import daily_update, nba, nba_play_by_play, odds_api
 from tests.test_market_lines import BOOKS
 from tests.test_projections import _bundle, _schedule
 
@@ -150,6 +150,7 @@ def test_the_daily_update_loads_the_nba_into_its_own_file(league, monkeypatch, t
         return 2, 5, ["2026-27 game 9: no box score in the files yet"]
 
     monkeypatch.setattr(nba, "load_season", load_season)
+    monkeypatch.setattr(nba_play_by_play, "load_season", lambda conn, year, current: [])
     main = db.DATABASE_FILE
     assert daily_update.update_nba("2026-27") == 0
     assert seen == [(2027, True, True)] and db.DATABASE_FILE == main

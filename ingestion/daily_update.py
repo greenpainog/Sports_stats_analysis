@@ -24,7 +24,8 @@ Run once a day (Windows Task Scheduler, see the README). Steps:
    Then the Basketnews injury report the injury script last saved
    (scripts/injuries.json, ingestion/injury_report.py; nothing is fetched).
    Then the NBA's new games, into its own database (data/nba.db), on a PC where
-   it is loaded (ingestion/nba.py: this season's files, once a day).
+   it is loaded (ingestion/nba.py: this season's files, once a day), and their
+   play-by-play (ingestion/nba_play_by_play.py).
 6. Write a log to data/logs/update-<date>.log, including new Greek players
    that may be the same person as a Euroleague player (to review by hand).
 7. Azure: if the data changed, upload the database and restart the app
@@ -220,14 +221,16 @@ def update_nba(season_name):
     The file never goes online: update_azure sends the main database only."""
     if not db.has_nba():
         return 0
-    from ingestion import nba  # here: it needs this module's current_season
+    from ingestion import nba, nba_play_by_play  # here: they need this module's current_season
 
     conn = db.get_connection(db.NBA)
     try:
         saved, to_come, notes = nba.load_season(conn, nba.season_year(season_name), current=True)
+        checks = nba_play_by_play.load_season(conn, nba.season_year(season_name), current=True)
     finally:
         conn.close()
     log.info("NBA %s: %d game(s) saved (the last days' again), %d to come", season_name, saved, to_come)
+    log.info("NBA play-by-play: %s", nba_play_by_play.summary(checks))
     for note in notes:
         log.info("  %s", note)
     return 0

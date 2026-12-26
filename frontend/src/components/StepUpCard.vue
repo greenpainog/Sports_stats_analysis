@@ -1,7 +1,7 @@
 <!-- "Who steps up": one team's players with and without a teammate (GET /teams/{id}/without/{player_id}).
      The player is picked from a list: the injury report's players first, then the roster. Two tables:
      the games he missed (per game, box scores, every league) and the minutes he sat in the games he
-     played (per 40 minutes on the floor, play-by-play: Euroleague and EuroCup only). Each cell shows the
+     played (per 40 minutes on the floor, play-by-play: not the Greek league). Each cell shows the
      number without him and the change from with him; hovering shows both. Filters: season (those he
      played for the team) and league. lib/stepup.js builds the rows and sentences. -->
 <script setup>

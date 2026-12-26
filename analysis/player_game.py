@@ -2,15 +2,16 @@
 
 The game line comes from the box score (`game_stats`). Each quarter's line is
 counted from his play-by-play events (as in ingestion/play_by_play.EVENT_STATS)
-and his minutes from the stints, so it exists only for Euroleague/EuroCup games
-with play-by-play. Shots (`shots`, ingestion/shots.py) have their spot on the
-floor; the Greek league and the NBA have neither.
+and his minutes from the stints, so it exists only for games with play-by-play
+(not the Greek league's). Shots (`shots`, ingestion/shots.py) have their spot on
+the floor; the Greek league and the NBA have none.
 """
 from dataclasses import dataclass, field
 
 from analysis.stat_query import LEAGUE_PAGES
-from database.db import get_connection, league_file
-from ingestion.play_by_play import CLOCK_PROBLEM, EVENT_STATS, period_length, period_start
+from database.db import NBA, get_connection, league_file
+from ingestion.play_by_play import (CLOCK_PROBLEM, EVENT_STATS, NBA_QUARTER_SECONDS, QUARTER_SECONDS, period_length,
+                                    period_start)
 
 LEAGUE = {code: name for name, code in LEAGUE_PAGES.items()}
 
@@ -52,7 +53,8 @@ def _period_lines(conn, game_id, player_id):
     check = conn.execute("SELECT problems FROM pbp_checks WHERE game_id = ?", (game_id,)).fetchone()
     if check is None:
         return []
-    clock_ok = CLOCK_PROBLEM not in (check[0] or "")
+    # Minutes come from the stints: not where the clock is wrong, nor from an NBA rotation that doesn't add up.
+    clock_ok = not check[0] if league_file(game_id) == NBA else CLOCK_PROBLEM not in (check[0] or "")
     last = conn.execute("SELECT MAX(period) FROM pbp_events WHERE game_id = ?", (game_id,)).fetchone()[0] or 4
     lines = {p: dict.fromkeys(["minutes", *EVENT_STATS], 0) for p in range(1, max(last, 4) + 1)}
     for period, play_type, count in conn.execute(
@@ -62,11 +64,13 @@ def _period_lines(conn, game_id, player_id):
             if play_type in weights and period in lines:
                 lines[period][stat] += weights[play_type] * count
     seconds = dict.fromkeys(lines, 0)
+    quarter = NBA_QUARTER_SECONDS if league_file(game_id) == NBA else QUARTER_SECONDS
     for start, end in conn.execute(
             """SELECT s.start_elapsed, s.end_elapsed FROM stints s JOIN stint_players sp ON sp.stint_id = s.id
                WHERE s.game_id = ? AND sp.player_id = ?""", (game_id, player_id)):
         for period in lines:  # the part of the stint inside each period
-            low, high = period_start(period), period_start(period) + period_length(period)
+            low = period_start(period, quarter)
+            high = low + period_length(period, quarter)
             seconds[period] += max(0, min(end, high) - max(start, low))
     for period, line in lines.items():
         line["minutes"] = round(seconds[period] / 60, 2) if clock_ok else None  # not known

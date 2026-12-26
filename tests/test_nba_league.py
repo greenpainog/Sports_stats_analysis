@@ -237,6 +237,13 @@ def test_win_percentage_not_wins_ranks():
     assert _east("AX", "AX", "XA", "BX", "CX", "XC", "XD")[0] == "B"  # 1-0 is ahead of 2-1
 
 
+def test_a_nickname_finds_the_player(league):
+    with db.get_connection("nba") as conn:
+        conn.execute("UPDATE players SET name = 'Shai Gilgeous-Alexander' WHERE name = 'Star 2'")
+        nba.save_player_nicknames(conn)
+    assert is_nba_name("player", "SGA")
+
+
 def test_two_level_teams_go_by_their_own_games_first():
     # A and C are 2-1 each and lead their divisions; C won their game.
     order = _east("CA", "AX", "AX", "CX", "XC", "XB", "XD")
@@ -292,11 +299,9 @@ def test_nba_rankings_and_what_it_cannot_answer(league):
     assert "Boston Celtics (3 games), ranks out of 5 teams" in ranked.text
     players = player_rankings(["points"], competition="nba", min_games=1)
     assert players.ranked_count == 1 or players.players[0].values["points"] >= players.players[-1].values["points"]
-    for kwargs in ({"player": "Star 2", "clutch": True}, {"team": "Celtics", "coach": "Someone"}):
-        with pytest.raises(QueryError, match="NBA data doesn't have"):
-            query_stats(["points"], competition="nba", **kwargs)
-    with pytest.raises(QueryError, match="Lineups need play-by-play"):
-        ranking_in_own_league("lineups", LineupSpec(team="Celtics"))
+    with pytest.raises(QueryError, match="NBA data doesn't have"):
+        query_stats(["points"], competition="nba", team="Celtics", coach="Someone")
+    assert ranking_in_own_league("lineups", LineupSpec(team="Celtics")).competition == "nba"
 
 
 def test_the_agents_tools_know_the_nba(league):

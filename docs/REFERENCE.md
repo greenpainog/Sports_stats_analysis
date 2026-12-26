@@ -616,16 +616,25 @@ back.
     --nba` and `python -m eval.backtest_player_projections --nba` (into `data/projections/*_nba.json`).
     On 2026-27 the projected score misses the margin by 11.23 points and the total by 14.69, hardly better than
     plain season averages (11.25 and 14.66); the winner was right in 64.6%. The chances hold: lines given 75% or
-    more came in 77.3%. Player picks came in 64.5%, where the model said 66.4%.
+    more came in 77.3%. Player picks came in 65.0%, where the model said 66.5%.
   - There is no NBA injury report: a preview counts nobody as missing until someone is marked out on Player picks.
     With everyone healthy the projected minutes of a roster add up to well over 240.
+  - **Play-by-play** (`python -m ingestion.nba_play_by_play`, and the daily update): clutch time, lineups, on-floor
+    questions, a player's quarters and "Who steps up", as in Europe. Two files per season: ESPN's plays (over half a
+    gigabyte for a season, kept as `.csv.gz`, about 65 MB) and the NBA's rotations, which say when each player came
+    on and off to a tenth of a second. The plays only place a change among the events; a change between free throws
+    counts after them, as the NBA counts plus-minus. Missed heaves at the end of a quarter are nobody's attempt
+    since 2025-26, and team rebounds aren't counted, as in our NBA box scores.
+    Checked on 2026-27 (458 games): lineups are sound in 441, every player's plus-minus equals the box score's in
+    326 of those and 94% of player-games match (the source's own two figures agree in 99%); points, shots and the
+    rest match in over 99%. Where the rotation is missing or doesn't add up, the game is left out of lineup
+    answers; a missing one is tried again on every run. There are no shot charts.
   - Its game lines come from The Odds API, twice a day with the Euroleague's (`ingestion/odds_api.py`), into the
     NBA's file. A game must start within 8 hours of the bookmaker's time: two teams can meet again the next day.
   - Questions (`/ask`, `/agent`, `/query`, the rankings): `competition: "nba"` reads the NBA's file
     (`league_connection`). When none is named, `is_nba_name` in `api/service.py` decides: a name with games in
     Europe in the asked season is Europe's, else the NBA's. No phase means the regular season, except for
-    `last_n`; `pir` means the NBA's `efficiency`. No clutch, on-floor, lineup, player-quarter, coach or referee
-    questions. `competition: "all"` is still the three European leagues. The prompts mention the NBA only
+    `last_n`; `pir` means the NBA's `efficiency`. No coach or referee questions. `competition: "all"` is still the three European leagues. The prompts mention the NBA only
     where its file is loaded.
   - `GET /teams/{id}`, `/players/{id}`, `/games/{id}/boxscore` and `/games/{id}/players/{id}` find the file by
     the id (`db.league_file`). What the NBA does differently there: averages, ranks and records are the regular
