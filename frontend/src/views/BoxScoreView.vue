@@ -1,7 +1,7 @@
 <!-- One played game's box score (/game/123): the final score, the score by quarter, then
      two tabs: Box score (a table per team with every player's line and the team totals) and
      Team stats (both teams' shooting, rebounding, ratings... side by side; lib/boxscore.js).
-     The tab lives in the address (?tab=team). Home team first, as on the game cards. -->
+     The tab lives in the address (?tab=team). Home team first (the NBA: away team), as on the game cards. -->
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -16,6 +16,7 @@ import { dayKey, dayLabel } from '../lib/dates.js'
 import { sideOrder } from '../lib/matchup.js'
 import { initials } from '../lib/scores.js'
 import { leagueName } from '../lib/stats.js'
+import { PHASE_NAMES } from '../lib/team.js'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
@@ -59,12 +60,11 @@ const columns = computed(() => (box.value ? boxColumns(box.value) : []))
 const teamGroups = computed(() => (box.value ? teamStatGroups(box.value) : []))
 const day = computed(() => (box.value ? dayKey(new Date(box.value.start_time)) : null))
 
-const PHASES = { regular_season: null, second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four' }
 const subtitle = computed(() => {
   const b = box.value
   if (!b) return ''
   const round = b.round_number ? `Round ${b.round_number}` : null
-  return [leagueName(b.competition), b.season, PHASES[b.phase], round, dayLabel(day.value, dayKey(new Date()))]
+  return [leagueName(b.competition), b.season, b.phase === 'regular_season' ? null : PHASE_NAMES[b.phase], round, dayLabel(day.value, dayKey(new Date()))]
     .filter(Boolean).join(' · ')
 })
 const hadOvertime = computed(() => box.value?.periods.some((p) => p.period === 'ot'))
@@ -142,14 +142,14 @@ const teamLink = (team) => ({ name: 'team', params: { id: team.id },
               </tr>
             </thead>
             <tbody>
-              <tr v-for="p in s.players" :key="p.player.id" :class="{ starter: p.started, dnp: didNotPlay(p) }">
+              <tr v-for="p in s.players" :key="p.player.id" :class="{ starter: p.started, dnp: didNotPlay(p, box.competition) }">
                 <td class="player">
                   <span class="pcell">
                     <PlayerPhoto :player="p.player" :size="24" />
                     <button type="button" class="plink" @click="picked = p.player">{{ p.player.name }}</button><span v-if="p.started" class="tag" title="Starter">S</span>
                   </span>
                 </td>
-                <td v-if="didNotPlay(p)" :colspan="columns.length" class="dnp-text muted">Did not play</td>
+                <td v-if="didNotPlay(p, box.competition)" :colspan="columns.length" class="dnp-text muted">Did not play</td>
                 <template v-else>
                   <td v-for="c in columns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ cell(c, p.stats) }}</td>
                 </template>

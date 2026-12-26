@@ -141,7 +141,14 @@ export const LEAGUES = [
   { id: 'nba', name: 'NBA', short: 'NBA' }, // only where it is loaded: use shownLeagues (lib/session.js) for menus
 ]
 
-/** False while a league's games, teams and players have no page yet: their names are then plain text. */
-export const hasPages = (competition) => competition !== 'nba'
+/** False while a league's coming games have no preview yet: they are then plain text. */
+export const hasPreviews = (competition) => competition !== 'nba'
+
+/** Columns for a league: the NBA has its own efficiency where Europe has PIR. */
+export const leagueColumns = (columns, competition) => (competition !== 'nba' ? columns : columns.map((c) => (
+  c.key === 'pir' ? { ...c, key: 'efficiency', label: 'EFF', title: c.title.replace('Performance index rating', 'Efficiency') } : c)))
+
+/** The first season loaded for a league's players and teams. */
+export const firstSeason = (competition) => (competition === 'nba' ? '2024-25' : '2007-08')
 
 export const leagueName = (id) => LEAGUES.find((l) => l.id === id)?.name ?? id

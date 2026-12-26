@@ -5,19 +5,22 @@ Everything comes from the loaded data: `players` (bio from ingestion/bios.py),
 team's next game). "Career" means the loaded seasons only (2007-08 on).
 A player in two leagues (Euroleague and Greek league) is one player: his
 seasons are listed per league, and the game log mixes both, newest first.
+An NBA player (his id says so) is read from the NBA's own file. His averages are the
+regular season's, as the NBA counts them, with a row of their own for the playoffs;
+play-in games and the Cup final are only in the game log.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
-from analysis.stat_query import COMPETITIONS, PERCENTAGE_STATS
-from database.db import get_connection
+from analysis.stat_query import LEAGUE_PAGES, PERCENTAGE_STATS
+from database.db import NBA, get_connection, league_file
 
 AVERAGE_STATS = ("minutes", "points", "total_rebounds", "offensive_rebounds", "defensive_rebounds", "assists",
-                 "steals", "blocks", "turnovers", "fouls_committed", "pir", "plus_minus")
+                 "steals", "blocks", "turnovers", "fouls_committed", "pir", "efficiency", "plus_minus")  # pir: Europe; efficiency: the NBA
 PERCENTAGES = ("fg_pct", "fg2_pct", "fg3_pct", "ft_pct")
 SHOT_STATS = ("fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted")
 LOG_STATS = (*AVERAGE_STATS, *SHOT_STATS)  # each game's line in the log
-LEAGUE = {code: name for name, code in COMPETITIONS.items()}
+LEAGUE = {code: name for name, code in LEAGUE_PAGES.items()}
 BIO_COLUMNS = ("position", "jersey", "height_cm", "weight_kg", "birth_date", "birth_country", "country")
 
 
@@ -49,6 +52,7 @@ class SeasonRow:
     season: str
     teams: list  # [(team id, name)] in the order he played for them
     averages: Averages
+    phase: str | None = None  # the NBA: 'regular_season' or 'playoffs'; None: every phase together
 
 
 @dataclass
@@ -64,6 +68,7 @@ class GameLogRow:
     opponent_score: int | None
     started: bool | None
     stats: dict  # LOG_STATS -> value (None when not recorded)
+    phase: str | None = None
 
 
 @dataclass
@@ -126,7 +131,7 @@ def _game_log(conn, player_id):
     """Every loaded game of the player, newest first."""
     rows = conn.execute(
         """SELECT g.id, g.start_time, c.source_competition_id, s.name, a.team_id, a.started,
-                  g.home_team_id, g.away_team_id, g.home_score, g.away_score, g.is_neutral_venue
+                  g.home_team_id, g.away_team_id, g.home_score, g.away_score, g.is_neutral_venue, g.phase
            FROM game_appearances a JOIN games g ON g.id = a.game_id
            JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
            WHERE a.player_id = ? ORDER BY g.start_time DESC, g.id DESC""", (player_id,)).fetchall()
@@ -137,15 +142,27 @@ def _game_log(conn, player_id):
         stats.setdefault(game_id, {})[stat] = value
     log = []
     for (game_id, start, code, season, team_id, started, home_id, away_id, home_score, away_score,
-         neutral) in rows:
+         neutral, phase) in rows:
         home = team_id == home_id
         line = stats.get(game_id, {})
         log.append(GameLogRow(
             game_id, start, LEAGUE.get(code, code), season, team_id, away_id if home else home_id,
             _venue(team_id, home_id, neutral), home_score if home else away_score,
             away_score if home else home_score, None if started is None else bool(started),
-            {stat: line.get(stat) for stat in LOG_STATS}))
+            {stat: line.get(stat) for stat in LOG_STATS}, phase))
     return log
+
+
+def _season_rows(competition, season, games):
+    """The averages rows of some games of one league: one, or in the NBA one per phase that counts."""
+    if competition != NBA:
+        return [SeasonRow(competition, season, _teams_in_order(games), averages(games))]
+    rows = []
+    for phase in ("regular_season", "playoffs"):
+        mine = [g for g in games if g.phase == phase]
+        if mine:
+            rows.append(SeasonRow(competition, season, _teams_in_order(mine), averages(mine), phase))
+    return rows
 
 
 def _teams_in_order(games):
@@ -193,7 +210,7 @@ def player_page(player_id, season=None, now=None):
     now: an ISO UTC time for "next game" (tests); the current time by default.
     """
     now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = get_connection()
+    conn = get_connection(league_file(player_id))
     try:
         # A database from before the bio columns (Azure until its next upload) reads them as empty.
         present = {row[1] for row in conn.execute("PRAGMA table_info(players)")}
@@ -228,15 +245,14 @@ def player_page(player_id, season=None, now=None):
     groups = {}  # (competition, season) -> games, newest season first (the log is newest first)
     for g in log:
         groups.setdefault((g.competition, g.season), []).append(g)
-    order = list(COMPETITIONS)
-    seasons = [SeasonRow(comp, name, _teams_in_order(games), averages(games))
-               for (comp, name), games in sorted(groups.items(), key=lambda kv: (kv[0][1], -order.index(kv[0][0])),
-                                                 reverse=True)]
+    order = list(LEAGUE_PAGES)
+    seasons = [row for (comp, name), games in sorted(groups.items(), key=lambda kv: (kv[0][1], -order.index(kv[0][0])), reverse=True)
+               for row in _season_rows(comp, name, games)]
     career = []
     for comp in order:
         games = [g for g in log if g.competition == comp]
         if games:
-            career.append(SeasonRow(comp, "career", _teams_in_order(games), averages(games)))
+            career += _season_rows(comp, "career", games)
 
     shown_season = season or (log[0].season if log else None)
     next_game = None

@@ -122,4 +122,5 @@ def test_api(league):
     assert body["standing"]["team"]["name"] == "Alpha" and len(body["standings"]["teams"]) == 3
     assert body["players"][0]["player"]["name"] == "Ace"
     assert client.get("/teams/999999").status_code == 404
-    assert client.get(f"/teams/{league['Alpha']}", params={"competition": "nba"}).status_code == 422
+    assert client.get(f"/teams/{league['Alpha']}", params={"competition": "nfl"}).status_code == 422
+    assert client.get("/teams/1", params={"competition": "nba"}).status_code == 400

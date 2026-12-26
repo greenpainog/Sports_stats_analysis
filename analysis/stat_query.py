@@ -134,7 +134,7 @@ def stored_stats(conn, competition, entity_type=None):
     if competition == ALL_LEAGUES:
         return set().union(*(stored_stats(conn, name, entity_type) for name in COMPETITIONS))
     games = conn.execute("SELECT COUNT(*), MAX(id) FROM games").fetchone()
-    key = (db.DATABASE_FILE, competition, entity_type, *games)
+    key = (db.NBA_DATABASE_FILE if competition == db.NBA else db.DATABASE_FILE, competition, entity_type, *games)
     if key not in _stored_cache:
         # entity_type written out (one of two fixed words): only then do the per-game indexes serve,
         # and otherwise SQLite reads the whole table.
@@ -147,7 +147,7 @@ def stored_stats(conn, competition, entity_type=None):
                          WHERE c.source_competition_id = ? AND EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id)
                          ORDER BY s.name DESC LIMIT 3))
                   """ for kind in kinds)
-        params = [COMPETITIONS[competition]] * len(kinds)
+        params = [LEAGUE_PAGES[competition]] * len(kinds)
         names = {period_stat_name(stat, period) for stat, period in conn.execute(sql, params)}
         _stored_cache[key] = names | {half for half, quarters in HALVES.items() if set(quarters) <= names}
     return _stored_cache[key]

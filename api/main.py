@@ -737,7 +737,7 @@ def _standing_group(group, images):
 )
 def team(
     team_id: int,
-    competition: Literal["euroleague", "eurocup", "greek_league"] | None = Query(
+    competition: LeaguePage | None = Query(
         None, description="Which league's page; its main league if left out (the Euroleague when it plays there)."),
     season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
                                description="e.g. 2025-26; its latest season in that league if left out."),
@@ -1132,7 +1132,7 @@ def player(
         return Named(id=team_id, name=teams.get(team_id, "?"), image=images.team(team_id))
 
     def season_row(row):
-        return PlayerSeason(competition=row.competition, season=row.season, teams=[team(t) for t in row.teams],
+        return PlayerSeason(competition=row.competition, season=row.season, phase=row.phase, teams=[team(t) for t in row.teams],
                             averages=PlayerAverages(**vars(row.averages)))
 
     upcoming = found.next_game

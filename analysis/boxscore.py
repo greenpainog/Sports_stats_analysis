@@ -4,7 +4,8 @@ Everything comes from what the loaders saved: `games`, `game_stats` (period
 'match' for game totals, 'q1'-'q4' and 'ot' for the score by quarter),
 `game_appearances` (who played, and who started) and `game_staff` (coaches and
 referees). The Greek league's pages give no quarter scores, starters or staff,
-so those parts are empty for its games.
+and the NBA's files no staff, so those parts are empty for their games. An NBA
+game's id says it is in the NBA's own file.
 
 Each team also gets the game's advanced numbers (possessions, pace, ratings,
 shooting and rebound shares), with the formulas the rankings use (analysis/advanced.py).
@@ -12,8 +13,9 @@ shooting and rebound shares), with the formulas the rankings use (analysis/advan
 from dataclasses import dataclass, field
 
 from analysis.advanced import ADVANCED_TEAM_STATS, advanced_value
-from analysis.stat_query import COMPETITIONS
-from database.db import get_connection
+from analysis.rankings import NBA_GAME_MINUTES
+from analysis.stat_query import LEAGUE_PAGES
+from database.db import NBA, get_connection, league_file
 
 PERIODS = ("q1", "q2", "q3", "q4", "ot")
 # A game's advanced numbers, in the order the page shows them.
@@ -67,14 +69,14 @@ def _stats(conn, game_id, entity, period="match"):
     return found
 
 
-def game_advanced(own, opp):
+def game_advanced(own, opp, game_minutes=40):
     """{stat: value} of GAME_ADVANCED for one team's game totals against the opponent's."""
     found = {}
     for stat in GAME_ADVANCED:
         spec = ADVANCED_TEAM_STATS[stat]
         if any(own.get(n) is None or opp.get(n) is None for n in spec.needs):
             continue  # not recorded for this game
-        value = advanced_value(stat, own, opp, 1)
+        value = advanced_value(stat, own, opp, 1, game_minutes)
         if value is not None:
             found[stat] = value
     return found
@@ -82,8 +84,9 @@ def game_advanced(own, opp):
 
 def box_score(game_id):
     """The box score of a played game, or None if there is no game with that id."""
-    league = {code: name for name, code in COMPETITIONS.items()}
-    conn = get_connection()
+    league = {code: name for name, code in LEAGUE_PAGES.items()}
+    file = league_file(game_id)
+    conn = get_connection(file)
     try:
         game = conn.execute(
             """SELECT g.id, g.source_game_id, c.source_competition_id, s.name, g.phase, g.round_number,
@@ -125,8 +128,9 @@ def box_score(game_id):
         for (team_id, _), totals in _stats(conn, game_id, "team").items():
             if team_id in sides:
                 sides[team_id].totals = totals
-        home.advanced = game_advanced(home.totals, away.totals)
-        away.advanced = game_advanced(away.totals, home.totals)
+        game_minutes = NBA_GAME_MINUTES if file == NBA else 40
+        home.advanced = game_advanced(home.totals, away.totals, game_minutes)
+        away.advanced = game_advanced(away.totals, home.totals, game_minutes)
 
         periods = []
         for period in PERIODS:

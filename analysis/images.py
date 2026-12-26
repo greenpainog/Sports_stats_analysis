@@ -35,7 +35,7 @@ def pictures(team_ids=(), player_ids=()):
     found = Pictures()
     for competition, mine in ((None, lambda i: i < db.NBA_FIRST_ID), (db.NBA, lambda i: i >= db.NBA_FIRST_ID)):
         teams, players = ([i for i in ids if i is not None and mine(i)] for ids in (team_ids, player_ids))
-        if not teams and not players:
+        if not teams and not players or competition == db.NBA and not db.has_nba():
             continue
         conn = get_connection(competition)
         try:

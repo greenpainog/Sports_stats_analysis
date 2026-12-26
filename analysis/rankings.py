@@ -13,9 +13,12 @@ decides what "good" means. Teams with the same shown value share a rank.
 from dataclasses import dataclass, field
 from typing import Optional
 
+import database.db as db
 from analysis.advanced import ADVANCED_TEAM_STATS, advanced_value, possessions
 from analysis.stat_query import (
+    COMPETITION_SQL,
     COUNTING_STATS,
+    LEAGUE_PAGES,
     PERCENTAGE_STATS,
     QUARTER_STATS,
     RESULT_STATS,
@@ -37,6 +40,8 @@ from database.db import get_connection
 TEAM_STATS = tuple(s for s in COUNTING_STATS if s not in ("minutes", "plus_minus"))
 RANKABLE_TEAM_STATS = (TEAM_STATS + QUARTER_STATS + tuple(PERCENTAGE_STATS) + RESULT_STATS
                        + tuple(ADVANCED_TEAM_STATS))
+NBA_TEAM_STATS = RANKABLE_TEAM_STATS + ("efficiency",)  # its own sum, where Europe has PIR
+NBA_GAME_MINUTES = 48
 # Already about the opponent, so they only make sense with side "team".
 FORCED_STATS = ("forced_turnovers", "forced_tov_pct")
 RESULTS = ("won", "lost")
@@ -132,13 +137,16 @@ def team_rankings(
     side: "team" for the team's own stats, "opponent" for what it allowed
         (e.g. points with side="opponent" are points conceded).
     order: "highest" (rank 1 = highest value, the default) or "lowest".
+    competition: "nba" too, for its team pages (questions don't know it yet).
     """
+    nba = competition == db.NBA
+    rankable = NBA_TEAM_STATS if nba else RANKABLE_TEAM_STATS
     if order not in ORDERS:
         raise QueryError("order must be 'highest' or 'lowest'.")
     all_stats = not stats
     stats = list(stats) if stats else [
-        s for s in RANKABLE_TEAM_STATS if not (side == "opponent" and (s == "win_pct" or s in FORCED_STATS))]
-    unknown = [s for s in stats if s not in RANKABLE_TEAM_STATS]
+        s for s in rankable if not (side == "opponent" and (s == "win_pct" or s in FORCED_STATS))]
+    unknown = [s for s in stats if s not in rankable]
     if unknown:
         raise QueryError(f"Can't rank teams on: {', '.join(unknown)}.")
     if len(set(stats)) != len(stats):
@@ -160,7 +168,8 @@ def team_rankings(
     if side == "opponent" and set(stats) & set(FORCED_STATS):
         raise QueryError("forced_turnovers and forced_tov_pct are already the opponents' numbers; use side 'team'.")
 
-    competition_sql, competition_params = competition_where(competition)
+    competition_sql, competition_params = (
+        (COMPETITION_SQL, [LEAGUE_PAGES[db.NBA]]) if nba else competition_where(competition))
     filters, where, params = {}, [competition_sql], list(competition_params)
     if competition != "euroleague":
         filters["competition"] = competition
@@ -199,7 +208,7 @@ def team_rankings(
         WHERE ? IS NULL OR p.recent <= ?"""
     params += [last_n, last_n]
 
-    conn = get_connection()
+    conn = get_connection(db.NBA if nba else None)
     try:
         if all_stats:
             stored = stored_stats(conn, competition, "team")
@@ -211,7 +220,7 @@ def team_rankings(
         _check_stats(conn, sorted(needed | {s for s in stats if s not in RESULT_STATS
                                             and s not in ADVANCED_TEAM_STATS}), competition)
         games = conn.execute(sql, params).fetchall()
-        # Both sides' team rows for the matching games (at most ~850 ids, under SQLite's limit).
+        # Both sides' team rows for the matching games (at most ~1,250 ids, under SQLite's limit).
         game_ids = sorted({row[0] for row in games})
         stat_rows = conn.execute(
             f"""SELECT game_id, team_id, stat_name, period, stat_value FROM game_stats
@@ -244,7 +253,7 @@ def team_rankings(
         opp = _totals(other_side[team_id].values())
         for stat in stats:
             if stat in ADVANCED_TEAM_STATS:
-                value = advanced_value(stat, own, opp, len(game_ids))
+                value = advanced_value(stat, own, opp, len(game_ids), NBA_GAME_MINUTES if nba else 40)
                 if stat == "possessions" and per == "total" and value is not None:
                     value = round(possessions(own, opp), 1)
                 if stat == "forced_turnovers" and per == "total":

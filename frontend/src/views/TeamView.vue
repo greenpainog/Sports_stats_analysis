@@ -17,7 +17,8 @@ import {
   GAME_COLUMNS, ROSTER_COLUMNS, SPLIT_COLUMNS, gameRows, historyRows, keyStats, leagueTabs, placeLine, rosterRows,
   splits, statTables, upcomingRows,
 } from '../lib/team.js'
-import { leagueName } from '../lib/stats.js'
+import { groupTitle } from '../lib/league.js'
+import { firstSeason, hasPreviews, leagueColumns, leagueName } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
@@ -59,8 +60,8 @@ watch(() => page.value?.team.name, (name) => { document.title = name ? `${name} 
 
 const leagues = computed(() => (page.value ? leagueTabs(page.value) : []))
 const place = computed(() => (page.value ? placeLine(page.value) : null))
-const played = computed(() => (page.value ? gameRows(page.value.games) : []))
-const upcoming = computed(() => (page.value ? upcomingRows(page.value.upcoming) : []))
+const played = computed(() => (page.value ? gameRows(page.value.games, page.value.competition) : []))
+const upcoming = computed(() => (page.value ? upcomingRows(page.value.upcoming, page.value.competition) : []))
 const latest = computed(() => played.value[0] ?? null)
 const next = computed(() => upcoming.value[0] ?? null)
 const recent = computed(() => played.value.slice(0, 5))
@@ -68,7 +69,12 @@ const cards = computed(() => (page.value ? keyStats(page.value) : []))
 const tables = computed(() => (page.value ? statTables(page.value) : { box: [], advanced: [] }))
 const roster = computed(() => (page.value ? rosterRows(page.value.players) : []))
 const seasonSplits = computed(() => (page.value ? splits(page.value.games) : []))
-const history = computed(() => (page.value ? historyRows(page.value.history) : []))
+const history = computed(() => (page.value ? historyRows(page.value.history, page.value.competition) : []))
+// The NBA counts averages and records over the regular season, has no rounds and no PIR.
+const nba = computed(() => page.value?.competition === 'nba')
+const gameColumns = computed(() => leagueColumns(GAME_COLUMNS, page.value?.competition))
+const rosterColumns = computed(() => leagueColumns(ROSTER_COLUMNS, page.value?.competition))
+const previews = computed(() => hasPreviews(page.value?.competition))
 const record = computed(() => page.value?.record)
 const latestSeason = computed(() => page.value?.seasons[0] ?? null)
 
@@ -94,6 +100,7 @@ function openGame(id) {
   router.push({ name: 'game', params: { id } })
 }
 function openPreview(sourceId) {
+  if (!previews.value) return
   router.push({ name: 'preview', params: { league: page.value.competition, id: sourceId } })
 }
 function openPlayer(id) {
@@ -150,7 +157,8 @@ function openPlayer(id) {
         <!-- Overview -->
         <template v-if="tab === 'overview'">
           <div class="cards">
-            <section v-if="next" class="card mini link" role="link" tabindex="0" title="Game preview"
+            <section v-if="next" class="card mini" :class="{ link: previews }" :role="previews ? 'link' : undefined"
+                     :tabindex="previews ? 0 : undefined" :title="previews ? 'Game preview' : undefined"
                      @click="openPreview(next.sourceId)" @keydown.enter="openPreview(next.sourceId)">
               <h2>Next game <span class="muted small">{{ next.round }}</span></h2>
               <p class="big">
@@ -205,14 +213,14 @@ function openPlayer(id) {
           <StandingsTable v-if="page.standings" :competition="page.competition" :teams="page.standings.teams"
                           :season="page.season === latestSeason ? null : page.season"
                           :highlight="page.team.id"
-                          :title="page.standings.name ? `Group ${page.standings.name}` : `${leagueName(page.competition)} standings`" />
+                          :title="groupTitle(page.competition, page.standings.name) || `${leagueName(page.competition)} standings`" />
         </template>
 
         <!-- Stats -->
         <template v-else-if="tab === 'stats'">
           <p v-if="!tables.box.length" class="card note muted">No stats for this season yet.</p>
           <section v-if="tables.box.length" class="card table-card">
-            <h2>Per game <span class="muted small">{{ page.season }}, all phases · rank among {{ page.team_count }} teams, 1st = best</span></h2>
+            <h2>Per game <span class="muted small">{{ page.season }}, {{ nba ? 'regular season' : 'all phases' }} · rank among {{ page.team_count }} teams, 1st = best</span></h2>
             <div class="scroll">
               <table>
                 <thead><tr>
@@ -252,9 +260,9 @@ function openPlayer(id) {
             <h2>Upcoming <span class="muted small">{{ upcoming.length }} games</span></h2>
             <div class="scroll">
               <table>
-                <thead><tr><th class="left">WHEN</th><th class="left">ROUND</th><th class="left">OPP</th><th class="left wide">ARENA</th></tr></thead>
+                <thead><tr><th class="left">WHEN</th><th class="left">{{ nba ? 'PHASE' : 'ROUND' }}</th><th class="left">OPP</th><th class="left wide">ARENA</th></tr></thead>
                 <tbody>
-                  <tr v-for="u in upcoming" :key="u.key" class="clickable" title="Game preview" @click="openPreview(u.sourceId)">
+                  <tr v-for="u in upcoming" :key="u.key" :class="{ clickable: previews }" :title="previews ? 'Game preview' : undefined" @click="openPreview(u.sourceId)">
                     <td class="left">{{ u.when }}</td>
                     <td class="left muted">{{ u.round }}</td>
                     <td class="left"><span class="opp"><TeamBadge :team="u.opponent" :size="20" />{{ u.at }} {{ u.opponent.name }}</span></td>
@@ -269,9 +277,9 @@ function openPlayer(id) {
             <div class="scroll">
               <table>
                 <thead><tr>
-                  <th class="left">DATE</th><th class="left">ROUND</th><th class="left">OPP</th><th class="left">RESULT</th>
-                  <th title="Record after this game">W-L</th>
-                  <th v-for="c in GAME_COLUMNS" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
+                  <th class="left">DATE</th><th class="left">{{ nba ? 'PHASE' : 'ROUND' }}</th><th class="left">OPP</th><th class="left">RESULT</th>
+                  <th :title="nba ? 'Record after this game, playoffs apart' : 'Record after this game'">W-L</th>
+                  <th v-for="c in gameColumns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
                 </tr></thead>
                 <tbody>
                   <tr v-for="g in played" :key="g.id" class="clickable" @click="openGame(g.id)">
@@ -280,7 +288,7 @@ function openPlayer(id) {
                     <td class="left"><span class="opp"><TeamBadge :team="g.opponent" :size="20" />{{ g.at }} {{ g.opponent.name }}</span></td>
                     <td class="left" :class="g.won ? 'win' : 'loss'">{{ g.result }}</td>
                     <td class="muted">{{ g.record }}</td>
-                    <td v-for="c in GAME_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ g.cells[c.key] }}</td>
+                    <td v-for="c in gameColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ g.cells[c.key] }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -290,13 +298,13 @@ function openPlayer(id) {
 
         <!-- Roster -->
         <section v-else-if="tab === 'roster'" class="card table-card">
-          <h2>Roster <span class="muted small">Everyone who played in {{ page.season }}, averages for this team</span></h2>
+          <h2>Roster <span class="muted small">Everyone who played in {{ page.season }}, averages for this team{{ nba ? ' in the regular season' : '' }}</span></h2>
           <div class="scroll">
             <table>
               <thead><tr>
                 <th class="left">PLAYER</th><th class="left">#</th><th class="left wide">POS</th><th class="wide">HT</th>
                 <th class="wide">AGE</th>
-                <th v-for="c in ROSTER_COLUMNS" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
+                <th v-for="c in rosterColumns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
               </tr></thead>
               <tbody>
                 <tr v-for="r in roster" :key="r.player.id" class="clickable" @click="openPlayer(r.player.id)">
@@ -309,7 +317,7 @@ function openPlayer(id) {
                   <td class="left wide muted">{{ r.position }}</td>
                   <td class="wide muted">{{ r.height }}</td>
                   <td class="wide muted">{{ r.age }}</td>
-                  <td v-for="c in ROSTER_COLUMNS" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
+                  <td v-for="c in rosterColumns" :key="c.key" :class="{ strong: c.strong, wide: c.wide }">{{ r.cells[c.key] }}</td>
                 </tr>
               </tbody>
             </table>
@@ -339,11 +347,12 @@ function openPlayer(id) {
 
         <!-- History -->
         <section v-else class="card table-card">
-          <h2>{{ leagueName(page.competition) }} seasons <span class="muted small">Loaded seasons only (2007-08 on)</span></h2>
+          <h2>{{ leagueName(page.competition) }} seasons <span class="muted small">Loaded seasons only ({{ firstSeason(page.competition) }} on)</span></h2>
           <div class="scroll">
             <table>
               <thead><tr>
-                <th class="left">SEASON</th><th title="Every phase">W-L</th><th class="wide" title="Regular season">REG</th>
+                <th class="left">SEASON</th><th :title="nba ? 'Regular season' : 'Every phase'">W-L</th>
+                <th class="wide" :title="nba ? 'Play-in and playoffs' : 'Regular season'">{{ nba ? 'POST' : 'REG' }}</th>
                 <th class="left" title="Regular-season place">PLACE</th><th class="left">REACHED</th>
                 <th class="wide" title="Points per game">PTS</th><th class="wide" title="Points allowed per game">OPP</th>
                 <th title="Average margin">+/-</th>

@@ -11,7 +11,9 @@ const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric',
 
 export const PHASE_NAMES = {
   regular_season: 'Regular season', second_round: 'Second round', play_in: 'Play-in', playoffs: 'Playoffs', final_four: 'Final Four',
+  cup_final: 'NBA Cup final',
 }
+const NBA_ROUNDS = ['', 'First round', 'Conference semifinals', 'Conference finals', 'NBA Finals']
 const PERCENT = new Set(['fg_pct', 'fg2_pct', 'fg3_pct', 'ft_pct', 'efg_pct', 'ts_pct', 'tov_pct', 'oreb_pct', 'dreb_pct',
   'fg3a_rate', 'ast_pct', 'stl_pct', 'blk_pct', 'forced_tov_pct', 'pts_from_paint_pct'])
 const SIGNED = new Set(['net_rating'])
@@ -75,10 +77,10 @@ export function keyStats(page) {
   return cards
 }
 
-/** "2nd in the Euroleague" / "1st in group B" / null before any regular-season game. */
+/** "2nd in the Euroleague" / "1st in group B" / "4th in the East" / null before any regular-season game. */
 export function placeLine(page) {
   if (!page.standing) return null
-  const where = page.standings?.name ? `group ${page.standings.name}` : `the ${leagueName(page.competition)}`
+  const where = page.competition === 'nba' ? `the ${page.standings.name}` : page.standings?.name ? `group ${page.standings.name}` : `the ${leagueName(page.competition)}`
   return `${ordinal(page.standing.rank)} in ${where}`
 }
 
@@ -100,7 +102,7 @@ export const GAME_COLUMNS = [
 const made = (s, kind) => (s[`${kind}_attempted`] == null ? '–' : `${formatNumber(s[`${kind}_made`] ?? 0)}/${formatNumber(s[`${kind}_attempted`])}`)
 
 /** The played games, newest first, with what the schedule shows. */
-export function gameRows(games) {
+export function gameRows(games, competition) {
   return [...games].reverse().map((g) => {
     const won = g.team_score > g.opponent_score
     const s = g.stats
@@ -108,7 +110,7 @@ export function gameRows(games) {
       id: g.game_id,
       date: formatDate(g.start_time),
       round: roundText(g.phase, g.round_number),
-      at: venueWord(g.venue, g.competition),
+      at: venueWord(g.venue, competition),
       opponent: g.opponent,
       result: `${won ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}`,
       won,
@@ -124,6 +126,7 @@ export function gameRows(games) {
         fg3: made(s, 'fg3'),
         ft: made(s, 'ft'),
         pir: formatNumber(s.pir),
+        efficiency: formatNumber(s.efficiency),
       },
     }
   })
@@ -136,13 +139,13 @@ export function roundText(phase, round) {
 }
 
 /** Upcoming games in words. */
-export function upcomingRows(upcoming) {
+export function upcomingRows(upcoming, competition) {
   return upcoming.map((u) => ({
     key: `${u.start_time}-${u.opponent.id}`,
     sourceId: u.source_game_id,
     when: u.time_confirmed ? WHEN.format(new Date(u.start_time)) : `${DAY.format(new Date(u.start_time))}, time TBC`,
     round: roundText(u.phase, u.round_number),
-    at: venueWord(u.venue, u.competition),
+    at: venueWord(u.venue, competition),
     opponent: u.opponent,
     arena: u.arena,
   }))
@@ -245,13 +248,29 @@ export function rosterRows(players) {
         fg_pct: shot(a.shooting?.fg_pct),
         fg3_pct: shot(a.shooting?.fg3_pct),
         pir: formatAverage(per.pir),
+        efficiency: formatAverage(per.efficiency),
       },
     }
   })
 }
 
-/** The history tab's rows, newest first. */
-export function historyRows(history) {
+/** The history tab's rows, newest first. The NBA's record is the regular season's, with play-in and playoffs apart. */
+export function historyRows(history, competition) {
+  const rows = historyLines(history)
+  if (competition !== 'nba') return rows
+  return rows.map((row, i) => {
+    const h = history[i]
+    const after = [h.wins - h.regular_wins, h.losses - h.regular_losses]
+    return {
+      ...row, record: row.regular, regular: after[0] + after[1] ? after.join('-') : '–',
+      place: h.rank ? `${ordinal(h.rank)} in the ${h.group}` : '–',
+      furthest: h.champion ? 'Champion' : h.playoff_rounds ? NBA_ROUNDS[h.playoff_rounds] : row.furthest,
+      finalFour: h.champion || h.playoff_rounds === 4,
+    }
+  })
+}
+
+function historyLines(history) {
   return history.map((h) => ({
     season: h.season,
     record: `${h.wins}-${h.losses}`,

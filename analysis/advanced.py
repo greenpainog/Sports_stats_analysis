@@ -8,7 +8,8 @@ they had, not count once each.
 
 Possessions use the common estimate FGA - OREB + TOV + 0.44 * FTA, averaged
 over both teams (each team has about as many possessions as its opponent, so
-the average cancels some of the estimate's noise). Pace is per 40 minutes.
+the average cancels some of the estimate's noise). Pace is per 40 minutes, a whole
+game (48 in the NBA: advanced_value's game_minutes).
 """
 from dataclasses import dataclass
 
@@ -107,12 +108,16 @@ ADVANCED_TEAM_STATS = {
 }
 
 
-def advanced_value(stat, own, opp, games):
-    """One advanced stat from summed `own` and `opp` totals over `games` games."""
+def advanced_value(stat, own, opp, games, game_minutes=40):
+    """One advanced stat from summed `own` and `opp` totals over `games` games.
+
+    game_minutes: a game's length, for the pace (48 in the NBA)."""
     if not games:
         return None
     spec = ADVANCED_TEAM_STATS[stat]
     value = spec.formula(own, opp, games)
+    if stat == "pace" and value is not None:
+        value *= game_minutes / 40
     return None if value is None else round(value, spec.decimals)
 
 

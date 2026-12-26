@@ -1,10 +1,11 @@
 // The box score page: turning a GET /games/{id}/boxscore answer into table cells.
-import { formatNumber } from './stats.js'
+import { formatNumber, leagueColumns } from './stats.js'
 import { statValue } from './team.js'
 
-/** Decimal minutes as the box score clock: 15.22 -> '15:13', 26 -> '26:00'. */
-export function minutesText(minutes) {
+/** Decimal minutes as the box score clock: 15.22 -> '15:13', 26 -> '26:00'. The NBA's come as whole minutes: '26'. */
+export function minutesText(minutes, competition) {
   if (minutes == null) return ''
+  if (competition === 'nba') return String(Math.round(minutes))
   const seconds = Math.round(minutes * 60)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
@@ -50,7 +51,9 @@ function signedOrBlank(n) {
 /** The columns to show for a game: only stats that some player of either team has. */
 export function boxColumns(box) {
   const lines = [...box.home.players, ...box.away.players].map((p) => p.stats)
-  return COLUMNS.filter((c) => lines.some((s) => s[c.needs ?? c.key] != null))
+  const columns = leagueColumns(COLUMNS, box.competition).map((c) => (
+    c.key === 'minutes' ? { ...c, value: (s) => minutesText(s.minutes, box.competition) } : c))
+  return columns.filter((c) => lines.some((s) => s[c.needs ?? c.key] != null))
 }
 
 /** One cell's text. */
@@ -59,8 +62,10 @@ export function cell(column, stats) {
   return stats[column.key] == null ? '' : formatNumber(stats[column.key])
 }
 
-/** True when a listed player didn't get on the floor (shown as "Did not play"). */
-export const didNotPlay = (player) => !player.stats.minutes
+/** True when a listed player didn't get on the floor (shown as "Did not play"). In the NBA's files 0 minutes is a
+ *  few seconds on it. */
+export const didNotPlay = (player, competition) => (
+  competition === 'nba' ? player.stats.minutes == null : !player.stats.minutes)
 
 export const periodLabel = (period) => (period === 'ot' ? 'OT' : period.toUpperCase())
 
@@ -102,6 +107,7 @@ const TEAM_GROUPS = [
   { title: 'Overall', rows: [
     ['possessions', 'Possessions'], ['pace', 'Pace'], ['off_rating', 'Points per 100 possessions'],
     ['def_rating', 'Allowed per 100 possessions'], ['net_rating', 'Net rating'], ['pir', 'PIR', 'count'],
+    ['efficiency', 'Efficiency', 'count'],
   ] },
 ]
 // Fewer is better here; for possessions and pace neither side is "better".

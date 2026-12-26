@@ -607,7 +607,13 @@ back.
     `competition=nba` (`LEAGUE_PAGES` in `analysis/stat_query.py`; `get_connection("nba")` opens the file, at
     `NBA_DB_PATH` if set). Its games, teams and players are numbered from 1,000,000 (`db.NBA_FIRST_ID`), so an id
     tells which file it is in. Without the file, as on the public site, `/session` says `nba: false` and the menu
-    keeps "Soon". Questions, projections and the team, player and box score pages don't know the NBA yet.
+    keeps "Soon". Questions, projections and game previews don't know the NBA yet.
+  - `GET /teams/{id}`, `/players/{id}`, `/games/{id}/boxscore` and `/games/{id}/players/{id}` find the file by
+    the id (`db.league_file`). What the NBA does differently there: averages, ranks and records are the regular
+    season's, with the playoffs apart (play-in games and the Cup final are only in the game lists); pace is per
+    48 minutes; `efficiency` stands where Europe has PIR; a team's history says how far it got in the playoffs.
+  - In the table, overtime points count and a neutral floor is neither a home nor an away game. Quarter scores
+    come from the schedule file (`quarter_points`), kept only when they add up to the final score.
   - `analysis/nba.py` ranks each conference by win percentage and the NBA's tiebreakers. The order and conference
     records of 2024-25 and 2025-26 equal the official tables for all 30 teams.
   - The default is this season and the two before. A run saves the new games, and again those of the last

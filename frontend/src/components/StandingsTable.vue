@@ -5,7 +5,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { record, signed, zone, ZONE_LABELS, zonesOf } from '../lib/league.js'
-import { formatAverage, hasPages } from '../lib/stats.js'
+import { formatAverage } from '../lib/stats.js'
 import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({
@@ -52,9 +52,8 @@ const zones = computed(() => zonesOf(props.competition, props.season))
             <td class="team">
               <div class="team-cell">
                 <TeamBadge :team="t.team" :size="24" />
-                <RouterLink v-if="hasPages(competition)" class="name" :title="t.team.name"
+                <RouterLink class="name" :title="t.team.name"
                             :to="{ name: 'team', params: { id: t.team.id }, query: { league: competition, season: season ?? undefined } }">{{ t.team.name }}</RouterLink>
-                <span v-else class="name" :title="t.team.name">{{ t.team.name }}</span>
               </div>
             </td>
             <td>{{ t.played }}</td>

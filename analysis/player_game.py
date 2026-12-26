@@ -4,15 +4,15 @@ The game line comes from the box score (`game_stats`). Each quarter's line is
 counted from his play-by-play events (as in ingestion/play_by_play.EVENT_STATS)
 and his minutes from the stints, so it exists only for Euroleague/EuroCup games
 with play-by-play. Shots (`shots`, ingestion/shots.py) have their spot on the
-floor; the Greek league has neither.
+floor; the Greek league and the NBA have neither.
 """
 from dataclasses import dataclass, field
 
-from analysis.stat_query import COMPETITIONS
-from database.db import get_connection
+from analysis.stat_query import LEAGUE_PAGES
+from database.db import get_connection, league_file
 from ingestion.play_by_play import CLOCK_PROBLEM, EVENT_STATS, period_length, period_start
 
-LEAGUE = {code: name for name, code in COMPETITIONS.items()}
+LEAGUE = {code: name for name, code in LEAGUE_PAGES.items()}
 
 
 @dataclass
@@ -75,7 +75,7 @@ def _period_lines(conn, game_id, player_id):
 
 def player_game(game_id, player_id):
     """The PlayerGame, or None when the player didn't appear in that game."""
-    conn = get_connection()
+    conn = get_connection(league_file(game_id))
     try:
         row = conn.execute(
             """SELECT c.source_competition_id, s.name, g.start_time, p.name, a.team_id, a.started,
