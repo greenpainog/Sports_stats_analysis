@@ -348,7 +348,10 @@ Each league's page (Euroleague, EuroCup, Greek league in the sidebar) shows:
   marked for the seasons whose format is known (the Euroleague's since 2016-17, the Greek league's);
   points for and against leave out overtime, as the official tables do;
 - **Match history** and **Schedule**: every played game and every game to come of the season, by round,
-  with a team filter (`GET /games?competition=euroleague&season=2011-12`).
+  with a team filter (`GET /games?competition=euroleague&season=2011-12`);
+- **Playoffs**, once a season's playoffs are over: the champion and the bracket, worked out in the browser
+  from the season's games (`frontend/src/lib/bracket.js`), with the play-in and third-place games. Every
+  score opens its box score. A season whose games don't add up to one bracket shows none.
 
 A player's name in a box score, a top-performances card or a search answer opens his page
 (`/player/<id>`, from `GET /players/{id}`):
