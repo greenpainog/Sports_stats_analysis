@@ -374,3 +374,45 @@ def test_stored_stats_by_kind(tmp_path, monkeypatch):
     with db.get_connection() as conn:
         with pytest.raises(ValueError):
             stat_query.stored_stats(conn, "euroleague", "coach")
+
+
+def test_two_players_of_one_game_are_never_joined(tmp_path, monkeypatch):
+    """Twins: the same birth date, club and surname."""
+    from ingestion import history_load
+    monkeypatch.setattr(db, "DATABASE_FILE", tmp_path / "t.db")
+    create_tables()
+    with db.get_connection() as conn:
+        ids = {}
+        for name, source in (("Angelos Lagios", "euroleague"), ("Antonis Lagios", "esake"), ("Aggelos Lagios", "esake")):
+            ids[name] = conn.execute("INSERT INTO players (name, source, source_player_id) VALUES (?, ?, ?)",
+                                     (name, source, name)).lastrowid
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")  # the games themselves don't matter here
+        conn.executemany("INSERT INTO game_appearances (game_id, player_id, team_id) VALUES (?, ?, 1)",
+                         [(1, ids["Angelos Lagios"]), (1, ids["Antonis Lagios"]), (2, ids["Aggelos Lagios"])])
+        conn.commit()
+        links = [{"greek_id": ids[n], "european_id": ids["Angelos Lagios"]} for n in ("Antonis Lagios", "Aggelos Lagios")]
+        monkeypatch.setattr(history_load.match_players, "match", lambda _: (links, []))
+        assert history_load.fold_matched_players(conn) == ([links[1]], [links[0]])
+        assert conn.execute("SELECT COUNT(*) FROM players").fetchone()[0] == 2
+
+
+def test_a_shared_name_means_the_recent_player(tmp_path, monkeypatch):
+    from database.aliases import resolve_player
+    monkeypatch.setattr(db, "DATABASE_FILE", tmp_path / "t.db")
+    create_tables()
+
+    def play(number, season, *names):
+        players = [{"name": n, "source_player_id": n} for n in names]
+        save_game_bundle({
+            "source": "euroleague", "source_game_id": f"G{number}", "season": {"name": season},
+            "competition": {"name": "Euroleague", "source_competition_id": "E"},
+            "start_time": f"{season[:4]}-10-20T18:00:00Z", "home_score": 80, "away_score": 70,
+            "home_team": {"name": "Home", "source_team_id": "H"}, "away_team": {"name": "Away", "source_team_id": "A"},
+            "appearances": [{"team": "home", "player": p} for p in players], "stats": []})
+    play(1, "2010-11", "Edgar Dorsey", "Joey Dorsey", "Jaycee Carroll", "Matt Carroll")
+    for number, season in enumerate(("2024-25", "2025-26", "2026-27"), start=2):
+        play(number, season, "Tyler Dorsey", "Nikos Zisis")
+    assert resolve_player("Dorsey").name == "Tyler Dorsey"
+    assert resolve_player("Joey Dorsey").name == "Joey Dorsey"
+    assert resolve_player("Carroll").status == "ambiguous"  # neither is recent: ask which one

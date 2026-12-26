@@ -115,12 +115,20 @@ def fold_reviewed_players(conn):
 
 def fold_matched_players(conn):
     """Fold every Greek-league player into the European row match_players is sure about.
-    Returns (folded, looks): looks are the pairs left for a person to judge."""
+    Returns (folded, looks): looks are the pairs left for a person to judge. Two rows that
+    appear in the same game are never one player (twins share a birth date and a club)."""
     links, looks = match_players.match(conn)
+    folded = []
     for link in links:
+        if conn.execute("""SELECT 1 FROM game_appearances a JOIN game_appearances b ON b.game_id = a.game_id
+                           WHERE a.player_id = ? AND b.player_id = ?""",
+                        (link["greek_id"], link["european_id"])).fetchone():
+            looks.append(link)
+            continue
         merge_rows(conn.cursor(), "player", link["greek_id"], link["european_id"], "matched")
+        folded.append(link)
     conn.commit()
-    return links, looks
+    return folded, looks
 
 
 def fold_second_codes(conn):

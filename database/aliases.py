@@ -120,6 +120,21 @@ def _players_by_first_name(cursor, first):
     return [(pid, name) for pid, name in rows if normalize_name(name).split(" ")[0] == first]
 
 
+RECENT_SEASONS = 3
+
+
+def _recent_players(cursor, found):
+    """Of several players with the same name, those who played in the newest seasons; all of them if none did.
+    With seasons back to 2007-08, 'Dorsey' should still be Tyler Dorsey (the older one goes by his full name)."""
+    marks = ", ".join("?" for _ in found)
+    recent = {row[0] for row in cursor.execute(
+        f"""SELECT DISTINCT a.player_id FROM game_appearances a JOIN games g ON g.id = a.game_id
+            WHERE a.player_id IN ({marks}) AND g.season_id IN (
+                SELECT id FROM seasons WHERE name IN (SELECT DISTINCT name FROM seasons ORDER BY name DESC LIMIT ?))""",
+        [*(entity_id for entity_id, _ in found), RECENT_SEASONS])}
+    return [entity for entity in found if entity[0] in recent] or found
+
+
 def _resolve(kind, text, conn=None):
     own_connection = conn is None
     conn = conn or get_connection()
@@ -154,6 +169,8 @@ def _resolve(kind, text, conn=None):
 
         if not found:
             return Resolution(text, "not_found")
+        if kind == "player" and len(found) > 1:
+            found = _recent_players(cursor, found)
         status = "match" if len(found) == 1 else "ambiguous"
         return Resolution(text, status, method, found)
     finally:

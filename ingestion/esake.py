@@ -248,6 +248,8 @@ MANUAL_PLAYER_LINKS = {
 # (a namesake, or a father and son); link_players() leaves them alone.
 NOT_THE_SAME_PLAYER = {
     "6E2AFDA4",  # Jordan Walker, born 1999 (Promitheas, Maroussi); the one born 1997 played for Hamburg
+    "6F4C701D",  # Antonis Lagios, the twin brother of Angelos Lagios (both Promitheas)
+    "8E76E4FF",  # Will Carius, who shares only a birth date with Paul Scruggs
     "C6E165D8",  # Stephen Brown, born 1996 (PAOK 2025-26), not Stephen Brun (Nancy 2009-10)
     "462530C5",  # Nikola Pesakovic, born 1991 (Kifisia 2014-15), not Nikola Pekovic
 }

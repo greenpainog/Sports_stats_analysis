@@ -30,7 +30,7 @@ _FIRST_NAMES = {"giannis": "ioannis", "giorgos": "georgios", "kostas": "konstant
                 "stavros": "stavros", "alexis": "alexandros", "alekos": "alexandros", "stratos": "efstratios",
                 "stathis": "efstathios", "pantelis": "panteleimon", "sakis": "athanasios", "makis": "gerasimos"}
 
-ALIKE = 0.62  # enough with the very same birth date (checked by hand: every pair above it was one person)
+ALIKE = 0.62  # enough with the very same birth date (checked by hand: 1 of 126 weak pairs was wrong, see NOT_THE_SAME_PLAYER)
 CLOSE_NAME = 0.80
 CLUB_NAME = 0.88  # enough with the same club in the same season
 SAME_NAME = 0.93
