@@ -79,7 +79,9 @@ GitHub signs in with OpenID Connect, so no password or key is stored in GitHub:
 The daily update (`ingestion/daily_update.py`, 16:45 on the work PC; no updates run between 07:00 and 16:30) ends by sending the
 database to Azure when the data changed (`ingestion/azure_upload.py`):
 
-1. It takes a SQLite snapshot of the database, checks it and uploads it over the blob.
+1. It takes a SQLite snapshot of the database, builds the compact copy (`database/compact.py`: the
+   same answers in a third of the size), checks it and uploads it over the blob. The first compact
+   upload is made by hand (below); until then the scheduled jobs upload nothing.
 2. It uploads each backtest file in `data/projections/` that changed since the last upload, so a
    rerun backtest (`python -m eval.backtest_projections`, `python -m eval.backtest_player_projections`)
    reaches the site with the next upload, even on a day with no new games. Nothing else in

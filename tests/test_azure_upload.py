@@ -76,8 +76,10 @@ def run(tmp_path, **kwargs):
     kwargs.setdefault("settings", SETTINGS)
     kwargs.setdefault("client_for", FakeContainer())
     kwargs.setdefault("management", FakeManagement())
+    kwargs.setdefault("by_hand", True)
     (tmp_path / "projections").mkdir(exist_ok=True)
     return publish(state_file=tmp_path / "state.json", snapshot_file=tmp_path / "snapshot.db",
+                   compact_file=tmp_path / "compact.db", lock_file=tmp_path / "lock.db",
                    projections_dir=tmp_path / "projections", **kwargs)
 
 
@@ -105,8 +107,9 @@ def test_uploads_a_copy_of_the_database_then_restarts(league):
     copy.write_bytes(uploaded)
     with sqlite3.connect(copy) as conn:
         assert conn.execute("SELECT COUNT(*) FROM games").fetchone()[0] > 0
+        assert conn.execute("SELECT COUNT(*) FROM box_stats").fetchone()[0] > 0  # the compact copy
     assert ("POST", f"{APP_ID}/revisions/stats-api--abc/restart") in management.calls
-    assert not (league / "snapshot.db").exists()
+    assert not (league / "snapshot.db").exists() and not (league / "compact.db").exists()
     assert json.loads((league / "state.json").read_text())["fingerprint"]["games"] > 0
 
 
@@ -146,7 +149,7 @@ def test_a_failed_upload_is_retried_next_time(league):
     with pytest.raises(RuntimeError):
         run(league, client_for=FakeContainer(fail=True))
     assert not (league / "state.json").exists()
-    assert not (league / "snapshot.db").exists()
+    assert not (league / "snapshot.db").exists() and not (league / "compact.db").exists()
     assert run(league) == "uploaded"
 
 
@@ -199,7 +202,8 @@ def test_an_older_state_file_keeps_its_database(league):
     """A state file from before the backtests were uploaded: only the backtest goes up."""
     assert run(league) == "uploaded"
     state_file = league / "state.json"
-    state_file.write_text(json.dumps({"fingerprint": json.loads(state_file.read_text())["fingerprint"]}))
+    state_file.write_text(json.dumps({"fingerprint": json.loads(state_file.read_text())["fingerprint"],
+                                      "compact": True}))
     write_backtest(league, "backtest.json", {"E": {"games": 10}})
     container = FakeContainer()
     assert run(league, client_for=container) == "uploaded"
@@ -207,8 +211,30 @@ def test_an_older_state_file_keeps_its_database(league):
 
 
 @pytest.mark.parametrize("force", [False, True])
-def test_a_database_too_big_for_the_server_is_never_sent(league, monkeypatch, force):
+def test_a_copy_too_big_for_the_server_is_never_sent(league, monkeypatch, force):
     monkeypatch.setattr(azure_upload, "MAX_UPLOAD_BYTES", 1000)
     container, management = FakeContainer(), FakeManagement()
-    assert run(league, client_for=container, management=management, force=force) == "paused"
+    with pytest.raises(RuntimeError, match="nothing was sent"):
+        run(league, client_for=container, management=management, force=force)
+    assert not container.uploads and not management.calls and not (league / "state.json").exists()
+
+
+def test_scheduled_jobs_wait_for_the_first_compact_upload_by_hand(league):
+    # Also with the state an upload of the full database left behind.
+    (league / "state.json").write_text(json.dumps({"fingerprint": azure_upload.data_fingerprint()}))
+    container, management = FakeContainer(), FakeManagement()
+    assert run(league, client_for=container, management=management, by_hand=False) == "paused"
     assert not container.uploads and not management.calls
+    assert run(league, client_for=container) == "uploaded"  # by hand, though the data didn't change
+    assert run(league, by_hand=False) == "skipped"
+    assert run(league, by_hand=False, force=True) == "uploaded"
+
+
+def test_two_uploads_never_run_together(tmp_path, monkeypatch):
+    monkeypatch.setattr(azure_upload, "LOCK_WAIT_SECONDS", 0)
+    with azure_upload.one_at_a_time(tmp_path / "lock.db"):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            with azure_upload.one_at_a_time(tmp_path / "lock.db"):
+                pass
+    with azure_upload.one_at_a_time(tmp_path / "lock.db"):
+        pass
