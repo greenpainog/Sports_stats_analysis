@@ -12,7 +12,7 @@ defineProps({ bracket: { type: Object, required: true } }) // from bracket() in 
   <div class="playoffs">
     <p class="card champion">
       <TeamBadge :team="bracket.champion" :size="40" />
-      <span><span class="muted">Champion</span><strong>{{ bracket.champion.name }}</strong></span>
+      <span class="who"><span class="muted">Champion</span><strong>{{ bracket.champion.name }}</strong></span>
     </p>
     <section v-if="bracket.playIn.length">
       <h3>Play-in</h3>
@@ -34,7 +34,7 @@ defineProps({ bracket: { type: Object, required: true } }) // from bracket() in 
 <style scoped>
 .playoffs { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .champion { display: flex; align-items: center; gap: 12px; margin: 0; padding: 14px 16px; }
-.champion > span { display: flex; flex-direction: column; }
+.who { display: flex; flex-direction: column; }
 .champion .muted { font-size: 13px; }
 .champion strong { font-size: 18px; }
 h3 { font-size: 14px; color: var(--muted); }
