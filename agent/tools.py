@@ -216,14 +216,13 @@ def resolve_name(args: ResolveNameArgs, season_named=True) -> str:
 ROSTER_SQL = """
 SELECT p.name, COUNT(*) AS games,
        SUM(ga.started) AS starts,
-       AVG(CASE WHEN gs.stat_name = 'minutes' THEN gs.stat_value END) AS minutes
+       AVG((SELECT gs.stat_value FROM game_stats gs WHERE gs.game_id = ga.game_id AND gs.player_id = ga.player_id
+            AND gs.entity_type = 'player' AND gs.period = 'match' AND gs.stat_name = 'minutes')) AS minutes
 FROM game_appearances ga
 JOIN games g ON g.id = ga.game_id
 JOIN seasons s ON s.id = g.season_id
 JOIN competitions c ON c.id = s.competition_id
 JOIN players p ON p.id = ga.player_id
-LEFT JOIN game_stats gs ON gs.game_id = ga.game_id AND gs.player_id = ga.player_id
-                       AND gs.entity_type = 'player' AND gs.period = 'match' AND gs.stat_name = 'minutes'
 WHERE ga.team_id = ? AND s.name = ? AND c.source_competition_id = ?
 GROUP BY p.id
 ORDER BY minutes DESC, games DESC

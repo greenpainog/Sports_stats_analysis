@@ -948,11 +948,11 @@ def roster(conn, team_id, season, before):
     """[(player_id, name)]: who played for the team this season (any league) before `before`, and whose
     latest game was for this team (a player who moved on is left out). Most minutes first."""
     rows = conn.execute(
-        """SELECT a.player_id, p.name, SUM(COALESCE(gs.stat_value, 0)) AS minutes
+        """SELECT a.player_id, p.name, SUM(COALESCE(
+                  (SELECT gs.stat_value FROM game_stats gs WHERE gs.game_id = a.game_id AND gs.player_id = a.player_id
+                   AND gs.entity_type = 'player' AND gs.stat_name = 'minutes' AND gs.period = 'match'), 0)) AS minutes
            FROM game_appearances a JOIN games g ON g.id = a.game_id JOIN seasons s ON s.id = g.season_id
            JOIN players p ON p.id = a.player_id
-           LEFT JOIN game_stats gs ON gs.game_id = a.game_id AND gs.player_id = a.player_id
-                AND gs.entity_type = 'player' AND gs.stat_name = 'minutes' AND gs.period = 'match'
            WHERE a.team_id = ? AND s.name = ? AND g.start_time < ?
              AND NOT EXISTS (SELECT 1 FROM game_appearances la JOIN games lg ON lg.id = la.game_id
                              WHERE la.player_id = a.player_id AND la.team_id <> ?
