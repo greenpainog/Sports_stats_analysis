@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AWAY_FIRST, matchupText, scoreText, sideOrder, venueWord } from './matchup.js'
+import { matchupText, scoreText, sideOrder, venueWord } from './matchup.js'
 
 describe('European leagues: home team first, no @', () => {
   it('orders and writes a game home first', () => {
@@ -16,16 +16,11 @@ describe('European leagues: home team first, no @', () => {
   })
 })
 
-describe('a US league, once added: away first with @', () => {
+describe('the NBA: away first with @', () => {
   it('flips everything', () => {
-    AWAY_FIRST.add('nba')
-    try {
-      expect(sideOrder('nba')).toEqual(['away', 'home'])
-      expect(matchupText('nba', 'Knicks', 'Celtics')).toBe('Celtics @ Knicks')
-      expect(scoreText('nba', 'Knicks', 110, 'Celtics', 104)).toBe('Celtics 104 @ Knicks 110')
-      expect(venueWord('away', 'nba')).toBe('@')
-    } finally {
-      AWAY_FIRST.delete('nba')
-    }
+    expect(sideOrder('nba')).toEqual(['away', 'home'])
+    expect(matchupText('nba', 'Knicks', 'Celtics')).toBe('Celtics @ Knicks')
+    expect(scoreText('nba', 'Knicks', 110, 'Celtics', 104)).toBe('Celtics 104 @ Knicks 110')
+    expect(venueWord('away', 'nba')).toBe('@')
   })
 })

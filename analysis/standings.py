@@ -16,10 +16,16 @@ for 2026-27 round 15):
 - The head-to-head steps are used only once every pair of tied teams has
   played all its meetings (home and away); before that, the overall point
   difference decides.
+
+The NBA has a table per conference and its own tiebreakers (analysis/nba.py); points include overtime,
+as in its official tables.
 """
 from dataclasses import dataclass, field
 
-from analysis.stat_query import COMPETITIONS, QueryError
+import database.db as db
+from analysis.nba import TEAMS as NBA_TEAMS, Conferences
+from analysis.schedule import check_league
+from analysis.stat_query import LEAGUE_PAGES
 from database.db import get_connection
 
 LAST_GAMES = 5
@@ -42,6 +48,9 @@ class TeamRow:
     away_wins: int = 0
     away_losses: int = 0
     league_points: int | None = None
+    games_behind: float | None = None  # the NBA only, like the conference record
+    conference_wins: int | None = None
+    conference_losses: int | None = None
     results: list = field(default_factory=list)  # 'W' / 'L', oldest first
 
     @property
@@ -173,11 +182,12 @@ def standings(competition, season=None):
 
     None when the league has no regular-season results for that season.
     """
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    conn = get_connection()
+    check_league(competition)
+    conn = get_connection(competition)
     try:
-        season, games = _games(conn, COMPETITIONS[competition], season)
+        season, games = _games(conn, LEAGUE_PAGES[competition], season)
+        places = ({team_id: NBA_TEAMS[source_id] for team_id, source_id in conn.execute(
+            "SELECT id, source_team_id FROM teams")} if competition == db.NBA else None)
     finally:
         conn.close()
     if not games:
@@ -197,6 +207,11 @@ def standings(competition, season=None):
         for row in rows.values():
             if points_per:
                 row.league_points = points_per[0] * row.wins + points_per[1] * row.losses
+    if places:
+        (rows, results), = by_group.values()
+        conferences = Conferences(rows, results, places)
+        return Standings(competition, season, len(games),
+                         [Group(name, conferences.table(name)) for name in ("East", "West")])
     groups = [Group(name if len(by_group) > 1 else None, _table(rows, results, points_per))
               for name, (rows, results) in sorted(by_group.items(), key=lambda item: item[0] or "")]
     return Standings(competition, season, len(games), groups)

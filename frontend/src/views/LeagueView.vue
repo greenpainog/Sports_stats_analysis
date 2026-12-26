@@ -16,7 +16,7 @@ import StandingsTable from '../components/StandingsTable.vue'
 import { getPerformances, getSeasonGames, getSeasons, getStandings } from '../lib/api.js'
 import { bracket } from '../lib/bracket.js'
 import { EXAMPLES } from '../lib/examples.js'
-import { PERFORMANCE_STATS, stripGames } from '../lib/league.js'
+import { groupTitle, performanceStats, stripGames } from '../lib/league.js'
 import { leagueName, LEAGUES } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -130,7 +130,7 @@ const pickSeason = (event) => {
       <div v-else class="tables">
         <StandingsTable
           v-for="g in standings.groups" :key="g.name ?? 'all'" :competition="id" :teams="g.teams"
-          :title="g.name ? `Group ${g.name}` : ''" :season="past"
+          :title="groupTitle(id, g.name)" :season="past"
         />
       </div>
     </section>
@@ -147,7 +147,7 @@ const pickSeason = (event) => {
       <p v-else-if="!performances" class="card note muted">No games for this season.</p>
       <div v-else class="perfs">
         <PerformanceCard
-          v-for="s in PERFORMANCE_STATS" :key="s.key" :title="s.title" :stat="s.key"
+          v-for="s in performanceStats(id)" :key="s.key" :title="s.title" :stat="s.key" :competition="id"
           :lines="performances.leaders[s.key] ?? []" :season="past"
         />
       </div>
@@ -180,7 +180,7 @@ const pickSeason = (event) => {
       </p>
     </section>
 
-    <ExampleList v-if="tab === 'preview' && !past" :title="`Ask about the ${leagueName(id)}`" :questions="EXAMPLES[id]" />
+    <ExampleList v-if="tab === 'preview' && !past && EXAMPLES[id]" :title="`Ask about the ${leagueName(id)}`" :questions="EXAMPLES[id]" />
   </div>
   <section v-else class="card note"><h1>Unknown league</h1></section>
 </template>

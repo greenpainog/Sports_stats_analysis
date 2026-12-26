@@ -1,4 +1,4 @@
-<!-- Scores: one day's games, played and upcoming, for one league or all three.
+<!-- Scores: one day's games, played and upcoming, for one league or all of them.
      The day and league live in the address (/scores?date=2026-12-05&league=euroleague),
      so the back button and links work. Games are fetched a month at a time (GET /games)
      and kept, so moving between days of a loaded month needs no request. -->
@@ -11,6 +11,7 @@ import GameCard from '../components/GameCard.vue'
 import { getGames } from '../lib/api.js'
 import { addMonths, dayKey, dayLabel, groupByDay, isDayKey, monthKey, monthRange, nearestDay } from '../lib/dates.js'
 import { byLeague } from '../lib/scores.js'
+import { shownLeagues } from '../lib/session.js'
 import { LEAGUES, leagueName } from '../lib/stats.js'
 
 const SEARCH_MONTHS = 6 // how far the ‹ › arrows look for the next game day
@@ -117,7 +118,7 @@ const emptyText = computed(() => {
       <nav class="tabs" aria-label="League">
         <button type="button" :class="{ active: league === 'all' }" @click="go({ league: 'all' })">All</button>
         <button
-          v-for="l in LEAGUES" :key="l.id" type="button" :class="{ active: league === l.id }"
+          v-for="l in shownLeagues" :key="l.id" type="button" :class="{ active: league === l.id }"
           @click="go({ league: l.id })"
         >{{ l.name }}</button>
       </nav>

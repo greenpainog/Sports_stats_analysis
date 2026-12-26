@@ -4,6 +4,7 @@
 import { computed } from 'vue'
 import { seriesResult } from '../lib/bracket.js'
 import { gameDay } from '../lib/league.js'
+import { hasPages } from '../lib/stats.js'
 import AppIcon from './AppIcon.vue'
 import TeamBadge from './TeamBadge.vue'
 
@@ -23,8 +24,11 @@ const result = computed(() => seriesResult(props.series))
       <span class="result">{{ result[side] }}</span>
     </div>
     <p class="games muted">
-      <RouterLink v-for="g in series.games" :key="g.id" :to="{ name: 'game', params: { id: g.id } }"
-                  :title="`${gameDay(g)}: box score`">{{ series.games.length === 1 ? gameDay(g) : g.score.join('-') }}</RouterLink>
+      <template v-for="g in series.games" :key="g.id">
+        <RouterLink v-if="hasPages(series.competition)" :to="{ name: 'game', params: { id: g.id } }"
+                    :title="`${gameDay(g)}: box score`">{{ series.games.length === 1 ? gameDay(g) : g.score.join('-') }}</RouterLink>
+        <span v-else :title="gameDay(g)">{{ series.games.length === 1 ? gameDay(g) : g.score.join('-') }}</span>
+      </template>
       <span v-if="series.aggregate">on aggregate</span>
       <span v-if="series.missing" title="The league's site has no result for it">{{ series.missing }} not on record</span>
     </p>

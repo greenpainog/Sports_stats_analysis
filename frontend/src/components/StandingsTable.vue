@@ -5,7 +5,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { record, signed, zone, ZONE_LABELS, zonesOf } from '../lib/league.js'
-import { formatAverage } from '../lib/stats.js'
+import { formatAverage, hasPages } from '../lib/stats.js'
 import TeamBadge from './TeamBadge.vue'
 
 const props = defineProps({
@@ -19,6 +19,7 @@ const props = defineProps({
 const marked = (id) => (Array.isArray(props.highlight) ? props.highlight.includes(id) : id === props.highlight)
 
 const leaguePoints = computed(() => props.teams.some((t) => t.league_points != null))
+const conference = computed(() => props.teams.some((t) => t.games_behind != null)) // the NBA
 const zones = computed(() => zonesOf(props.competition, props.season))
 </script>
 
@@ -36,9 +37,11 @@ const zones = computed(() => zonesOf(props.competition, props.season))
             <th title="Losses">L</th>
             <th v-if="leaguePoints" title="League points: 2 per win, 1 per loss">PTS</th>
             <th class="wide" title="Win percentage">WIN%</th>
-            <th title="Point difference (overtime points left out, as in the official tables)">+/-</th>
+            <th v-if="conference" title="Games behind the conference's first">GB</th>
+            <th :title="conference ? 'Point difference' : 'Point difference (overtime points left out, as in the official tables)'">+/-</th>
             <th class="wide" title="Home record">HOME</th>
             <th class="wide" title="Away record">AWAY</th>
+            <th v-if="conference" class="wide" title="Record against its own conference">CONF</th>
             <th class="text" title="Last 5 games, oldest first">LAST 5</th>
             <th title="Current streak">STRK</th>
           </tr>
@@ -49,8 +52,9 @@ const zones = computed(() => zonesOf(props.competition, props.season))
             <td class="team">
               <div class="team-cell">
                 <TeamBadge :team="t.team" :size="24" />
-                <RouterLink class="name" :title="t.team.name"
+                <RouterLink v-if="hasPages(competition)" class="name" :title="t.team.name"
                             :to="{ name: 'team', params: { id: t.team.id }, query: { league: competition, season: season ?? undefined } }">{{ t.team.name }}</RouterLink>
+                <span v-else class="name" :title="t.team.name">{{ t.team.name }}</span>
               </div>
             </td>
             <td>{{ t.played }}</td>
@@ -58,9 +62,11 @@ const zones = computed(() => zonesOf(props.competition, props.season))
             <td>{{ t.losses }}</td>
             <td v-if="leaguePoints" class="strong">{{ t.league_points }}</td>
             <td class="wide">{{ formatAverage(t.win_pct) }}</td>
+            <td v-if="conference">{{ t.games_behind || '–' }}</td>
             <td :class="t.point_diff > 0 ? 'pos' : t.point_diff < 0 ? 'neg' : ''">{{ signed(t.point_diff) }}</td>
             <td class="wide">{{ record(t.home_wins, t.home_losses) }}</td>
             <td class="wide">{{ record(t.away_wins, t.away_losses) }}</td>
+            <td v-if="conference" class="wide">{{ record(t.conference_wins, t.conference_losses) }}</td>
             <td class="text">
               <span class="form" :aria-label="t.last_games.join(' ')">
                 <span v-for="(r, i) in t.last_games" :key="i" class="dot" :class="r === 'W' ? 'w' : 'l'">{{ r }}</span>
@@ -91,7 +97,7 @@ tr.play-in .rank { box-shadow: inset 3px 0 0 var(--warn); }
 .team { text-align: left; }
 .team-cell { display: flex; align-items: center; gap: 8px; min-width: 180px; max-width: 280px; }
 .name { overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: inherit; text-decoration: none; }
-.name:hover, .name:focus-visible { color: var(--accent); text-decoration: underline; }
+a.name:hover, a.name:focus-visible { color: var(--accent); text-decoration: underline; }
 tr.mine td { background: var(--accent-soft); }
 tr.mine .name { font-weight: 700; }
 .text { text-align: left; }

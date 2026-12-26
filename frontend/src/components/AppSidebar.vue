@@ -1,21 +1,20 @@
 <!-- Left menu: Home (opens to the leagues), Scores, Examples, and the dark mode switch. -->
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import SignInForm from './SignInForm.vue'
 import ThemeToggle from './ThemeToggle.vue'
-import { session, signOutNow } from '../lib/session.js'
-import { LEAGUES } from '../lib/stats.js'
+import { session, shownLeagues, signOutNow } from '../lib/session.js'
 
 defineEmits(['navigate'])
 
 const open = ref(true)
 const signingIn = ref(false)
-const SOON = [
-  { name: 'NBA', icon: 'basketball' },
+const SOON = computed(() => [
+  ...(session.nba ? [] : [{ name: 'NBA', icon: 'basketball' }]),
   { name: 'NFL', icon: 'football' },
   { name: 'Soccer', icon: 'soccer' },
-]
+])
 </script>
 
 <template>
@@ -31,7 +30,7 @@ const SOON = [
         </button>
       </div>
       <ul v-show="open" id="league-list" class="sub">
-        <li v-for="league in LEAGUES" :key="league.id">
+        <li v-for="league in shownLeagues" :key="league.id">
           <RouterLink :to="`/league/${league.id}`" class="item" active-class="active" @click="$emit('navigate')">
             <AppIcon name="basketball" /> {{ league.name }}
           </RouterLink>

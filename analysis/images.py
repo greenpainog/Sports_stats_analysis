@@ -3,6 +3,7 @@
 Only addresses: the browser loads the pictures from their own servers. Local use
 only; they come out before any public release.
 """
+import database.db as db
 from database.db import get_connection
 
 
@@ -31,9 +32,15 @@ def _lookup(conn, table, column, ids):
 
 def pictures(team_ids=(), player_ids=()):
     """The saved logo and photo addresses of these teams and players."""
-    conn = get_connection()
-    try:
-        return Pictures(_lookup(conn, "teams", "logo_url", team_ids),
-                        _lookup(conn, "players", "photo_url", player_ids))
-    finally:
-        conn.close()
+    found = Pictures()
+    for competition, mine in ((None, lambda i: i < db.NBA_FIRST_ID), (db.NBA, lambda i: i >= db.NBA_FIRST_ID)):
+        teams, players = ([i for i in ids if i is not None and mine(i)] for ids in (team_ids, player_ids))
+        if not teams and not players:
+            continue
+        conn = get_connection(competition)
+        try:
+            found.teams |= _lookup(conn, "teams", "logo_url", teams)
+            found.players |= _lookup(conn, "players", "photo_url", players)
+        finally:
+            conn.close()
+    return found

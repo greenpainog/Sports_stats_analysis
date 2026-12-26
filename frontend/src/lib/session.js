@@ -4,14 +4,16 @@
 // `accounts`: signing up and in with an email is on; `account`: { email, role } when signed in to one.
 import { computed, reactive } from 'vue'
 import { accountRequest, getSession, signIn, signOut } from './api.js'
+import { LEAGUES } from './stats.js'
 
-export const session = reactive({ loaded: false, public: false, signedIn: false, accounts: false, account: null })
+export const session = reactive({ loaded: false, public: false, signedIn: false, accounts: false, account: null, nba: false })
 
 function apply(data) {
   session.public = Boolean(data?.public)
   session.signedIn = Boolean(data?.signed_in)
   session.accounts = Boolean(data?.accounts)
   session.account = data?.account ?? null
+  session.nba = Boolean(data?.nba)
   session.loaded = true
 }
 
@@ -45,5 +47,7 @@ export async function signOutNow() {
 
 /** Owner-only actions (anything that writes): on a PC, or signed in on the public site. */
 export const canImport = computed(() => session.loaded && (!session.public || session.signedIn))
+/** The leagues whose games are here: the NBA is on the owner's PC only for now. */
+export const shownLeagues = computed(() => LEAGUES.filter((l) => l.id !== 'nba' || session.nba))
 /** Odds live on the owner's PC only, never on the public site. */
 export const oddsHere = computed(() => session.loaded && !session.public)

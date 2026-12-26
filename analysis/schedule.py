@@ -8,7 +8,8 @@ is left out, so no game is listed twice.
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from analysis.stat_query import COMPETITIONS, QueryError
+import database.db as db
+from analysis.stat_query import LEAGUE_PAGES, QueryError
 from database.db import get_connection
 
 MAX_RANGE = timedelta(days=62)  # about two months: a calendar month plus the days around it
@@ -17,7 +18,7 @@ FINISHED_AFTER = timedelta(hours=3)  # a game this long after tip-off should be 
 
 @dataclass
 class ScheduledGame:
-    competition: str  # 'euroleague', 'eurocup' or 'greek_league'
+    competition: str  # one of LEAGUE_PAGES
     source_game_id: str
     game_id: int | None  # the `games` row once played (for a box score later), else None
     start_time: str  # ISO UTC
@@ -57,33 +58,45 @@ def _status(start, played, now):
     return "in_progress" if started < FINISHED_AFTER else "awaiting_result"
 
 
+def check_league(competition):
+    """Raise a QueryError unless the league has a page and its games are here."""
+    if competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
+    if competition == db.NBA and not db.has_nba():
+        raise QueryError("The NBA isn't loaded here.")
+
+
 def games_between(start, end, competition=None, now=None):
     """Every game (played or scheduled) starting in [start, end), sorted by start time.
 
     start / end: ISO date-times (UTC when no offset is given). competition: one
-    of COMPETITIONS, or None for all three leagues.
+    of LEAGUE_PAGES, or None for every league (the NBA too, when it is loaded).
     """
     start, end = _parse(start, "start"), _parse(end, "end")
     if end <= start:
         raise QueryError("end must be after start.")
     if end - start > MAX_RANGE:
         raise QueryError(f"Ask for at most {MAX_RANGE.days} days at a time.")
-    if competition is not None and competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if competition is not None:
+        check_league(competition)
     where, params = "{t}.start_time >= ? AND {t}.start_time < ?", [_iso(start), _iso(end)]
     if competition is not None:
         where += " AND c.source_competition_id = ?"
-        params.append(COMPETITIONS[competition])
-    conn = get_connection()
-    try:
-        return _games(conn, where, params, now)
-    finally:
-        conn.close()
+        params.append(LEAGUE_PAGES[competition])
+    files = [competition] if competition or not db.has_nba() else [None, db.NBA]
+    found = []
+    for file in files:
+        conn = get_connection(file)
+        try:
+            found += _games(conn, where, params, now)
+        finally:
+            conn.close()
+    return found if len(files) == 1 else sorted(found, key=lambda g: (g.start_time, g.source_game_id))
 
 
 def _games(conn, where, params, now=None):
     """The played games and the fixtures that `where` picks ({t}: the table it is asked of), by start time."""
-    league = {code: name for name, code in COMPETITIONS.items()}
+    league = {code: name for name, code in LEAGUE_PAGES.items()}
     now = now or datetime.now(timezone.utc)
     # Both halves select the same columns; `played` tells them apart.
     rows = conn.execute(
@@ -113,9 +126,8 @@ def season_names(competition):
     """(the league's seasons with games or fixtures, newest first, the newest with a played game or None).
 
     The two differ before a season starts: its schedule is out, but the latest results are last season's."""
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    conn = get_connection()
+    check_league(competition)
+    conn = get_connection(competition)
     try:
         rows = conn.execute(
             """SELECT s.name, EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id)
@@ -123,7 +135,7 @@ def season_names(competition):
                WHERE c.source_competition_id = ?
                  AND (EXISTS (SELECT 1 FROM games g WHERE g.season_id = s.id)
                       OR EXISTS (SELECT 1 FROM fixtures f WHERE f.season_id = s.id))
-               ORDER BY s.name DESC""", (COMPETITIONS[competition],)).fetchall()
+               ORDER BY s.name DESC""", (LEAGUE_PAGES[competition],)).fetchall()
     finally:
         conn.close()
     return [name for name, _ in rows], next((name for name, played in rows if played), None)
@@ -137,9 +149,9 @@ def season_games(competition, season=None, now=None):
     season = season or latest
     if season is None:
         return None, []
-    conn = get_connection()
+    conn = get_connection(competition)
     try:
         return season, _games(conn, "c.source_competition_id = ? AND s.name = ?",
-                              [COMPETITIONS[competition], season], now)
+                              [LEAGUE_PAGES[competition], season], now)
     finally:
         conn.close()

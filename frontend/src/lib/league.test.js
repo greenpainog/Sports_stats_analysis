@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gameRounds, gameTeams, performanceLine, record, signed, stripGames, zone, zonesOf } from './league.js'
+import { gameRounds, gameTeams, groupTitle, performanceLine, performanceStats, record, signed, stripGames, zone, zonesOf } from './league.js'
 
 // Dates are built in local time, so these tests pass in any time zone.
 const at = (y, m, d, h = 19) => new Date(y, m - 1, d, h).toISOString()
@@ -47,6 +47,13 @@ describe('games by round', () => {
     expect(gameRounds([])).toEqual([])
   })
 
+  it('goes by day for the NBA, which has no rounds', () => {
+    const nba = [game('a', 12, 5, 'regular_season', null), game('b', 12, 5, 'regular_season', null),
+      game('c', 12, 7, 'cup_final', null)].map((g) => ({ ...g, competition: 'nba' }))
+    expect(gameRounds(nba).map((d) => [d.title, d.games.length])).toEqual([['Sun, Dec 5', 2], ['NBA Cup final · Tue, Dec 7', 1]])
+    expect(gameRounds(nba, { latest: true }).map((d) => d.games.map((g) => g.id))).toEqual([['c'], ['b', 'a']])
+  })
+
   it('lists each team once, by name', () => {
     expect(gameTeams(games).map((t) => t.name)).toEqual(['Team 1', 'Team 2', 'Team 3'])
   })
@@ -61,6 +68,10 @@ describe('performances', () => {
     expect(performanceLine(line, 'assists')).toEqual({
       matchup: 'at Bayern', result: 'W 87-77', also: '22 PTS · 25 PIR · 4 REB',
     })
+    expect(performanceLine({ ...line, stats: { points: 22, efficiency: 30 } }, 'points', 'nba')).toEqual({
+      matchup: '@ Bayern', result: 'W 87-77', also: '30 EFF' })
+    expect(performanceStats('nba').map((s) => s.key)).toEqual(['points', 'efficiency', 'total_rebounds', 'assists'])
+    expect(performanceStats('eurocup')[1].key).toBe('pir')
     expect(performanceLine({ ...line, home: true, team_score: 70 }, 'points').result).toBe('L 70-77')
   })
 })
@@ -82,6 +93,12 @@ describe('standings', () => {
     expect(zonesOf('euroleague', '2019-20')).toEqual([]) // stopped: no playoffs
     expect(zone('greek_league', 8, '2007-08')).toBe('playoffs')
     expect(zonesOf('greek_league', '2019-20')).toEqual([])
+    expect([6, 10, 11].map((rank) => zone('nba', rank, '2025-26'))).toEqual(['playoffs', 'play-in', null])
+  })
+
+  it('names the groups', () => {
+    expect([groupTitle('eurocup', 'A'), groupTitle('nba', 'East'), groupTitle('euroleague', null)]).toEqual(
+      ['Group A', 'Eastern Conference', ''])
   })
 
   it('formats records and differences', () => {
