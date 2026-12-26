@@ -204,3 +204,11 @@ def test_an_older_state_file_keeps_its_database(league):
     container = FakeContainer()
     assert run(league, client_for=container) == "uploaded"
     assert list(container.uploads) == [BACKTEST_URL]
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_a_database_too_big_for_the_server_is_never_sent(league, monkeypatch, force):
+    monkeypatch.setattr(azure_upload, "MAX_UPLOAD_BYTES", 1000)
+    container, management = FakeContainer(), FakeManagement()
+    assert run(league, client_for=container, management=management, force=force) == "paused"
+    assert not container.uploads and not management.calls

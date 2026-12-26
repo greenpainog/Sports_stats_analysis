@@ -80,6 +80,7 @@ def store_shots(conn, rebuild=False, raw_dir=None):
     raw_dir = raw_dir or euroleague.RAW_DIR
     rows = conn.execute(
         """SELECT id, source_game_id FROM games WHERE source = ? AND status = 'finished'
+             AND id IN (SELECT game_id FROM game_appearances)  -- not the few known only by their score
              AND (? OR id NOT IN (SELECT game_id FROM shot_checks)) ORDER BY source_game_id""",
         (euroleague.SOURCE, int(rebuild))).fetchall()
     games = shots = skipped = 0

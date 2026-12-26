@@ -51,6 +51,10 @@ SNAPSHOT_FILE = db.PROJECT_ROOT / "data" / "upload-snapshot.db"
 MANAGEMENT = "https://management.azure.com"
 API_VERSION = "2024-03-01"
 
+# The public server has 1 GB of memory and 2 GB of disk, and downloads the file each time it wakes. The full
+# database with seasons back to 2007-08 is 1.5 GB: it is never sent, not even with --force.
+MAX_UPLOAD_BYTES = 600_000_000
+
 log = logging.getLogger("azure_upload")
 # The Azure libraries log every HTTP request at INFO; keep only their warnings in our logs.
 logging.getLogger("azure").setLevel(logging.WARNING)
@@ -204,8 +208,9 @@ def restart_app(app_id, management=None):
 def publish(settings=None, force=False, state_file=STATE_FILE, snapshot_file=SNAPSHOT_FILE,
             projections_dir=None, client_for=None, management=None):
     """Upload what changed (the database, backtest files) and restart. Returns 'skipped',
-    'not_set' or 'uploaded'.
+    'not_set', 'paused' or 'uploaded'.
 
+    'paused' means the database is over MAX_UPLOAD_BYTES: nothing is sent and the site keeps its data.
     Raises on failure; each file's fingerprint is saved only after its upload, so the next run
     tries again what didn't go up.
     """
@@ -213,6 +218,11 @@ def publish(settings=None, force=False, state_file=STATE_FILE, snapshot_file=SNA
     if settings is None:
         log.info("Azure upload: not set up on this PC (%s, %s), skipped", UPLOAD_URL_SETTING, APP_ID_SETTING)
         return "not_set"
+    size = Path(db.DATABASE_FILE).stat().st_size
+    if size > MAX_UPLOAD_BYTES:
+        log.warning("Azure upload: PAUSED, the database is %.0f MB and the public site takes at most %.0f. "
+                    "The site keeps its last data.", size / 1e6, MAX_UPLOAD_BYTES / 1e6)
+        return "paused"
     client_for = client_for or blob_client
     projections_dir = Path(projections_dir or remote.PROJECTIONS_DIR)
     state = read_state(state_file)

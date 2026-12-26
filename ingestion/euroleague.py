@@ -842,6 +842,7 @@ def store_play_by_play(conn, rebuild=False, verbose=True):
         """SELECT g.id, g.source_game_id, th.source_team_id, ta.source_team_id
            FROM games g JOIN teams th ON th.id = g.home_team_id JOIN teams ta ON ta.id = g.away_team_id
            WHERE g.source = ? AND g.status = 'finished'
+             AND g.id IN (SELECT game_id FROM game_appearances)  -- not the few known only by their score
              AND (? OR g.id NOT IN (SELECT game_id FROM pbp_checks))
            ORDER BY g.source_game_id""", (SOURCE, int(rebuild))).fetchall()
     checks = []
