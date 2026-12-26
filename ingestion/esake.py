@@ -167,11 +167,89 @@ MANUAL_PLAYER_LINKS = {
     "22EF973B": "P013248",  # James Banks
     "91A60582": "P013849",  # Grant Golden
     "9B095932": "P014907",  # Elvar Fridriksson
+    # Older seasons: the same club in the same season, or a move between the leagues mid-season,
+    # or the same uncommon name with fitting years (checked 2026-12-26).
+    "0000027C": "PLIZ",  # Aaron Miles
+    "00000749": "PATH",  # Aleksandar Capin
+    "000006E5": "PBZO",  # Aloysius Anagonye
+    "000001AF": "PJEQ",  # Anatoly Kashirov
+    "00000384": "P003010",  # Andre Brown
+    "2E5E7A20": "PLUU",  # Andreja Milutinovic
+    "00000224": "PAON",  # Barisa Krasic
+    "0000031A": "PAEU",  # Bojan Bakic
+    "000003B6": "P000396",  # Brad Newley
+    "000002E0": "PBZP",  # Branko Milisavljevic
+    "000003C7": "P003048",  # Bryant Dunston
+    "6169F814": "PBXO",  # Cedomir Vitkovac
+    "69666692": "P006676",  # Chris Babb
+    "5D577741": "P006549",  # Chris Warren
+    "00000683": "PBCM",  # Christos Harissis
+    "DE3117F5": "P005147",  # D.J. Cooper
+    "00000315": "PAFG",  # Dalibor Bagaric
+    "0000030A": "PAPL",  # Damir Mulaomerovic
+    "000004DE": "PCIZ",  # Damir Rancic
+    "48B79789": "P011084",  # Dario Hunt
+    "10F19E3F": "P010609",  # Delroy James
+    "0000001D": "PBRM",  # Demetrius Alexander
+    "00000704": "P004217",  # Derwin Kitchen
+    "273B52B3": "P005094",  # Deshaun Thomas
+    "00000685": "PJXY",  # Dimitrios Haritopoulos
+    "00000412": "PAUK",  # Djuro Ostojic
+    "000003AE": "PKNG",  # Drew Nicholas
+    "0000051A": "PBLR",  # Eddie Shannon
+    "0000070A": "P005216",  # Errick Mccollum
+    "363B6DE0": "PJDZ",  # Filip Covic
+    "00000629": "PAQQ",  # Georgios Tsiaras
+    "000002E9": "P000265",  # Guy-Marc Michel
+    "E358C62B": "P007020",  # Hakim Warrick
+    "41C2BECE": "P005866",  # Halil Kanacevic
+    "000000B7": "PBZW",  # Ioannis Gkagkaloudis
+    "15798A8B": "PJKL",  # J.R. Bremer
+    "6D4FDF08": "P005145",  # Jake Cohen
+    "FE20CD83": "P005918",  # James Feldeine
+    "00000722": "P002980",  # James Gist
+    "0000028E": "PLFU",  # Jerry Mcnamara
+    "54A4797A": "PLBZ",  # Josh Fisher
+    "000003CF": "P000141",  # Joshua Davis
+    "58A08BB4": "P005724",  # Julian Vaughn
+    "0AC0488A": "P005954",  # Julian Wright
+    "17F7FEAD": "P002429",  # Kc Rivers
+    "3D733714": "P010093",  # Keifer Sykes
+    "000003F9": "PKXD",  # Larry OÂ´Bannon
+    "FE038A26": "P004244",  # Manny Harris
+    "000003DB": "PLKE",  # Mark Dickel
+    "00000279": "PJMF",  # Martynas Mazeika
+    "0000022B": "P003645",  # Matej Krusic
+    "0000067A": "P003416",  # Matt Howard
+    "00000433": "P001446",  # Matt Walsh
+    "297C0206": "P012796",  # Mfiondu Kabengele
+    "00000381": "P002906",  # Michael Bramos
+    "0000014E": "PLHD",  # Miha Zupan
+    "00000334": "PAJV",  # Mike Batiste
+    "00000600": "PJPE",  # Miroslav Todic
+    "0000007C": "PAPB",  # Nikola Vujcic
+    "00000143": "PABN",  # Nikos Zisis
+    "68F03044": "P006336",  # Okaro White
+    "00000678": "P005160",  # Othello Hunter
+    "A760A271": "P005984",  # Patric Young
+    "000003F4": "PKNI",  # Predrag Drobnjak
+    "F00C2D88": "P006533",  # Quino Colom
+    "000004D4": "PKSU",  # Rashad Wright
+    "000002B6": "P000670",  # Rawle Marshall
+    "000005B5": "PTEO",  # Reyshawn Terry
+    "00000021": "PJCF",  # Rolandas Alijevas
+    "00000497": "PBXD",  # Scoonie Penn
+    "000002B7": "P001254",  # Sean Marshall
+    "000001E2": "PBDK",  # Tadas Klimavicius
+    "000003D1": "PBUW",  # Tomas Delininkaitis
+    "000001C6": "PTFE",  # Tre Kelley
 }
 # esake player ids whose exact name match in the Euroleague data is somebody else
 # (a namesake, or a father and son); link_players() leaves them alone.
 NOT_THE_SAME_PLAYER = {
     "6E2AFDA4",  # Jordan Walker, born 1999 (Promitheas, Maroussi); the one born 1997 played for Hamburg
+    "C6E165D8",  # Stephen Brown, born 1996 (PAOK 2025-26), not Stephen Brun (Nancy 2009-10)
+    "462530C5",  # Nikola Pesakovic, born 1991 (Kifisia 2014-15), not Nikola Pekovic
 }
 # esake player id -> the real spelling, for players written only in Greek
 # letters who aren't linked to a Euroleague row (transliteration gives
