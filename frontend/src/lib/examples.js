@@ -20,6 +20,10 @@ export const EXAMPLES = {
     'Panathinaikos record in the Greek league this season',
     'Olympiacos points per game in the Greek league last 5 games',
   ],
+  nba: [
+    'Who leads the NBA in assists?',
+    'Nikola Jokic points and rebounds last 10 games',
+    'Lakers record on back-to-backs this season',
+    'Celtics vs Knicks side by side',
+  ],
 }
-
-export const ALL_EXAMPLES = Object.values(EXAMPLES).flat()

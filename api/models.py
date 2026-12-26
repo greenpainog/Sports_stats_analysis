@@ -27,9 +27,9 @@ Competition = Literal["euroleague", "eurocup", "greek_league"]
 LeaguePage = Literal["euroleague", "eurocup", "greek_league", "nba"]
 # A stat question may also cover every league at once ("all"): what a question
 # that names no league gets for a player or club in more than one league.
-QueryCompetition = Literal["euroleague", "eurocup", "greek_league", "all"]
+QueryCompetition = Literal["euroleague", "eurocup", "greek_league", "nba", "all"]
 COMPETITION_DESCRIPTION = (
-    "Which league's games: 'euroleague' (default), 'eurocup' or 'greek_league' (Stoiximan GBL). "
+    "Which league's games: 'euroleague' (default), 'eurocup', 'greek_league' (Stoiximan GBL) or 'nba'. "
     "A player or club in several leagues is one subject; this picks the games."
 )
 SeasonName = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}$")]
@@ -141,7 +141,7 @@ class Filters(BaseModel):
         None, description="Only games in which this player played for the opponent, e.g. 'against Theis'."
     )
     competition: QueryCompetition = Field(
-        "euroleague", description=COMPETITION_DESCRIPTION + " 'all': every league together.")
+        "euroleague", description=COMPETITION_DESCRIPTION + " 'all': every European league together.")
     season: Optional[SeasonName] = Field(None, description="Season such as '2024-25'.")
     seasons: Optional[list[SeasonName]] = Field(
         None, min_length=2, max_length=10,
@@ -246,7 +246,7 @@ class QuerySpec(Filters):
                                  "(clutch time has no minutes, possessions or ratings; quarter points, shot-list and paint stats need "
                                  "the box score).")
         if (pbp_mode or (self.player is not None and set(self.stats) & set(QUARTER_STATS))) \
-                and self.competition in ("greek_league", "all"):
+                and self.competition in ("greek_league", "nba", "all"):
             raise ValueError("Clutch, on-floor and a player's quarter stats need play-by-play: Euroleague and "
                              "EuroCup only.")
         if self.compare:
@@ -514,7 +514,7 @@ class RankingSpec(BaseModel):
     stats: Optional[list[TeamStatName]] = Field(
         None, min_length=1, description="Stats to rank on; null means every team stat. Rows are sorted by the first."
     )
-    competition: Competition = Field("euroleague", description=COMPETITION_DESCRIPTION)
+    competition: LeaguePage = Field("euroleague", description=COMPETITION_DESCRIPTION)
     season: Optional[SeasonName] = Field(None, description="Season such as '2026-27'; null means all loaded seasons.")
     phase: Optional[Phase] = None
     venue: Optional[Venue] = Field(None, description="Only each team's home (or away, neutral) games.")
@@ -599,7 +599,7 @@ class PlayerRankingSpec(BaseModel):
     stats: Optional[list[PlayerStatName]] = Field(
         None, min_length=1, description="Stats to rank on; null means every player stat. Rows are sorted by the first."
     )
-    competition: Competition = Field("euroleague", description=COMPETITION_DESCRIPTION)
+    competition: LeaguePage = Field("euroleague", description=COMPETITION_DESCRIPTION)
     season: Optional[SeasonName] = None
     phase: Optional[Phase] = None
     venue: Optional[Venue] = None
@@ -612,7 +612,7 @@ class PlayerRankingSpec(BaseModel):
         None, ge=0, le=100,
         description="Games needed to be ranked; null = half the games of the most active player, rounded up.",
     )
-    min_minutes: Optional[float] = Field(None, ge=0, le=40, description="Minutes per game needed to be ranked.")
+    min_minutes: Optional[float] = Field(None, ge=0, le=48, description="Minutes per game needed to be ranked.")
     limit: Optional[int] = Field(50, ge=1, le=500, description="Rows returned; ranks are still out of everyone ranked.")
     order: Literal["highest", "lowest"] = Field(
         "highest", description="'lowest' makes rank 1 the lowest value, e.g. fewest turnovers."

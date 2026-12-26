@@ -154,6 +154,8 @@ def lineup_rankings(team, size=2, season=None, seasons=None, competition="eurole
         raise QueryError("Lineup size must be 2, 3, 4 or 5.")
     if sort not in SORTS:
         raise QueryError(f"sort must be one of {', '.join(SORTS)}.")
+    if competition == "nba":
+        raise QueryError("Lineups need play-by-play, which the NBA data doesn't have.")
     if competition not in COMPETITIONS:
         raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
     if competition == "greek_league":

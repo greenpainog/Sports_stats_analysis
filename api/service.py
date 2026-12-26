@@ -7,10 +7,10 @@ from analysis.advanced import ADVANCED_PLAYER_STATS, ADVANCED_TEAM_STATS
 from analysis.lineups import lineup_rankings
 from analysis.player_rankings import player_profile, player_rankings
 from analysis.rankings import matchup, team_rankings
-from analysis.stat_query import (ALL_LEAGUES, COMPETITIONS, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
+from analysis.stat_query import (ALL_LEAGUES, COMPETITIONS, LEAGUE_PAGES, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
                                   _resolve, query_stats, stat_available, stored_stats)
 from database.aliases import resolve_player, resolve_team
-from database.db import get_connection
+from database.db import NBA, get_connection, has_nba
 from api.models import (
     ComparisonSide,
     LineupRow,
@@ -214,6 +214,11 @@ def _filters_text(filters):
     return ", ".join(f"{k}={v}" for k, v in filters.items()) or "all games"
 
 
+def _team_in(filters):
+    """resolve_team in the file of the league a result is about."""
+    return lambda text: resolve_team(text, competition=filters.get("competition"))
+
+
 def team_rankings_text(r: RankingsResponse, focus_team=None) -> str:
     """Where one team ranks in each stat, or the full table for the first stat."""
     count = r.team_count
@@ -222,7 +227,7 @@ def team_rankings_text(r: RankingsResponse, focus_team=None) -> str:
     if not r.teams:
         return head + "): no games match."
     if focus_team is not None:
-        team_id, name = _resolve(resolve_team, focus_team, "team")
+        team_id, name = _resolve(_team_in(r.filters), focus_team, "team")
         row = next((t for t in r.teams if t.team == name), None)
         if row is None:
             return f"{head}): {name} has no games matching these filters."
@@ -321,7 +326,7 @@ def previous_season(season, competition="euroleague"):
     """Last season's name when `season` is the competition's current (latest loaded) one, else None."""
     from llm.question_parser import loaded_seasons
 
-    seasons = loaded_seasons(COMPETITIONS.get(competition, "E"))
+    seasons = loaded_seasons(LEAGUE_PAGES.get(competition, "E"))
     if len(seasons) < 2 or season != seasons[-1]:
         return None
     return seasons[-2]
@@ -401,6 +406,67 @@ def _league_games(kind, entity_id, seasons=None):
         conn.close()
 
 
+def _seasons_played(kind, resolution, competition=None):
+    """The seasons with games of anyone a name resolved to (several players when it is ambiguous)."""
+    if not resolution.candidates:
+        return set()
+    marks = ",".join("?" * len(resolution.candidates))
+    ids = [entity_id for entity_id, _ in resolution.candidates]
+    sql = (f"SELECT DISTINCT game_id FROM game_appearances WHERE player_id IN ({marks})" if kind == "player" else
+           f"SELECT id FROM games WHERE home_team_id IN ({marks}) OR away_team_id IN ({marks})")
+    conn = get_connection(competition)
+    try:
+        return {name for (name,) in conn.execute(
+            f"SELECT DISTINCT s.name FROM games g JOIN seasons s ON s.id = g.season_id WHERE g.id IN ({sql})",
+            ids if kind == "player" else ids * 2)}
+    finally:
+        conn.close()
+
+
+def is_nba_name(kind, name, seasons=None) -> bool:
+    """Whether a question that names no league is about an NBA player or team.
+
+    The European leagues first: a name with games there in the asked seasons is theirs. A name only the
+    NBA knows is the NBA's, and so is one in both files whose European games are of other seasons (Doncic
+    left the Euroleague in 2018). With no season asked, the file with the newer games wins.
+    """
+    if not name or not has_nba():
+        return False
+    resolve = resolve_player if kind == "player" else resolve_team
+    there = resolve(name, competition=NBA)
+    if there.status == "not_found":
+        return False
+    here = resolve(name)
+    if here.method != "exact" or there.method != "exact":  # a real name beats a close spelling or a first name
+        return there.method == "exact" or here.status == "not_found"
+    ours, theirs = _seasons_played(kind, here), _seasons_played(kind, there, NBA)
+    if seasons:
+        return not ours & set(seasons) and bool(theirs & set(seasons))
+    return max(theirs, default="") > max(ours, default="")
+
+
+def _asked_seasons(spec):
+    return getattr(spec, "seasons", None) or ([spec.season] if spec.season else None)
+
+
+def ranking_in_own_league(kind, spec, focus_team=None):
+    """A ranking question that names no league but an NBA player or team is about the NBA."""
+    if "competition" in spec.model_fields_set:
+        return spec
+    seasons = _asked_seasons(spec)
+    if kind == "matchup":
+        nba = all(is_nba_name("team", name, seasons) for name in (spec.team_a, spec.team_b))
+    elif kind == "player_profile":
+        nba = is_nba_name("player", spec.player, seasons)
+    else:
+        nba = is_nba_name("team", focus_team or getattr(spec, "team", None), seasons)
+    if not nba:
+        return matchup_in_own_league(spec) if kind == "matchup" else spec
+    if kind == "lineups":
+        raise QueryError("Lineups need play-by-play, which the NBA data doesn't have.")
+    return spec.model_copy(update={"competition": NBA})
+
+
 def matchup_in_own_league(spec: MatchupSpec) -> MatchupSpec:
     """A matchup that names no league is about the league both teams play in.
 
@@ -447,10 +513,12 @@ def with_own_league(spec: QuerySpec) -> QuerySpec:
     if "competition" in spec.model_fields_set or not (spec.player or spec.team):
         return spec
     kind, name = ("player", spec.player) if spec.player else ("team", spec.team)
+    if is_nba_name(kind, name, _asked_seasons(spec)):
+        return spec.model_copy(update={"competition": NBA})
     found = (resolve_player if kind == "player" else resolve_team)(name)
     if found.status != "match":
         return spec  # query_stats explains unknown or ambiguous names
-    seasons = spec.seasons or ([spec.season] if spec.season else None)
+    seasons = _asked_seasons(spec)
     games = _league_games(kind, found.id, seasons) or _league_games(kind, found.id)
     conn = get_connection()
     try:
@@ -485,7 +553,7 @@ def _ranking_games(kind, result, focus_team=None):
     """How many games a ranking answer rests on, for the fallback."""
     if kind == "team_rankings":
         if focus_team is not None:
-            _, name = _resolve(resolve_team, focus_team, "team")
+            _, name = _resolve(_team_in(result.filters), focus_team, "team")
             return next((t.games for t in result.teams if t.team == name), 0)
         return max((t.games for t in result.teams), default=0)
     if kind == "matchup":
@@ -498,8 +566,9 @@ def _ranking_games(kind, result, focus_team=None):
 
 
 def answer_ranking_for_question(request, season_named: bool) -> SeasonAnswer:
-    """answer_ranking with the this-season fallback."""
+    """answer_ranking with the this-season fallback, in the teams' or player's own league."""
     focus = getattr(request, "focus_team", None)
+    request = type(request)(request.kind, ranking_in_own_league(request.kind, request.spec, focus), focus)
 
     def run(season):
         if season is None:

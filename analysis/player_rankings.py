@@ -32,10 +32,12 @@ from analysis.stat_query import (
     _resolve,
     _summarise,
     competition_where,
+    league_connection,
+    own_stats,
+    question_phase,
     stored_stats,
 )
 from database.aliases import resolve_player, resolve_team
-from database.db import get_connection
 
 TRADITIONAL_PLAYER_STATS = COUNTING_STATS + tuple(PERCENTAGE_STATS) + RESULT_STATS
 RANKABLE_PLAYER_STATS = TRADITIONAL_PLAYER_STATS + tuple(ADVANCED_PLAYER_STATS) + tuple(PLAYER_COUNT_STATS)
@@ -101,6 +103,7 @@ def player_rankings(
         raise QueryError("order must be 'highest' or 'lowest'.")
     all_stats = not stats
     stats = list(stats) if stats else list(RANKABLE_PLAYER_STATS)
+    phase = question_phase(competition, phase, last_n)
     unknown = [s for s in stats if s not in RANKABLE_PLAYER_STATS]
     if unknown:
         raise QueryError(f"Can't rank players on: {', '.join(unknown)}.")
@@ -122,7 +125,8 @@ def player_rankings(
     filters, where, params = {}, [competition_sql], list(competition_params)
     if competition != "euroleague":
         filters["competition"] = competition
-    conn = get_connection()
+    stats = own_stats(stats, competition)
+    conn = league_connection(competition)
     try:
         if team is not None:
             team_id, filters["team"] = _resolve(lambda t: resolve_team(t, conn), team, "team")
@@ -159,7 +163,7 @@ def player_rankings(
         missing = [s for s in stats if not _available(s, stored, stored_team)]
         if missing:
             raise QueryError(f"Unknown stat(s) for this database: {', '.join(missing)}.")
-        _check_stats(conn, [s for s in stats if s in COUNTING_STATS], competition)
+        _check_stats(conn, [s for s in stats if s in COUNTING_STATS or s == "efficiency"], competition)
 
         games = conn.execute(f"""{TEAM_GAMES_CTE},
             picked AS (
@@ -286,7 +290,7 @@ class PlayerProfile:
 
 def player_profile(player, stats=None, **filters):
     """One player's value and rank for every stat, among the players ranked with the same filters."""
-    conn = get_connection()
+    conn = league_connection(filters.get("competition"))
     try:
         player_id, name = _resolve(lambda t: resolve_player(t, conn), player, "player")
     finally:

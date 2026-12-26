@@ -16,9 +16,7 @@ from typing import Optional
 import database.db as db
 from analysis.advanced import ADVANCED_TEAM_STATS, advanced_value, possessions
 from analysis.stat_query import (
-    COMPETITION_SQL,
     COUNTING_STATS,
-    LEAGUE_PAGES,
     PERCENTAGE_STATS,
     QUARTER_STATS,
     RESULT_STATS,
@@ -31,10 +29,12 @@ from analysis.stat_query import (
     period_stat_name,
     _summarise,
     competition_where,
+    league_connection,
+    own_stats,
+    question_phase,
     stored_stats,
 )
 from database.aliases import resolve_team
-from database.db import get_connection
 
 # Minutes and plus-minus are player stats only; teams always play the whole game.
 TEAM_STATS = tuple(s for s in COUNTING_STATS if s not in ("minutes", "plus_minus"))
@@ -137,9 +137,11 @@ def team_rankings(
     side: "team" for the team's own stats, "opponent" for what it allowed
         (e.g. points with side="opponent" are points conceded).
     order: "highest" (rank 1 = highest value, the default) or "lowest".
-    competition: "nba" too, for its team pages (questions don't know it yet).
+    competition: for the NBA, no phase means the regular season (see question_phase).
     """
     nba = competition == db.NBA
+    phase = question_phase(competition, phase, last_n)
+    stats = own_stats(stats, competition) if stats else stats
     rankable = NBA_TEAM_STATS if nba else RANKABLE_TEAM_STATS
     if order not in ORDERS:
         raise QueryError("order must be 'highest' or 'lowest'.")
@@ -168,8 +170,7 @@ def team_rankings(
     if side == "opponent" and set(stats) & set(FORCED_STATS):
         raise QueryError("forced_turnovers and forced_tov_pct are already the opponents' numbers; use side 'team'.")
 
-    competition_sql, competition_params = (
-        (COMPETITION_SQL, [LEAGUE_PAGES[db.NBA]]) if nba else competition_where(competition))
+    competition_sql, competition_params = competition_where(competition)
     filters, where, params = {}, [competition_sql], list(competition_params)
     if competition != "euroleague":
         filters["competition"] = competition
@@ -208,7 +209,7 @@ def team_rankings(
         WHERE ? IS NULL OR p.recent <= ?"""
     params += [last_n, last_n]
 
-    conn = get_connection(db.NBA if nba else None)
+    conn = league_connection(competition)
     try:
         if all_stats:
             stored = stored_stats(conn, competition, "team")
@@ -293,7 +294,7 @@ def matchup(team_a, team_b, stats=None, venue_b=None, **filters):
         venue="home", venue_b="away"). team_b is then ranked among every team's games
         at its own venue, team_a among every team's games at venue.
     """
-    conn = get_connection()
+    conn = league_connection(filters.get("competition"))
     try:
         a_id, a_name = _resolve(lambda t: resolve_team(t, conn), team_a, "team")
         b_id, b_name = _resolve(lambda t: resolve_team(t, conn), team_b, "team")

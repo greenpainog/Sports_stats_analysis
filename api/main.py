@@ -25,7 +25,7 @@ from fastapi.security import APIKeyHeader
 from openai import OpenAIError
 
 from analysis.stat_query import (
-    COMPETITIONS,
+    LEAGUE_PAGES,
     COUNTING_STATS,
     PERCENTAGE_STATS,
     RESULT_STATS,
@@ -36,7 +36,7 @@ from api.service import (
     answer_spec,
     answer_spec_for_question,
     lineups_spec,
-    matchup_in_own_league,
+    ranking_in_own_league,
     matchup_spec,
     names_season,
     player_profile_spec,
@@ -343,7 +343,7 @@ def this_season_by_default(spec, all_seasons: bool):
     """The spec with season set to the competition's latest loaded season, unless it sets its own span."""
     if all_seasons or spec.season or getattr(spec, "seasons", None) or spec.last_n:
         return spec
-    seasons = loaded_seasons(COMPETITIONS[spec.competition])
+    seasons = loaded_seasons(LEAGUE_PAGES[spec.competition])
     return spec.model_copy(update={"season": seasons[-1]}) if seasons else spec
 
 
@@ -1178,11 +1178,16 @@ def ask(request: AskRequest, http_request: Request, llm=Depends(get_llm), store=
 
     if parsed.ranking is not None:
         ranking = parsed.ranking
-        if ranking.kind == "matchup":  # no league named: the league both teams play in
-            ranking = replace(ranking, spec=matchup_in_own_league(ranking.spec))
+        league_error = None
+        try:  # no league named: the league the teams or the player play in
+            ranking = replace(ranking, spec=ranking_in_own_league(ranking.kind, ranking.spec, ranking.focus_team))
+        except QueryError as exc:
+            league_error = exc
         spec = {**ranking.spec.model_dump(exclude_none=True), **({"team": ranking.focus_team}
                                                                 if ranking.focus_team else {})}
         try:
+            if league_error:
+                raise league_error
             answer = answer_ranking_for_question(ranking, names_season(question))
         except QueryError as exc:
             return AskResponse(

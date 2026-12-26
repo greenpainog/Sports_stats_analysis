@@ -97,8 +97,9 @@ VENUES = ("home", "away", "neutral")
 
 # Competition name in a spec -> competitions.source_competition_id.
 COMPETITIONS = {"euroleague": "E", "eurocup": "U", "greek_league": "GBL"}
-LEAGUE_NAMES = {"euroleague": "Euroleague", "eurocup": "EuroCup", "greek_league": "Greek league"}
-# The leagues with a page of their own: the ones above, which questions and projections know, and the NBA.
+LEAGUE_NAMES = {"euroleague": "Euroleague", "eurocup": "EuroCup", "greek_league": "Greek league", "nba": "NBA"}
+# The leagues with a page of their own, which questions may name: the ones above, which projections and
+# competition="all" cover, and the NBA (in its own file, so never mixed with the others).
 LEAGUE_PAGES = {**COMPETITIONS, db.NBA: "NBA"}
 # competition="all": every loaded league together (a question that names no
 # league, about a player or club that plays in more than one).
@@ -111,15 +112,36 @@ def competition_where(competition):
     """(SQL condition on team_games tg, params) for one competition; ("1 = 1", []) for all leagues."""
     if competition == ALL_LEAGUES:
         return "1 = 1", []
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)} or {ALL_LEAGUES}.")
-    return COMPETITION_SQL, [COMPETITIONS[competition]]
+    if competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)} or {ALL_LEAGUES}.")
+    return COMPETITION_SQL, [LEAGUE_PAGES[competition]]
+
+
+def league_connection(competition):
+    """The database a question about this league reads. A QueryError where the NBA isn't loaded (the public
+    site): opening its file would create an empty one."""
+    if competition == db.NBA and not db.has_nba():
+        raise QueryError("The NBA isn't loaded here.")
+    return get_connection(competition)
+
+
+def question_phase(competition, phase, last_n=None):
+    """The phase a question means. As the NBA counts them, averages, ranks and records are the regular
+    season's unless the question names a phase; the last N games are the last N, whatever the phase."""
+    return "regular_season" if competition == db.NBA and phase is None and last_n is None else phase
+
+
+def own_stats(stats, competition):
+    """The NBA has its own efficiency where Europe has PIR: a question about one gets the league's own."""
+    if competition != db.NBA:
+        return stats
+    return list(dict.fromkeys("efficiency" if stat == "pir" else stat for stat in stats))
 
 
 # The league of the game in team_games tg, as its competition code.
 GAME_LEAGUE_SQL = """(SELECT c.source_competition_id FROM seasons s JOIN competitions c ON c.id = s.competition_id
                       WHERE s.id = tg.season_id)"""
-LEAGUE_OF_CODE = {code: name for name, code in COMPETITIONS.items()}
+LEAGUE_OF_CODE = {code: name for name, code in LEAGUE_PAGES.items()}
 
 
 _stored_cache = {}
@@ -351,7 +373,7 @@ def query_stats(
     phase: e.g. "regular_season".
     coach: only games where the subject's own team (a player's team that game)
         was coached by this person. referee: only games this person refereed.
-    competition: "euroleague" (default), "eurocup" or "greek_league". A player
+    competition: "euroleague" (default), "eurocup", "greek_league" or "nba". A player
         in several leagues is one player; this decides which games count.
     max_rest_hours / min_rest_hours: hours since the subject's team played
         its previous loaded game (e.g. max_rest_hours=48 for two games within
@@ -422,9 +444,15 @@ def query_stats(
     if competition == ALL_LEAGUES and (pbp_mode or player_quarters or similar_to is not None):
         raise QueryError("Clutch time, on-floor, quarter and 'teams like' questions need one league: "
                          "name the Euroleague or the EuroCup.")
-    if (pbp_mode or player_quarters) and competition == "greek_league":
+    if (pbp_mode or player_quarters) and competition in ("greek_league", db.NBA):
         raise QueryError("This needs play-by-play (clutch time, who was on the floor, a player's quarters), "
-                         "which the Greek league data doesn't have.")
+                         f"which the {LEAGUE_NAMES[competition]} data doesn't have.")
+    if (coach or referee) and competition == db.NBA:
+        raise QueryError("The NBA data doesn't have coaches or referees.")
+    phase = question_phase(competition, phase, last_n)
+    stats, opponent_stats = own_stats(stats, competition), own_stats(opponent_stats, competition)
+    if player_threshold is not None:
+        threshold_stat = own_stats([threshold_stat], competition)[0]
     if pbp_mode and opponent_stats:
         raise QueryError("opponent_stats can't be asked with clutch or on-floor filters.")
     if pbp_mode:
@@ -441,7 +469,7 @@ def query_stats(
         if len(on_floor_with) + len(on_floor_without) > MAX_ON_FLOOR_PLAYERS:
             raise QueryError(f"Name at most {MAX_ON_FLOOR_PLAYERS} on-floor players.")
 
-    conn = get_connection()
+    conn = league_connection(competition)
     try:
         competition_sql, competition_params = competition_where(competition)
         # A team's plus-minus is its point margin, taken from the final score
@@ -590,6 +618,9 @@ def query_stats(
         game_rows = conn.execute(sql, params).fetchall()
         game_ids = [row[0] for row in game_rows]
         notes = []
+        if competition == db.NBA and not (season or seasons or last_n):
+            first = conn.execute("SELECT MIN(s.name) FROM seasons s JOIN games g ON g.season_id = s.id").fetchone()[0]
+            notes.append(f"The NBA data starts in {first}: earlier seasons aren't counted.")
         # All leagues: what each league stores (the Greek league has no player plus_minus, ...).
         # A team's plus_minus is its margin, from the score, so every league has it.
         computed = {"plus_minus"} if subject_type == "team" else set()
@@ -672,7 +703,7 @@ def _similar_opponents(conn, similar_to, subject_type, subject_id, season, phase
         rows = conn.execute(
             """SELECT MAX(s.name) FROM seasons s JOIN games g ON g.season_id = s.id
                JOIN competitions c ON c.id = s.competition_id WHERE c.source_competition_id = ?""",
-            (COMPETITIONS[competition],)).fetchone()
+            (LEAGUE_PAGES[competition],)).fetchone()
         season = rows[0]
     if subject_type == "team":
         exclude = {subject_id}
@@ -681,7 +712,7 @@ def _similar_opponents(conn, similar_to, subject_type, subject_id, season, phase
             """SELECT DISTINCT ga.team_id FROM game_appearances ga JOIN games g ON g.id = ga.game_id
                JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
                WHERE ga.player_id = ? AND s.name = ? AND c.source_competition_id = ?""",
-            (subject_id, season, COMPETITIONS[competition]))}
+            (subject_id, season, LEAGUE_PAGES[competition]))}
     stats = [(s["stat"], s.get("side") or "team") for s in similar_to.get("stats") or []]
     return similar_teams(similar_to.get("team"), stats, season, competition=competition, phase=phase,
                          count=similar_to.get("count") or 5, exclude=exclude)
@@ -758,7 +789,7 @@ def _check_stats(conn, stats, competition="euroleague"):
     stored = stored_stats(conn, competition)
     unknown = [s for s in stats if not stat_available(s, stored)]
     if unknown:
-        where = "" if competition == "euroleague" else f" for the {competition.replace('_', ' ')}"
+        where = "" if competition == "euroleague" else f" for the {LEAGUE_NAMES.get(competition, competition)}"
         raise QueryError(f"Unknown stat(s){where}: {', '.join(unknown)}.")
 
 

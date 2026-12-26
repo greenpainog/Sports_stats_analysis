@@ -78,19 +78,30 @@ def tool_schemas():
     return schemas
 
 
-def system_prompt(today=None, seasons=None):
+def nba_rules(seasons):
+    """The prompt's rule about the NBA, or "" where it isn't loaded (the public site)."""
+    if not seasons:
+        return ""
+    return f"""
+- The NBA is loaded too, seasons {", ".join(seasons)}. For a question that names the NBA, or a team or player that plays there now, set competition "nba" in every tool call (not sure where a player plays? resolve_name says: many in Europe played in the NBA before); everything else about Europe stays as it is. Its numbers are the regular season's unless you set a phase ("in the playoffs" -> phase "playoffs"); last_n counts the last games of any phase. Say "regular season" only when the season's playoffs have been played. "Back-to-back" -> max_rest_hours 30. It has no play-by-play, coaches or referees, so no clutch, on-floor, lineups, quarter points of a player, coach or referee questions: say so. "pir" gives the NBA's own efficiency there: call it efficiency. "Career" there covers only the seasons listed: say it. Tools can't filter by conference: for "best in the East", rank all teams and pick from that list. Never compare an NBA number with a European one without saying the NBA game is 48 minutes and the European 40."""
+
+
+def system_prompt(today=None, seasons=None, nba_seasons=None):
+    from analysis.stat_query import LEAGUE_PAGES
+    from database.db import NBA
     from llm.question_parser import loaded_seasons
 
+    nba_seasons = nba_seasons if nba_seasons is not None else loaded_seasons(LEAGUE_PAGES[NBA])
     today = today or date.today()
     seasons = seasons if seasons is not None else loaded_seasons()
     current = seasons[-1] if seasons else "unknown"
-    return f"""You answer questions about European basketball (Euroleague, EuroCup, Greek league) with the tools.
+    return f"""You answer questions about European basketball (Euroleague, EuroCup, Greek league){" and the NBA" if nba_seasons else ""} with the tools.
 Today is {today.isoformat()}. Loaded Euroleague seasons: {", ".join(seasons) or "none"}; the current one is {current}.
 
 Rules:
 - Every number in your answer must come from a tool result in this conversation. Never use numbers from memory, never estimate, never do arithmetic the tools didn't do unless it is a simple difference you state as such.
 - Plan the fewest tool calls that answer the question. Use compare to get two conditions in one call (e.g. season vs last 6 games). You have at most {MAX_TOOL_CALLS} tool calls.
-- "This season" means {current}. With no season or time span named, always use {current}, for rankings too. Only a question that sets its own span ("last 5 games", "career", "all-time", "last 3 seasons") goes beyond it.
+- "This season" means {current}. With no season or time span named, always use {current}, for rankings too. Only a question that sets its own span ("last 5 games", "career", "all-time", "last 3 seasons") goes beyond it.{nba_rules(nba_seasons)}
 - If a tool returns "Error: ...", fix the arguments and try again, or use resolve_name for a name it didn't find.
 - Earlier questions in this conversation are context for follow-ups ("and Zalgiris?", "what about away games?"): keep their stats and filters unless the new question changes them. Numbers from earlier tool results may be reused.
 - If a name is ambiguous, or the data can't answer the question, say so plainly instead of guessing.

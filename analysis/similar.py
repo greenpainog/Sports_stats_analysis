@@ -91,24 +91,23 @@ def similar_teams(team, stats, season, competition="euroleague", phase=None, cou
     picked (e.g. a player's own team); the reference stays in Similarity.reference.
     """
     from analysis.rankings import RANKABLE_TEAM_STATS, team_rankings
-    from analysis.stat_query import _resolve
+    from analysis.stat_query import _resolve, league_connection, own_stats
     from database.aliases import resolve_team
-    from database.db import get_connection
 
-    stats = [tuple(s) for s in stats]
+    stats = [(own_stats([stat], competition)[0], side) for stat, side in stats]
     if not 1 <= len(stats) <= MAX_STATS:
         raise QueryError(f"Name 1 to {MAX_STATS} stats to compare teams on.")
     if len(set(stats)) != len(stats):
         raise QueryError("Each stat and side may be listed only once.")
     for stat, side in stats:
-        if stat not in RANKABLE_TEAM_STATS:
+        if stat not in RANKABLE_TEAM_STATS and stat != "efficiency":
             raise QueryError(f"Can't compare teams on {stat}.")
         if side not in SIDES:
             raise QueryError("side must be 'team' or 'opponent'.")
     if not MIN_COUNT <= count <= MAX_COUNT:
         raise QueryError(f"count must be {MIN_COUNT} to {MAX_COUNT}.")
 
-    conn = get_connection()
+    conn = league_connection(competition)
     try:
         reference_id, reference_name = _resolve(lambda t: resolve_team(t, conn), team, "team")
     finally:

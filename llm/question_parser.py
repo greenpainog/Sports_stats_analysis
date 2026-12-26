@@ -36,7 +36,8 @@ from api.models import (
     SimilarTo,
     Venue,
 )
-from database.db import get_connection
+from analysis.stat_query import LEAGUE_PAGES
+from database.db import NBA, get_connection, has_nba
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL = "gpt-6-luna"
@@ -67,7 +68,7 @@ LLMSimilarTo = create_model(
     **_llm_fields(SimilarTo, stats=list[LLMSimilarStat], count=Optional[int]))
 _THRESHOLD = {"player_threshold": Optional[LLMPlayerThreshold],
               "similar_to": Optional[LLMSimilarTo],
-              "competition": Optional[Literal["euroleague", "eurocup", "greek_league"]]}
+              "competition": Optional[Literal["euroleague", "eurocup", "greek_league", "nba"]]}
 LLMCompareSide = create_model(
     "LLMCompareSide", __config__=ConfigDict(extra="forbid"), **_llm_fields(CompareSide, **_THRESHOLD)
 )
@@ -94,8 +95,9 @@ class LLMRanking(BaseModel):
     ))
     other_team: Optional[str] = Field(description="matchup only: the second team.")
     player: Optional[str] = Field(description="player_profile only: the player.")
-    competition: Optional[Literal["euroleague", "eurocup", "greek_league"]] = Field(
-        description="null = euroleague; 'eurocup' for the EuroCup; 'greek_league' for the Greek league (GBL).")
+    competition: Optional[Literal["euroleague", "eurocup", "greek_league", "nba"]] = Field(
+        description="null = euroleague; 'eurocup' for the EuroCup; 'greek_league' for the Greek league (GBL); "
+                    "'nba' for the NBA.")
     season: Optional[str]
     phase: Optional[Phase]
     venue: Optional[Venue]
@@ -207,7 +209,9 @@ class ParseResult:
 
 def loaded_seasons(competition_id="E"):
     """Season names with games in one competition, oldest first, e.g. ['2024-25', '2025-26']."""
-    with get_connection() as conn:
+    if competition_id == LEAGUE_PAGES[NBA] and not has_nba():
+        return []
+    with get_connection(NBA if competition_id == LEAGUE_PAGES[NBA] else None) as conn:
         rows = conn.execute(
             """SELECT DISTINCT s.name FROM seasons s JOIN games g ON g.season_id = s.id
                JOIN competitions c ON c.id = s.competition_id WHERE c.source_competition_id = ?
@@ -216,8 +220,23 @@ def loaded_seasons(competition_id="E"):
     return [name for (name,) in rows]
 
 
-def build_instructions(today=None, seasons=None, greek_seasons=None, eurocup_seasons=None):
+def nba_rules(seasons):
+    """The prompt's lines about the NBA, or "" where it isn't loaded (the public site)."""
+    if not seasons:
+        return ""
+    return f"""
+- The NBA is loaded too, seasons {", ".join(seasons)}: competition (or ranking.competition) "nba" only when the question itself says NBA. A question about an NBA player or team that names no league (LeBron James, the Lakers) is answerable too: leave competition out, and code finds his league. Never set it from what you remember of a player: many in Europe played in the NBA before. Every rule here applies to the NBA, with these differences:
+  - Its numbers are the regular season's unless the question names the playoffs or play-in ("in the playoffs" -> phase "playoffs"). Leave phase null for a plain question. "the Finals"/"conference finals" alone can't be picked out: not answerable.
+  - "back-to-back" -> max_rest_hours 30 (an NBA team often plays the next day).
+  - "efficiency" -> pir (code uses the NBA's own efficiency).
+  - It has no play-by-play, coaches or referees: no clutch, on-floor, lineups, player's quarter points (a team's work), net rating of a player, coach or referee questions, and no fouls drawn, blocks against, second chance points or points off turnovers: those are not answerable for the NBA. A player has no paint or fast break points there (teams do).
+  - "career"/"all-time" for the NBA only covers the seasons listed here, so answer it with seasons left null. Earlier seasons are not answerable."""
+
+
+def build_instructions(today=None, seasons=None, greek_seasons=None, eurocup_seasons=None, nba_seasons=None):
     today = today or date.today()
+    nba_seasons = nba_seasons if nba_seasons is not None else loaded_seasons(LEAGUE_PAGES[NBA])
+    other = "another competition (Basketball" if nba_seasons else "another competition (NBA, Basketball"
     seasons = seasons if seasons is not None else loaded_seasons()
     greek_seasons = greek_seasons if greek_seasons is not None else loaded_seasons("GBL")
     eurocup_seasons = eurocup_seasons if eurocup_seasons is not None else loaded_seasons("U")
@@ -228,7 +247,7 @@ def build_instructions(today=None, seasons=None, greek_seasons=None, eurocup_sea
 Data: three leagues. EuroLeague seasons: {", ".join(seasons) or "none"}. EuroCup seasons: {", ".join(eurocup_seasons) or "none"}. Greek league (Stoiximan GBL) seasons: {", ".join(greek_seasons) or "none"}. Today is {today.isoformat()}, so "{current}" is the current season, still in progress.
 A spec has exactly one subject: one player OR one team.
 - competition: "eurocup" when the question names the EuroCup ("EuroCup", "Eurocup", "7DAYS EuroCup"). "greek_league" when the question names the Greek league ("Greek league", "GBL", "Stoiximan GBL", "Basket League", "in Greece", "domestically" for a Greek club); "euroleague" when it names the Euroleague; otherwise null (no league named: the code then uses the league the player or team plays in). E.g. "Bartley points in the Greek league this season" -> player "Bartley", competition "greek_league", season "{current}". The same goes in ranking.competition (null there means euroleague). A compare side may set competition ("in the Euroleague vs the Greek league").
-- The Greek league has no player plus_minus (a team's plus_minus is its point margin, which works everywhere) and no shot-list stats (paint_points, fastbreak_points, second_chance_points, points_off_turnovers, paint_fg_pct, pts_from_paint_pct): asking for those in the Greek league is not answerable.
+- The Greek league has no player plus_minus (a team's plus_minus is its point margin, which works everywhere) and no shot-list stats (paint_points, fastbreak_points, second_chance_points, points_off_turnovers, paint_fg_pct, pts_from_paint_pct): asking for those in the Greek league is not answerable.{nba_rules(nba_seasons)}
 
 How to fill the spec:
 - Copy player and team names as the user wrote them (code resolves nicknames, surnames, accents and typos). Do not expand or correct them.
@@ -273,7 +292,7 @@ Stats for rankings also include advanced ones: possessions, pace, off_rating, de
 Close games ("decided by 5 or less", "+-5") -> max_margin 5; "in wins"/"in losses" -> result "won"/"lost". The season rules above apply to ranking.season too.
 
 Set answerable false, fill reason with one short sentence, and leave the other fields empty/null/false when the question:
-- is about another competition (NBA, Basketball Champions League, Greek Cup, ACB, national teams, ...) or a EuroCup season that isn't loaded;
+- is about {other} Champions League, Greek Cup, ACB, national teams, ...) or a EuroCup season that isn't loaded;
 - needs data we do not have (shot locations, salaries, height, dunks, injuries, transfers, coaching staff besides the head coach, attendance, ...);
 - compares two or more named players, or asks which of a few named players or teams is better ("Hifi or Theis", "who is better") — rankings over the whole league are fine, see ranking;
 - asks for a prediction or opinion, or is not a basketball stats question at all. For a prediction the reason is: "The app doesn't make predictions; ask for the stats behind one, like both teams' records, their last 5 games or head-to-head (POST /agent can gather them in one question).";
