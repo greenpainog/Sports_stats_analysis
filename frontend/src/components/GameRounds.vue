@@ -2,7 +2,7 @@
      time, with a team filter. `latest` puts the last round first. -->
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { gameRounds, gameTeams } from '../lib/league.js'
+import { byDay, gameRounds, gameTeams } from '../lib/league.js'
 import GameCard from './GameCard.vue'
 
 const props = defineProps({
@@ -47,7 +47,7 @@ watch(() => props.games, () => {
       </div>
     </section>
     <button v-if="left > 0" type="button" class="more" @click="shown += ROUNDS">
-      Show {{ latest ? 'earlier' : 'later' }} rounds ({{ left }} more)
+      Show {{ latest ? 'earlier' : 'later' }} {{ byDay(games) ? 'days' : 'rounds' }} ({{ left }} more)
     </button>
   </div>
 </template>

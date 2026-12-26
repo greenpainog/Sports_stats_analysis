@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import database.db as db
+from analysis.nba import TEAMS
 from database.repositories import _find_or_create_named_row, save_game_bundle
 from database.schema import create_tables
 from ingestion.daily_update import current_season
@@ -37,7 +38,6 @@ log = logging.getLogger(__name__)
 SOURCE = "sportsdataverse"
 COMPETITION = {"name": "NBA", "country": "USA", "gender": "men", "source_competition_id": "NBA"}
 MAIN_DATABASE = db.PROJECT_ROOT / "data" / "sports_analytics.db"
-NBA_DATABASE = db.PROJECT_ROOT / "data" / "nba.db"
 RAW_DIR = db.PROJECT_ROOT / "data" / "raw" / "nba"
 RELEASES = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
 FILES = {  # kind -> (release, file name)
@@ -54,17 +54,7 @@ OVERTIME_MINUTES = 25
 PHASES = {"2": "regular_season", "3": "playoffs", "5": "play_in"}
 CUP_FINAL = "cup_final"
 
-# The source's team id -> (conference, division). Also the list of real teams: All-Star sides aren't in it.
-TEAMS = {
-    "1": ("East", "Southeast"), "2": ("East", "Atlantic"), "3": ("West", "Southwest"), "4": ("East", "Central"),
-    "5": ("East", "Central"), "6": ("West", "Southwest"), "7": ("West", "Northwest"), "8": ("East", "Central"),
-    "9": ("West", "Pacific"), "10": ("West", "Southwest"), "11": ("East", "Central"), "12": ("West", "Pacific"),
-    "13": ("West", "Pacific"), "14": ("East", "Southeast"), "15": ("East", "Central"), "16": ("West", "Northwest"),
-    "17": ("East", "Atlantic"), "18": ("East", "Atlantic"), "19": ("East", "Southeast"), "20": ("East", "Atlantic"),
-    "21": ("West", "Pacific"), "22": ("West", "Northwest"), "23": ("West", "Pacific"), "24": ("West", "Southwest"),
-    "25": ("West", "Northwest"), "26": ("West", "Northwest"), "27": ("East", "Southeast"), "28": ("East", "Atlantic"),
-    "29": ("West", "Southwest"), "30": ("East", "Southeast"),
-}
+# TEAMS (analysis/nba.py) is also the list of real teams: All-Star sides aren't in it.
 
 # Our stat name -> the files' column. Two-pointers and efficiency are worked out from these.
 SHARED = {
@@ -240,8 +230,15 @@ def save_fixtures(conn, games, season):
     return len(rows)
 
 
+def save_logos(conn, games):
+    """Every team's logo address (shown on the owner's PC only, like the other leagues')."""
+    logos = {game[f"{side}_id"]: game[f"{side}_logo"] for game in games for side in ("home", "away")}
+    conn.executemany("UPDATE teams SET logo_url = ? WHERE source = ? AND source_team_id = ?",
+                     [(logo, SOURCE, team_id) for team_id, logo in logos.items() if logo])
+
+
 def save_bios(conn, path):
-    """Position, shirt, size and birth of the players we have. Returns how many were filled."""
+    """Position, shirt, size, photo address and birth of the players we have. Returns how many were filled."""
     filled = 0
     for row in read_rows(path):
         inches, pounds, jersey = number(row["height"]), number(row["weight"]), number(row["jersey"])
@@ -252,6 +249,7 @@ def save_bios(conn, path):
             "weight_kg": round(pounds * 0.45359237) if pounds else None,
             "birth_date": row["date_of_birth"][:10] or None,
             "birth_country": row["birth_country"] or None,
+            "photo_url": row["headshot_href"] or None,
         }
         bio = {column: value for column, value in bio.items() if value is not None}
         if bio:
@@ -288,23 +286,33 @@ def load_season(conn, year, current=False, download=True, reload=False, now=None
         saved += 1
     conn.commit()
     fixtures = save_fixtures(conn, schedule, season)
-    conn.commit()
+    save_logos(conn, schedule)
     save_bios(conn, paths["bios"])
     return saved, fixtures, notes
 
 
 def use_database(path):
-    """Point this process at the NBA's own database, creating it if needed. Never the main one."""
+    """Point this process at the NBA's own database, creating it if needed. Never the main one.
+
+    A new file numbers its games, teams and players from db.NBA_FIRST_ID, so they never clash with the main
+    database's."""
     if Path(path).resolve() == MAIN_DATABASE.resolve():
         raise ValueError("The NBA can't go into the main database: the daily job puts that one online.")
     db.DATABASE_FILE = str(path)
     create_tables()
+    conn = db.get_connection()
+    with conn:
+        for table in ("games", "teams", "players"):
+            if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is None:
+                conn.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
+                conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, db.NBA_FIRST_ID - 1))
+    conn.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Load the NBA into a database of its own.")
     parser.add_argument("--seasons", nargs="+", help="e.g. 2026-27 (default: this season and the two before)")
-    parser.add_argument("--database", default=str(NBA_DATABASE))
+    parser.add_argument("--database", default=db.NBA_DATABASE_FILE)
     parser.add_argument("--reload", action="store_true", help="save games that are already loaded again")
     parser.add_argument("--no-download", action="store_true", help="use the saved files only")
     args = parser.parse_args()

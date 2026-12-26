@@ -1,8 +1,8 @@
-// How a game's two teams are written. European leagues (all of ours for now) put the home
+// How a game's two teams are written. European leagues put the home
 // team first: "Maccabi – Zalgiris", "Maccabi 85-80 Zalgiris", and a team's own game is
 // "vs X" at home, "at X" away. US leagues write the away team first with "@"
-// ("Celtics @ Knicks"); add them to AWAY_FIRST when the NBA or NFL comes in.
-export const AWAY_FIRST = new Set([])
+// ("Celtics @ Knicks"): the ones in AWAY_FIRST.
+export const AWAY_FIRST = new Set(['nba'])
 
 /** The two sides in the order they are shown: ['home', 'away'] in Europe. */
 export function sideOrder(competition) {

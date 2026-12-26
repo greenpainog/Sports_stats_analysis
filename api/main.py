@@ -66,6 +66,7 @@ from api.models import (
     BoxTeam,
     ErrorResponse,
     GamesResponse,
+    LeaguePage,
     LineupSpec,
     LineupsResponse,
     MatchupResponse,
@@ -169,6 +170,7 @@ from agent.conversations import conversation_store
 from api import accounts
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
+import database.db as db
 from database.db import get_connection
 from database.remote import download_backtests, download_database
 from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
@@ -366,7 +368,8 @@ def _session_response(request, store, user=None):
     account = AccountInfo(**accounts.public_user(user)) if user else None
     signed_in = (not expected or _signed_in(request, None, expected)
                  or bool(user and user["role"] == accounts.ADMIN))
-    return SessionResponse(public=bool(expected), signed_in=signed_in, accounts=store is not None, account=account)
+    return SessionResponse(public=bool(expected), signed_in=signed_in, accounts=store is not None, account=account,
+                           nba=db.has_nba())
 
 
 @app.get("/session", response_model=SessionResponse)
@@ -586,8 +589,7 @@ def lineups(spec: LineupSpec, all_seasons: bool = ALL_SEASONS):
 def games(
     start: str | None = Query(None, description="From this moment (ISO 8601, e.g. 2026-12-01T00:00:00Z)."),
     end: str | None = Query(None, description="Up to this moment, not included. At most 62 days after start."),
-    competition: Literal["euroleague", "eurocup", "greek_league"] | None = Query(
-        None, description="One league; leave out for all three."),
+    competition: LeaguePage | None = Query(None, description="One league; leave out for all of them."),
     season: str | None = Query(None, pattern=r"^(\d{4}-\d{2}|latest)$",
                                description="Instead of start and end: a league's whole season, e.g. 2011-12, or "
                                            "'latest'."),
@@ -614,7 +616,7 @@ def games(
 
 
 @app.get("/seasons", response_model=SeasonsResponse)
-def seasons(competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league.")):
+def seasons(competition: LeaguePage = Query(description="Which league.")):
     """A league's seasons, newest first."""
     names, latest = season_names(competition)
     return SeasonsResponse(competition=competition, seasons=names, latest=latest)
@@ -656,13 +658,14 @@ def boxscore(game_id: int):
     responses={404: {"model": ErrorResponse, "description": "No games loaded for the league"}},
 )
 def performances(
-    competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league."),
+    competition: LeaguePage = Query(description="Which league."),
     limit: int = Query(5, ge=1, le=MAX_LIMIT, description="Players per list."),
     scope: Literal["round", "season"] = Query("round", description="The latest round, or a whole season."),
     season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
                                description="With scope=season: e.g. 2011-12; the newest if left out."),
 ):
-    """The latest round's (or a season's) best single-game lines: points, PIR, rebounds and assists.
+    """The latest round's (or a season's) best single-game lines: points, PIR (NBA: efficiency), rebounds
+    and assists.
 
     The latest round is the round of the league's newest loaded game, so while a
     round is being played it is that round, partly played (games_played of
@@ -694,14 +697,14 @@ def performances(
     responses={404: {"model": ErrorResponse, "description": "No regular-season results for that season"}},
 )
 def standings(
-    competition: Literal["euroleague", "eurocup", "greek_league"] = Query(description="Which league."),
+    competition: LeaguePage = Query(description="Which league."),
     season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$", description="e.g. 2025-26; this season if left out."),
 ):
-    """The regular-season table: one per group in the EuroCup.
+    """The regular-season table: one per group in the EuroCup, one per conference in the NBA.
 
     Ranked by wins (Greek league: league points), then the official-style tiebreakers:
     head-to-head once the tied teams have met home and away, then point difference
-    and points scored, without overtime points.
+    and points scored, without overtime points. The NBA goes by win percentage and its own tiebreakers.
     """
     found = league_standings(competition, season)
     if found is None:
@@ -716,6 +719,7 @@ def _standing_row(row, images):
     return StandingRow(
         rank=row.rank, team=Named(id=row.team_id, name=row.team, image=images.team(row.team_id)),
         played=row.played, wins=row.wins, losses=row.losses, win_pct=row.win_pct, league_points=row.league_points,
+        games_behind=row.games_behind, conference_wins=row.conference_wins, conference_losses=row.conference_losses,
         points_for=row.points_for, points_against=row.points_against, point_diff=row.point_diff,
         home_wins=row.home_wins, home_losses=row.home_losses, away_wins=row.away_wins,
         away_losses=row.away_losses, last_games=row.last_games, streak=row.streak)

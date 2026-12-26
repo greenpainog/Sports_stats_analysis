@@ -21,6 +21,7 @@ const LABELS = {
   fouls_committed: ['PF', 'fouls'],
   fouls_received: ['FD', 'fouls drawn'],
   pir: ['PIR', 'PIR'],
+  efficiency: ['EFF', 'efficiency'],
   plus_minus: ['+/-', 'plus-minus'],
   paint_points: ['PITP', 'points in the paint'],
   paint_fg_made: ['PFGM', 'paint field goals made'],
@@ -137,6 +138,10 @@ export const LEAGUES = [
   { id: 'euroleague', name: 'Euroleague', short: 'EL' },
   { id: 'eurocup', name: 'EuroCup', short: 'EC' },
   { id: 'greek_league', name: 'Greek League', short: 'GBL' },
+  { id: 'nba', name: 'NBA', short: 'NBA' }, // only where it is loaded: use shownLeagues (lib/session.js) for menus
 ]
+
+/** False while a league's games, teams and players have no page yet: their names are then plain text. */
+export const hasPages = (competition) => competition !== 'nba'
 
 export const leagueName = (id) => LEAGUES.find((l) => l.id === id)?.name ?? id

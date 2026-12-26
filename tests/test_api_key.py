@@ -54,7 +54,7 @@ def test_signing_in_sets_a_cookie_that_works_like_the_key(monkeypatch, client):
     monkeypatch.setenv(API_KEY_SETTING, "right-key")
     browser = TestClient(app)
     assert browser.get("/api/session").json() == {"public": True, "signed_in": False, "accounts": True,
-                                                  "account": None}
+                                                  "account": None, "nba": False}
     assert browser.post("/api/session", json={"key": "wrong"}).status_code == 401
     answer = browser.post("/api/session", json={"key": "right-key"})
     assert answer.json()["signed_in"] is True and answer.json()["public"] is True
@@ -70,7 +70,7 @@ def test_signing_in_sets_a_cookie_that_works_like_the_key(monkeypatch, client):
 
 def test_session_on_a_pc_without_a_key(client, monkeypatch):
     monkeypatch.delenv(API_KEY_SETTING, raising=False)
-    assert client.get("/session").json() == {"public": False, "signed_in": True, "accounts": True, "account": None}
+    assert client.get("/session").json() == {"public": False, "signed_in": True, "accounts": True, "account": None, "nba": False}
 
 
 def test_the_web_app_files_and_pages(tmp_path):

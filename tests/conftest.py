@@ -2,6 +2,7 @@
 import pytest
 
 import api.main
+import database.db as db
 from api.accounts import SqliteAccounts
 
 
@@ -11,3 +12,9 @@ def accounts_in_memory():
     api.main._account_store = SqliteAccounts(":memory:")
     yield
     api.main._account_store = None
+
+
+@pytest.fixture(autouse=True)
+def no_nba(monkeypatch, tmp_path_factory):
+    """The tests never read this PC's NBA database: without one of their own, the NBA isn't loaded."""
+    monkeypatch.setattr(db, "NBA_DATABASE_FILE", str(tmp_path_factory.getbasetemp() / "no-nba.db"))

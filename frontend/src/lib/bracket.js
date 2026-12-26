@@ -6,6 +6,7 @@ const KNOCKOUT = ['play_in', 'playoffs', 'final_four']
 const WAIT_DAYS = 7 // the newest season's bracket waits this long after its last game (more may follow)
 
 const NAMES = ['Final', 'Semifinals', 'Quarterfinals']
+const NBA_NAMES = ['NBA Finals', 'Conference finals', 'Conference semifinals', 'First round']
 
 /** The knockout games as series between two teams, in the order they started. */
 function seriesOf(games) {
@@ -13,7 +14,7 @@ function seriesOf(games) {
   for (const g of games) {
     const key = `${g.phase === 'play_in' ? 'play-in' : 'series'}-${[g.home.id, g.away.id].sort((a, b) => a - b).join('-')}`
     if (!found.has(key)) {
-      found.set(key, { key, playIn: g.phase === 'play_in', start: g.start_time, teams: [g.home, g.away], games: [] })
+      found.set(key, { key, playIn: g.phase === 'play_in', start: g.start_time, competition: g.competition, teams: [g.home, g.away], games: [] })
     }
     found.get(key).games.push(g)
   }
@@ -80,7 +81,7 @@ export function bracket(games, now = new Date()) {
   const main = all.filter((s) => !s.playIn && s !== thirdPlace)
   if (size(final) !== main.length || main.length < 3) return null
   const rounds = Array.from({ length: depth(final) }, (_, at) => (
-    NAMES[at] ?? (count(final, at) === 2 ** at ? `Round of ${2 ** (at + 1)}` : 'First round'))).reverse()
+    (knockout[0].competition === 'nba' ? NBA_NAMES : NAMES)[at] ?? (count(final, at) === 2 ** at ? `Round of ${2 ** (at + 1)}` : 'First round'))).reverse()
   return { champion: final.teams[final.winner], rounds, final, thirdPlace, playIn: all.filter((s) => s.playIn) }
 }
 

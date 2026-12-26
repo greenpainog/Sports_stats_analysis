@@ -21,6 +21,7 @@ means the 5 most recent games against Real.
 import inspect
 from dataclasses import dataclass, field, replace
 
+import database.db as db
 from analysis import pbp_query
 from analysis.pbp_query import CLUTCH_DESCRIPTION, EVENT_PERCENTAGES
 from database.aliases import resolve_player, resolve_staff, resolve_team
@@ -97,6 +98,8 @@ VENUES = ("home", "away", "neutral")
 # Competition name in a spec -> competitions.source_competition_id.
 COMPETITIONS = {"euroleague": "E", "eurocup": "U", "greek_league": "GBL"}
 LEAGUE_NAMES = {"euroleague": "Euroleague", "eurocup": "EuroCup", "greek_league": "Greek league"}
+# The leagues with a page of their own: the ones above, which questions and projections know, and the NBA.
+LEAGUE_PAGES = {**COMPETITIONS, db.NBA: "NBA"}
 # competition="all": every loaded league together (a question that names no
 # league, about a player or club that plays in more than one).
 ALL_LEAGUES = "all"
@@ -128,8 +131,6 @@ def stored_stats(conn, competition, entity_type=None):
     Read from the league's newest three seasons: a stat kept in an older one is
     still kept today, and reading every season would take seconds.
     For all leagues: the stats stored in at least one of them."""
-    import database.db as db
-
     if competition == ALL_LEAGUES:
         return set().union(*(stored_stats(conn, name, entity_type) for name in COMPETITIONS))
     games = conn.execute("SELECT COUNT(*), MAX(id) FROM games").fetchone()

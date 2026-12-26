@@ -23,6 +23,8 @@ StatName = Literal[COUNTING_STATS + QUARTER_STATS + tuple(PERCENTAGE_STATS) + RE
 CountingStatName = Literal[COUNTING_STATS]
 Venue = Literal["home", "away", "neutral"]
 Competition = Literal["euroleague", "eurocup", "greek_league"]
+# The leagues with a page (games, standings, best games); questions and projections know only the ones above.
+LeaguePage = Literal["euroleague", "eurocup", "greek_league", "nba"]
 # A stat question may also cover every league at once ("all"): what a question
 # that names no league gets for a player or club in more than one league.
 QueryCompetition = Literal["euroleague", "eurocup", "greek_league", "all"]
@@ -414,6 +416,7 @@ class SessionResponse(BaseModel):
     signed_in: bool = Field(description="This browser may search (always true on a PC without a key).")
     accounts: bool = Field(False, description="Signing up and in with an email is switched on.")
     account: Optional[AccountInfo] = Field(None, description="The account this browser is signed in to.")
+    nba: bool = Field(False, description="The NBA is loaded here (on the owner's PC only for now).")
 
 
 class SignInRequest(BaseModel):
@@ -738,7 +741,7 @@ class ScheduleTeam(BaseModel):
 
 
 class ScheduleGame(BaseModel):
-    competition: Competition
+    competition: LeaguePage
     source_game_id: str = Field(description="The league's own game id.")
     game_id: Optional[int] = Field(description="The game's id once it is loaded (played), else null.")
     start_time: str = Field(description="Tip-off, ISO 8601 UTC.")
@@ -757,7 +760,7 @@ class ScheduleGame(BaseModel):
 
 
 class SeasonsResponse(BaseModel):
-    competition: Competition
+    competition: LeaguePage
     seasons: list[str] = Field(description="Every season with games or a schedule, newest first.")
     latest: Optional[str] = Field(description="The newest season with a played game: what the league's page opens.")
 
@@ -766,7 +769,7 @@ class GamesResponse(BaseModel):
     start: Optional[str] = Field(description="The range asked for; null for a whole season.")
     end: Optional[str]
     season: Optional[str] = Field(description="The season asked for; null for a range.")
-    competition: Optional[Competition]
+    competition: Optional[LeaguePage]
     games: list[ScheduleGame]
 
 
@@ -788,11 +791,11 @@ class PerformanceLine(BaseModel):
     team_score: Optional[int]
     opponent_score: Optional[int]
     stats: dict[str, Optional[float]] = Field(description=(
-        "points, pir, total_rebounds, assists and minutes (decimal minutes) in this game."))
+        "points, pir (NBA: efficiency), total_rebounds, assists and minutes (decimal minutes) in this game."))
 
 
 class PerformancesResponse(BaseModel):
-    competition: Competition
+    competition: LeaguePage
     season: str
     phase: Optional[str] = Field(description="Null for a whole season.")
     round_number: Optional[int] = Field(description="Null for games without a round number (Greek playoffs): "
@@ -803,7 +806,7 @@ class PerformancesResponse(BaseModel):
     first_game: str = Field(description="Start of the round's first played game, ISO 8601 UTC.")
     last_game: str = Field(description="Start of the round's latest played game, ISO 8601 UTC.")
     leaders: dict[str, list[PerformanceLine]] = Field(description=(
-        "points, pir, total_rebounds and assists: the round's best single games, best first."))
+        "points, pir (NBA: efficiency), total_rebounds and assists: the round's best single games, best first."))
 
 
 class StandingRow(BaseModel):
@@ -814,6 +817,9 @@ class StandingRow(BaseModel):
     losses: int
     win_pct: float
     league_points: Optional[int] = Field(description="Greek league only: 2 per win, 1 per loss (its ranking).")
+    games_behind: Optional[float] = Field(None, description="NBA only: games behind the conference's first.")
+    conference_wins: Optional[int] = Field(None, description="NBA only: record against its own conference.")
+    conference_losses: Optional[int] = None
     points_for: int = Field(description="Regulation points: overtime is left out, as in the official tables "
                                         "(Greek games keep their full scores).")
     points_against: int
@@ -827,12 +833,12 @@ class StandingRow(BaseModel):
 
 
 class StandingGroup(BaseModel):
-    name: Optional[str] = Field(description="'A', 'B', ... for EuroCup groups; null for a single table.")
+    name: Optional[str] = Field(description="'A', 'B', ... for EuroCup groups, 'East' and 'West' for the NBA; null for a single table.")
     teams: list[StandingRow]
 
 
 class StandingsResponse(BaseModel):
-    competition: Competition
+    competition: LeaguePage
     season: str
     games: int = Field(description="Regular-season games counted.")
     groups: list[StandingGroup]

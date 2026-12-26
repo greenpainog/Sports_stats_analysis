@@ -226,7 +226,7 @@ def test_competition_filter_and_offsets(league):
     ("yesterday", "2024-10-09T00:00:00Z", None, "ISO date-time"),
     ("2024-10-09T00:00:00Z", "2024-10-01T00:00:00Z", None, "after start"),
     ("2024-10-01T00:00:00Z", "2025-01-01T00:00:00Z", None, "at most 62 days"),
-    ("2024-10-01T00:00:00Z", "2024-10-09T00:00:00Z", "nba", "competition must be"),
+    ("2024-10-01T00:00:00Z", "2024-10-09T00:00:00Z", "nfl", "competition must be"),
 ])
 def test_bad_ranges_are_refused(league, start, end, competition, message):
     with pytest.raises(QueryError, match=message):
@@ -273,14 +273,14 @@ def test_the_season_opened_first_is_the_newest_with_a_played_game(league):
     assert season_names("euroleague") == (["2026-27", "2025-26", "2024-25"], "2025-26")
     assert season_games("euroleague")[0] == "2025-26"
     with pytest.raises(QueryError, match="competition must be"):
-        season_names("nba")
+        season_names("nfl")
 
 
 def test_season_endpoints(league):
     client = TestClient(app)
     assert client.get("/seasons", params={"competition": "euroleague"}).json() == \
         {"competition": "euroleague", "seasons": ["2025-26", "2024-25"], "latest": "2025-26"}
-    assert client.get("/seasons", params={"competition": "nba"}).status_code == 422
+    assert client.get("/seasons", params={"competition": "nfl"}).status_code == 422
     latest = client.get("/games", params={"competition": "euroleague", "season": "latest"}).json()
     named = client.get("/games", params={"competition": "euroleague", "season": "2025-26"}).json()
     assert latest == named and (latest["season"], latest["start"]) == ("2025-26", None) and latest["games"]
@@ -308,7 +308,7 @@ def test_games_endpoint_errors(league):
     bad = client.get("/games", params={"start": "2024-10-09T00:00:00Z", "end": "2024-10-01T00:00:00Z"})
     assert bad.status_code == 400 and "after start" in bad.json()["detail"]
     assert client.get("/games", params={"start": "2024-10-01T00:00:00Z", "end": "2024-10-09T00:00:00Z",
-                                        "competition": "nba"}).status_code == 422
+                                        "competition": "nfl"}).status_code == 422
     assert client.get("/games", params={"start": "2024-10-01T00:00:00Z"}).status_code == 400  # no end
 
 

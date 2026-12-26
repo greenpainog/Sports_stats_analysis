@@ -234,7 +234,7 @@ def ask_shooter(browser, tokens=1200):
 def test_signing_up_gives_the_free_weekly_plan(public_site):
     browser = TestClient(app)
     assert browser.get("/api/session").json() == {"public": True, "signed_in": False, "accounts": True,
-                                                  "account": None}
+                                                  "account": None, "nba": False}
     answer = browser.post("/api/account/sign-up", json={"email": "Fan@example.com", "password": PASSWORD})
     assert answer.status_code == 200
     account = answer.json()["account"]

@@ -128,7 +128,7 @@ def test_games_without_round_numbers_use_the_last_seven_days(league):
 def test_a_league_without_games(league):
     assert round_leaders("eurocup") is None
     with pytest.raises(QueryError, match="competition must be"):
-        round_leaders("nba")
+        round_leaders("nfl")
 
 
 def test_a_whole_season(league):
@@ -155,7 +155,7 @@ def test_an_older_season_and_one_without_games(league):
     assert season_leaders("euroleague").season == "2024-25"
     assert season_leaders("euroleague", "1999-00") is None and season_leaders("eurocup") is None
     with pytest.raises(QueryError, match="competition must be"):
-        season_leaders("nba")
+        season_leaders("nfl")
 
 
 def test_the_endpoint_for_a_season(league):
@@ -180,6 +180,6 @@ def test_performances_endpoint(league):
 
     missing = client.get("/performances", params={"competition": "eurocup"})
     assert missing.status_code == 404 and "No eurocup games" in missing.json()["detail"]
-    assert client.get("/performances", params={"competition": "nba"}).status_code == 422
+    assert client.get("/performances", params={"competition": "nfl"}).status_code == 422
     assert client.get("/performances", params={"competition": "euroleague", "limit": 0}).status_code == 422
     assert client.get("/performances").status_code == 422

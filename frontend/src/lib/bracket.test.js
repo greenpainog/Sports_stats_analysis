@@ -36,6 +36,11 @@ describe('playoff bracket', () => {
     expect([names(b.thirdPlace), b.thirdPlace.winner]).toEqual([[5, 3], 1])
   })
 
+  it('uses the NBA\'s names for its rounds', () => {
+    expect(bracket(EIGHT.map((g) => ({ ...g, competition: 'nba' }))).rounds).toEqual(
+      ['Conference semifinals', 'Conference finals', 'NBA Finals'])
+  })
+
   it('gives scores from the first team\'s side whoever played at home', () => {
     const [first, second] = bracket(EIGHT).final.games
     expect([first.score, second.score]).toEqual([[80, 70], [70, 80]])

@@ -136,7 +136,7 @@ def test_this_season_by_default_or_a_chosen_one(load):
     assert standings("euroleague", "2023-24") is None
     assert standings("eurocup") is None
     with pytest.raises(QueryError, match="competition must be"):
-        standings("nba")
+        standings("nfl")
 
 
 def test_standings_endpoint(load):
@@ -152,7 +152,7 @@ def test_standings_endpoint(load):
     missing = client.get("/standings", params={"competition": "euroleague", "season": "2023-24"})
     assert missing.status_code == 404 and "for 2023-24" in missing.json()["detail"]
     assert client.get("/standings", params={"competition": "euroleague", "season": "2024"}).status_code == 422
-    assert client.get("/standings", params={"competition": "nba"}).status_code == 422
+    assert client.get("/standings", params={"competition": "nfl"}).status_code == 422
 
 
 # --- EuroCup groups from the season's game list ------------------------------------------

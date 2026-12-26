@@ -602,7 +602,14 @@ back.
   the NBA) apply separately to the data, so the NBA stays on this PC until that is decided.
   - It goes into **a database of its own, `data/nba.db`**, with the same tables: the daily job puts the main
     database online, and NBA players mustn't appear in European rankings or name searches. The loader refuses
-    the main file. Nothing reads `nba.db` yet, and no scheduled job loads it.
+    the main file. No scheduled job loads it.
+  - The league page and the calendar read it: `GET /games`, `/seasons`, `/standings` and `/performances` take
+    `competition=nba` (`LEAGUE_PAGES` in `analysis/stat_query.py`; `get_connection("nba")` opens the file, at
+    `NBA_DB_PATH` if set). Its games, teams and players are numbered from 1,000,000 (`db.NBA_FIRST_ID`), so an id
+    tells which file it is in. Without the file, as on the public site, `/session` says `nba: false` and the menu
+    keeps "Soon". Questions, projections and the team, player and box score pages don't know the NBA yet.
+  - `analysis/nba.py` ranks each conference by win percentage and the NBA's tiebreakers. The order and conference
+    records of 2024-25 and 2025-26 equal the official tables for all 30 teams.
   - The default is this season and the two before. A run saves the new games, and again those of the last
     3 days, whose box scores may have been corrected; `--reload` saves all of them again.
   - Stats have our names. A team's minutes are 240 (+25 per overtime) and player minutes come rounded to whole
