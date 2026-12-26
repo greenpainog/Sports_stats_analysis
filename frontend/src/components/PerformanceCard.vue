@@ -1,7 +1,7 @@
-<!-- One stat's best single games of the round: e.g. the top 5 scorers, each with the game. -->
+<!-- One stat's best single games of the season: e.g. the top 5 scorers, each with the game. -->
 <script setup>
 import { computed } from 'vue'
-import { performanceLine } from '../lib/league.js'
+import { gameDay, performanceLine } from '../lib/league.js'
 import { formatNumber } from '../lib/stats.js'
 import PlayerPhoto from './PlayerPhoto.vue'
 import TeamBadge from './TeamBadge.vue'
@@ -10,6 +10,7 @@ const props = defineProps({
   title: { type: String, required: true },
   stat: { type: String, required: true },
   lines: { type: Array, required: true },
+  season: { type: String, default: null }, // an older season: the names open the player's page on it
 })
 
 const rows = computed(() => props.lines.map((line) => ({ line, ...performanceLine(line, props.stat) })))
@@ -26,9 +27,10 @@ const rows = computed(() => props.lines.map((line) => ({ line, ...performanceLin
         <div class="who">
           <span class="player">
             <TeamBadge :team="r.line.team" :size="18" pill :title="r.line.team.name" />
-            <RouterLink class="pname" :to="{ name: 'player', params: { id: r.line.player.id } }">{{ r.line.player.name }}</RouterLink>
+            <RouterLink class="pname" :to="{ name: 'player', params: { id: r.line.player.id }, query: { season: season ?? undefined } }">{{ r.line.player.name }}</RouterLink>
           </span>
           <span class="game muted" :title="`${r.line.team.name} ${r.matchup}, ${r.result}`">
+            <RouterLink class="day" title="Box score" :to="{ name: 'game', params: { id: r.line.game_id } }">{{ gameDay(r.line) }}</RouterLink> ·
             <span v-if="r.result" :class="r.result[0] === 'W' ? 'w' : 'l'">{{ r.result }}</span> {{ r.matchup }}
           </span>
           <span v-if="r.also" class="also muted">{{ r.also }}</span>

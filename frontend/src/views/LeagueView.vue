@@ -1,108 +1,170 @@
-<!-- One league's page: its latest results and next games, the latest round's best single
-     games, this season's standings, and example questions. The three parts load on their
-     own (GET /games, /performances, /standings), so a slow or failing one doesn't hold up
-     the others. -->
+<!-- One league's page. The green header has the season picker and the tabs:
+     Preview: the season's latest games (this season: the next ones too), its standings and its best
+     single games. Standings, Match history (every played game) and Schedule (games to come) are the
+     full lists. The season and tab live in the address (/league/euroleague?season=2011-12&tab=history).
+     The parts load on their own (GET /seasons, /games, /standings, /performances), so a slow or
+     failing one doesn't hold up the others. -->
 <script setup>
 import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ExampleList from '../components/ExampleList.vue'
+import GameRounds from '../components/GameRounds.vue'
 import GamesStrip from '../components/GamesStrip.vue'
 import PerformanceCard from '../components/PerformanceCard.vue'
 import StandingsTable from '../components/StandingsTable.vue'
-import { getGames, getPerformances, getStandings } from '../lib/api.js'
-import { addDays, dayKey, fromDayKey } from '../lib/dates.js'
+import { getPerformances, getSeasonGames, getSeasons, getStandings } from '../lib/api.js'
 import { EXAMPLES } from '../lib/examples.js'
-import { PERFORMANCE_STATS, roundHeading, STRIP_DAYS, stripGames } from '../lib/league.js'
+import { PERFORMANCE_STATS, stripGames } from '../lib/league.js'
 import { leagueName, LEAGUES } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
+const route = useRoute()
+const router = useRouter()
 const known = computed(() => LEAGUES.some((l) => l.id === props.id))
+
+const TABS = [
+  { id: 'preview', label: 'Preview' }, { id: 'standings', label: 'Standings' },
+  { id: 'history', label: 'Match history' }, { id: 'schedule', label: 'Schedule' },
+]
+const tab = computed(() => (TABS.some((t) => t.id === route.query.tab) ? route.query.tab : 'preview'))
+// The address's season; null means the league's newest.
+const asked = computed(() => (/^\d{4}-\d{2}$/.test(route.query.season ?? '') ? route.query.season : null))
 
 // Each part: { loading, error, data }.
 const part = () => ({ loading: true, error: null, data: null })
-const state = reactive({ games: part(), performances: part(), standings: part() })
+const state = reactive({ seasons: part(), games: part(), performances: part(), standings: part() })
 
-let controller = null
-function load(id) {
-  controller?.abort()
-  controller = new AbortController()
-  const { signal } = controller
-  Object.assign(state, { games: part(), performances: part(), standings: part() })
-  const settle = (name, key) => (result) => {
-    if (signal.aborted) return
-    state[name] = { loading: false, error: result.error ?? null, data: result[key] ?? null }
+const controllers = {}
+function start(group, requests) {
+  controllers[group]?.abort()
+  const { signal } = (controllers[group] = new AbortController())
+  for (const [name, key, request] of requests) {
+    state[name] = part()
+    request(signal).then((result) => {
+      if (!signal.aborted) state[name] = { loading: false, error: result.error ?? null, data: result[key] ?? null }
+    }, (err) => {
+      if (!signal.aborted) state[name] = { loading: false, error: String(err), data: null }
+    })
   }
-  const failed = (name) => (err) => {
-    if (!signal.aborted) state[name] = { loading: false, error: String(err), data: null }
-  }
-  const today = dayKey(new Date())
-  const start = fromDayKey(addDays(today, -STRIP_DAYS)).toISOString()
-  const end = fromDayKey(addDays(today, STRIP_DAYS + 1)).toISOString()
-  getGames(start, end, signal, id).then(settle('games', 'games'), failed('games'))
-  getPerformances(id, signal).then(settle('performances', 'performances'), failed('performances'))
-  getStandings(id, signal).then(settle('standings', 'standings'), failed('standings'))
 }
-watch(() => props.id, (id) => { if (known.value) load(id) }, { immediate: true })
-onBeforeUnmount(() => controller?.abort())
+watch(() => props.id, (id) => {
+  if (known.value) start('league', [['seasons', 'seasons', (signal) => getSeasons(id, signal)]])
+}, { immediate: true })
+watch([() => props.id, asked], ([id, season]) => {
+  if (!known.value) return
+  start('season', [
+    ['games', 'season', (signal) => getSeasonGames(id, season, signal)],
+    ['standings', 'standings', (signal) => getStandings(id, season, signal)],
+    ['performances', 'performances', (signal) => getPerformances(id, season, signal)],
+  ])
+}, { immediate: true })
+onBeforeUnmount(() => Object.values(controllers).forEach((c) => c.abort()))
 
-const strip = computed(() => stripGames(state.games.data ?? []))
-const stripEmpty = computed(() => strip.value.played.length + strip.value.coming.length === 0)
+const latest = computed(() => state.seasons.data?.latest ?? null)
+const season = computed(() => asked.value ?? latest.value ?? state.games.data?.name ?? null)
+const seasons = computed(() => {
+  const names = state.seasons.data?.names ?? []
+  return season.value && !names.includes(season.value) ? [season.value, ...names] : names
+})
+// An older season than the league's newest: links to teams and players keep it.
+const past = computed(() => (asked.value && latest.value && asked.value < latest.value ? asked.value : null))
+
+const games = computed(() => state.games.data?.games ?? [])
+const strip = computed(() => stripGames(games.value))
+const played = computed(() => games.value.filter((g) => g.status === 'final'))
+const coming = computed(() => games.value.filter((g) => g.status !== 'final'))
 const performances = computed(() => state.performances.data)
 const standings = computed(() => state.standings.data)
+
+function setQuery(change) {
+  router.replace({ query: { ...route.query, ...change } })
+}
+const tabLink = (id) => ({ query: { ...route.query, tab: id === 'preview' ? undefined : id } })
+const pickSeason = (event) => {
+  const value = event.target.value
+  setQuery({ season: value === latest.value ? undefined : value })
+}
 </script>
 
 <template>
   <div v-if="known" class="league">
     <header class="banner">
-      <h1>{{ leagueName(id) }}</h1>
-      <p v-if="standings" class="season">{{ standings.season }} season</p>
+      <div class="title">
+        <h1>{{ leagueName(id) }}</h1>
+        <select v-if="seasons.length" class="season" aria-label="Season" :value="season" @change="pickSeason">
+          <option v-for="s in seasons" :key="s" :value="s">{{ s }}</option>
+        </select>
+      </div>
+      <nav class="tabs" :aria-label="`${leagueName(id)} pages`">
+        <RouterLink v-for="t in TABS" :key="t.id" :to="tabLink(t.id)" replace class="tab"
+                    :class="{ active: tab === t.id }" :aria-current="tab === t.id ? 'page' : undefined"
+                    active-class="" exact-active-class="">{{ t.label }}</RouterLink>
+      </nav>
     </header>
 
-    <section class="block">
+    <section v-if="tab === 'preview'" class="block">
       <div class="head">
         <h2>Latest games</h2>
-        <RouterLink :to="{ name: 'scores', query: { league: id } }">All scores ›</RouterLink>
+        <RouterLink :to="tabLink('history')" replace>Match history ›</RouterLink>
       </div>
       <p v-if="state.games.loading" class="card note muted">Loading games…</p>
       <p v-else-if="state.games.error" class="card note error">{{ state.games.error }}</p>
-      <p v-else-if="stripEmpty" class="card note muted">
-        No games in the last or next {{ STRIP_DAYS }} days. The Scores page has the full calendar.
-      </p>
+      <p v-else-if="!games.length" class="card note muted">No games for this season.</p>
       <GamesStrip v-else :played="strip.played" :coming="strip.coming" />
     </section>
 
-    <section class="block">
-      <div class="head">
-        <h2>Top performances</h2>
-        <span v-if="performances" class="muted sub">{{ roundHeading(performances) }}</span>
-      </div>
-      <p v-if="state.performances.loading" class="card note muted">Loading performances…</p>
-      <p v-else-if="state.performances.error" class="card note error">{{ state.performances.error }}</p>
-      <p v-else-if="!performances" class="card note muted">No games loaded for this league yet.</p>
-      <div v-else class="perfs">
-        <PerformanceCard
-          v-for="s in PERFORMANCE_STATS" :key="s.key" :title="s.title" :stat="s.key"
-          :lines="performances.leaders[s.key] ?? []"
-        />
-      </div>
-    </section>
-
-    <section class="block">
+    <section v-if="tab === 'preview' || tab === 'standings'" class="block">
       <div class="head">
         <h2>Standings</h2>
         <span v-if="standings" class="muted sub">Regular season · {{ standings.games }} games played</span>
       </div>
       <p v-if="state.standings.loading" class="card note muted">Loading standings…</p>
       <p v-else-if="state.standings.error" class="card note error">{{ state.standings.error }}</p>
-      <p v-else-if="!standings" class="card note muted">No regular-season results yet this season.</p>
+      <p v-else-if="!standings" class="card note muted">No regular-season results for this season.</p>
       <div v-else class="tables">
         <StandingsTable
           v-for="g in standings.groups" :key="g.name ?? 'all'" :competition="id" :teams="g.teams"
-          :title="g.name ? `Group ${g.name}` : ''"
+          :title="g.name ? `Group ${g.name}` : ''" :season="past"
         />
       </div>
     </section>
 
-    <ExampleList :title="`Ask about the ${leagueName(id)}`" :questions="EXAMPLES[id]" />
+    <section v-if="tab === 'preview'" class="block">
+      <div class="head">
+        <h2>Top performances</h2>
+        <span v-if="performances" class="muted sub">
+          Best single games of {{ performances.season }} · {{ performances.games_played }} games played
+        </span>
+      </div>
+      <p v-if="state.performances.loading" class="card note muted">Loading performances…</p>
+      <p v-else-if="state.performances.error" class="card note error">{{ state.performances.error }}</p>
+      <p v-else-if="!performances" class="card note muted">No games for this season.</p>
+      <div v-else class="perfs">
+        <PerformanceCard
+          v-for="s in PERFORMANCE_STATS" :key="s.key" :title="s.title" :stat="s.key"
+          :lines="performances.leaders[s.key] ?? []" :season="past"
+        />
+      </div>
+    </section>
+
+    <section v-if="tab === 'history' || tab === 'schedule'" class="block">
+      <div class="head">
+        <h2>{{ tab === 'history' ? 'Match history' : 'Schedule' }}</h2>
+        <RouterLink v-if="!past" :to="{ name: 'scores', query: { league: id } }">Calendar ›</RouterLink>
+      </div>
+      <p v-if="state.games.loading" class="card note muted">Loading games…</p>
+      <p v-else-if="state.games.error" class="card note error">{{ state.games.error }}</p>
+      <GameRounds v-else-if="tab === 'history' && played.length" :key="`history-${id}`" :games="played" latest />
+      <GameRounds v-else-if="tab === 'schedule' && coming.length" :key="`schedule-${id}`" :games="coming" />
+      <p v-else-if="tab === 'history'" class="card note muted">No games played yet this season.</p>
+      <p v-else class="card note muted">
+        <template v-if="past">The {{ season }} season is over. </template>
+        <template v-else>No more games are scheduled for now. </template>
+        <RouterLink :to="tabLink('history')" replace>See its match history ›</RouterLink>
+      </p>
+    </section>
+
+    <ExampleList v-if="tab === 'preview' && !past" :title="`Ask about the ${leagueName(id)}`" :questions="EXAMPLES[id]" />
   </div>
   <section v-else class="card note"><h1>Unknown league</h1></section>
 </template>
@@ -110,12 +172,28 @@ const standings = computed(() => state.standings.data)
 <style scoped>
 .league { display: flex; flex-direction: column; gap: 22px; }
 .banner {
-  padding: 26px 24px;
+  padding: 24px 24px 0;
   border-radius: 18px;
   background: linear-gradient(135deg, var(--brand), var(--brand-2));
   color: var(--on-brand);
 }
-.season { margin: 4px 0 0; opacity: 0.85; }
+.title { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.season {
+  appearance: none; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; color: var(--on-brand);
+  padding: 6px 32px 6px 14px; border-radius: 999px; border: 1px solid rgb(255 255 255 / 0.28);
+  /* the arrow: a small chevron, white like the text in both themes */
+  background: rgb(255 255 255 / 0.12) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
+}
+.season:hover { background-color: rgb(255 255 255 / 0.2); }
+.season option { background: var(--surface); color: var(--text); }
+.tabs { display: flex; gap: 26px; margin-top: 18px; overflow-x: auto; scrollbar-width: none; }
+.tab {
+  flex: none; padding: 8px 0 13px; border-bottom: 3px solid transparent; color: var(--on-brand); opacity: 0.72;
+  font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.tab:hover { opacity: 1; }
+.tab.active { opacity: 1; border-bottom-color: var(--on-brand); }
+.banner :focus-visible { outline-color: var(--on-brand); outline-offset: -2px; }
 .block { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .head h2 { font-size: 18px; margin: 0; }
@@ -126,5 +204,8 @@ const standings = computed(() => state.standings.data)
 .tables { display: flex; flex-direction: column; gap: 14px; }
 @media (max-width: 640px) {
   .perfs { grid-template-columns: 1fr; }
+  .banner { padding: 20px 18px 0; }
+  .tabs { gap: 16px; }
+  .tab { font-size: 14px; }
 }
 </style>
