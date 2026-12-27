@@ -119,6 +119,9 @@ counts either team, so teammates too). `seasons` takes several seasons at once, 
 {"stats": ["points"], "player": "Mitoglou", "against_player": "Milutinov",
  "seasons": ["2025-26", "2026-27"]}
 ```
+`"stats": ["box_score"]` is a box score's whole line (minutes, points, shooting, rebounds, assists, steals, turnovers,
+blocks, fouls, plus-minus, PIR), what "his stats" and "full stats" mean. What a league doesn't record is left out.
+
 `opponent_is` keeps only games against teams whose own number is above or below a value ("against teams with pace
 lower than 74"), each opponent judged in that game's league and season, season to date
 ([`analysis/opponent_is.py`](../analysis/opponent_is.py)). The notes name those opponents with their numbers and

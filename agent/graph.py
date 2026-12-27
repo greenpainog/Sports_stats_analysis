@@ -28,7 +28,8 @@ from langgraph.graph.message import add_messages
 
 from agent.tools import TOOLS, run_tool_output
 from agent.verify import unsupported_numbers
-from api.service import names_season
+from analysis.stat_query import COMPETITIONS
+from api.service import names_league, names_season
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +66,14 @@ def recent(messages, turns=MAX_TURNS):
     """
     starts = [i for i, m in enumerate(messages) if _is_question(m)]
     return messages[starts[-turns]:] if len(starts) > turns else messages
+
+
+def without_guessed_league(tool, args):
+    """The arguments of a query_stats call without a European league that no question named: the player's or
+    team's games in every league count then (api.service.with_own_league), not only the LLM's guess."""
+    if tool != "query_stats" or args.get("competition") not in COMPETITIONS:
+        return args
+    return {k: v for k, v in args.items() if k != "competition"}
 
 
 def tool_schemas():
@@ -112,6 +121,8 @@ Rules:
 - The page always lists every game of a query_stats answer under your text, with the average and the total. So for one player's or team's games ("last 10 games", "against X"), give the total and the number of games, and a per-game average only if the user asks for one ("average", "per game") or you compare it with something; percentages and records as they are. A player's result always has his minutes: mention them only if they matter. Set show_games true only when you need each game's numbers yourself ("in which game", "how many times") or the user asks for the games of a season or comparison.
 - "Against teams like X"/"teams similar to X"/"opponents ranked about the same as X in <stats>" -> one query_stats call with similar_to {{team: X, stats: the stats that define "like" (side 'opponent' for what a team allows)}}. Never pick the similar teams yourself from rankings. In the answer: name the teams the result lists with their numbers, give the number against them with its games next to the all-games number from the result, and repeat its notes (SMALL SAMPLE, no games against X yet).
 - "Against teams with <stat> lower/higher than N" ("pace under 74", "teams that allow over 85 points", "teams with a winning record") -> opponent_is in query_stats, never a list of teams you pick from rankings. "When both teams play against ..." means each team's own games against such opponents: one query_stats per team with the same stats and the same opponent_is, not their games against each other. Leave competition out unless the question names a league (each team's games in every league then count), also for two teams that share only one. Name the cutoff in the answer, say how many games each number is from, and put the all-games number from the notes next to it.
+- "Stats"/"full stats"/"numbers"/"how did he play", or no stat named, for a player or team -> stats ["box_score"] alone: the whole box score line. The page shows it; in your text give only the games, points, rebounds and assists. List single stats only when the question names them.
+- competition: set it only when the question names a league. Left out, every league the player or team plays in counts.
 - "Clutch"/"crunch time" -> query_stats with clutch true: the last 5 minutes of the 4th quarter or overtime with the score within 5. Say what clutch means in a few words. Minutes in clutch time aren't available.
 - Quarter points (points_q1 ... points_q4, halves) work for players and teams; other stats per quarter are not available.
 - "Best duo/pair/trio/lineup", "which players play best together", "most used lineup" -> lineup_rankings (one call ranks every group, by net rating per 100 possessions unless asked otherwise). It has no minutes cutoff: when a group in your answer is marked SMALL SAMPLE, say so next to it with its minutes, and also name the best group that is not a small sample, if the list has one.
@@ -140,10 +151,12 @@ def build_graph(llm, today=None, seasons=None, checkpointer=None):
         calls = state["messages"][-1].tool_calls
         # Did the user name the season? If not, the tools add last season when this one has few games.
         named = names_season(this_turn(state["messages"])[0].text)
+        league = any(names_league(m.text) for m in recent(state["messages"]) if _is_question(m))
         # The LLM reads only the text; the data rides along as the message's artifact for the page.
         results = []
         for call in calls:
-            out = run_tool_output(call["name"], call["args"], named)
+            args = call["args"] if league else without_guessed_league(call["name"], call["args"])
+            out = run_tool_output(call["name"], args, named)
             results.append(ToolMessage(out.text, artifact=out.data, tool_call_id=call["id"], name=call["name"]))
         return {"messages": results}
 

@@ -14,7 +14,7 @@ import VersusCard from '../components/VersusCard.vue'
 import { agentCards } from '../lib/agentcards.js'
 import { search } from '../lib/api.js'
 import { relatedSearches } from '../lib/related.js'
-import { comparisonTable, firstLine, headline, leagueTable, matchupGames, rankingHeadline, rankingTable } from '../lib/results.js'
+import { comparisonTable, plainNote, firstLine, headline, leagueTable, matchupGames, rankingHeadline, rankingTable } from '../lib/results.js'
 import { agentHtml } from '../lib/text.js'
 
 const route = useRoute()
@@ -58,7 +58,7 @@ const box = computed(() => {
   if (a.season_fallback === 'with_previous_season') notes.unshift(`Small sample this season: ${a.fallback_season} is shown below too.`)
   if (result.value) {
     const text = result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec, a.question)
-    return { text, notes }
+    return { text, notes: notes.map(plainNote) }
   }
   // The ranking's own answer, not the message: with last season added, the message opens with that note.
   const text = rankingHeadline(a.ranking_kind, a.ranking_result, a.ranking_result?.answer ?? a.message)

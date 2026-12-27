@@ -1,7 +1,8 @@
 // Turn API answers into what the results page shows: a headline sentence and tables.
 // Everything here is plain functions (no Vue), so it is easy to test.
+import { BOX_COLUMNS, minutesText, shooting } from './boxscore.js'
 import { venueWord } from './matchup.js'
-import { LEAGUES, formatAverage, formatNumber, leagueName, longLabel, shortLabel, summaryAverage, summaryTotal } from './stats.js'
+import { LEAGUES, formatAverage, formatNumber, leagueColumns, leagueName, longLabel, shortLabel, summaryAverage, summaryTotal } from './stats.js'
 
 const leagueShort = (id) => LEAGUES.find((l) => l.id === id)?.short ?? id ?? ''
 
@@ -14,10 +15,60 @@ export const formatDate = (iso) => (iso ? DATE.format(new Date(iso)) : '–')
 export const matchupGames = (matchup) => [matchup?.team_a_games, matchup?.team_b_games]
   .filter((r) => r?.games.length).map((result) => ({ type: 'games', title: [result.subject, leagueName(result.games[0].competition)].filter(Boolean).join(' · '), result }))
 
-/** The games table of a QueryResponse: one row per game, then Average and Total rows. */
+// "His stats", "full stats": the whole box score line, shown as a game's box score is (FG 5/11, MIN 22:47).
+const LINE = ['points', 'fg2_made', 'fg2_attempted', 'fg3_made', 'fg3_attempted', 'ft_made', 'ft_attempted',
+  'total_rebounds', 'assists', 'steals', 'turnovers', 'blocks']
+export const isBoxLine = (stats) => LINE.every((s) => stats.includes(s))
+
+const plusMinus = (n, text) => (n > 0 ? `+${text}` : text)
+
+/** A box score cell from a line's numbers; show: how a plain number is written. */
+function boxCell(column, line, show, competition) {
+  if (column.needs) {
+    if (line[column.needs] == null) return '–'
+    if (show === formatNumber) return shooting(line, column.key)
+    const add = (end) => (column.key === 'fg' ? line[`fg2_${end}`] + line[`fg3_${end}`] : line[`${column.key}_${end}`])
+    return `${show(add('made'))}/${show(add('attempted'))}`
+  }
+  const n = line[column.key]
+  if (n == null) return '–'
+  if (column.key === 'minutes') return minutesText(n, competition)
+  return column.key === 'plus_minus' ? plusMinus(n, show(n)) : show(n)
+}
+
+/** The columns of a list of stats: a box score's when the whole line is there (then any others), else one per stat.
+ * Each has game(values), average(summary) and total(summary). */
+function statColumns(summary, competition) {
+  const stats = Object.keys(summary)
+  const plain = (stat) => ({ key: stat, label: shortLabel(stat), title: longLabel(stat),
+    game: (values) => formatNumber(values[stat]), average: (sum) => summaryAverage(sum[stat]), total: (sum) => summaryTotal(sum[stat]) })
+  if (!isBoxLine(stats)) return stats.map(plain)
+  const box = leagueColumns(BOX_COLUMNS, stats.includes('efficiency') ? 'nba' : competition)
+  const lineOf = (sum, pick) => Object.fromEntries(Object.entries(sum).map(([k, s]) => [k, s?.games && s.total != null ? pick(s) : null]))
+  const used = new Set(box.flatMap((c) => (c.key === 'fg' ? [] : c.needs ? [`${c.key}_made`, `${c.key}_attempted`] : [c.key])))
+  return [
+    ...box.filter((c) => summary[c.needs ?? c.key]?.games).map( // no column for what none of these games recorded
+      ({ key, label, title, needs, wide }) => ({ key, label, title, needs, wide,
+      game: (values) => boxCell({ key, needs }, values, formatNumber, competition),
+      average: (sum) => boxCell({ key, needs }, lineOf(sum, (s) => s.total / s.games), formatAverage, competition),
+      total: (sum) => boxCell({ key, needs }, lineOf(sum, (s) => s.total), formatNumber, competition),
+      pct: (sum) => {
+        const made = key === 'fg' ? sum.fg2_made?.total + sum.fg3_made?.total : sum[`${key}_made`]?.total
+        const tried = key === 'fg' ? sum.fg2_attempted?.total + sum.fg3_attempted?.total : sum[`${key}_attempted`]?.total
+        return needs && tried ? `${formatAverage((100 * made) / tried)}%` : ''
+      } })),
+    ...stats.filter((s) => !used.has(s) && !s.startsWith('fg2_')).map(plain),
+  ]
+}
+
+const cells = (columns, how, from) => Object.fromEntries(columns.map((c) => [c.key, c[how](from)]))
+const GP = { key: 'games', label: 'GP' }
+
+/** The games table of a QueryResponse: one row per game, then Average and Total rows (and the shooting
+ * percentages under a whole box score line). */
 export function gamesTable(result) {
   const stats = Object.keys(result.summary)
-  const columns = stats.map((stat) => ({ key: stat, label: shortLabel(stat), title: longLabel(stat) }))
+  const columns = statColumns(result.summary, result.games[0]?.competition)
   const rows = result.games.map((game) => {
     const scored = game.team_score !== null && game.opponent_score !== null
     const won = scored && game.team_score > game.opponent_score
@@ -30,41 +81,42 @@ export function gamesTable(result) {
       won,
       league: leagueShort(game.competition),
       leagueName: leagueName(game.competition),
-      values: Object.fromEntries(stats.map((stat) => [stat, formatNumber(game.values[stat])])),
+      values: cells(columns, 'game', game.values),
     }
   })
   const footer = [
-    { label: 'Average', values: Object.fromEntries(stats.map((s) => [s, summaryAverage(result.summary[s])])) },
-    { label: 'Total', values: Object.fromEntries(stats.map((s) => [s, summaryTotal(result.summary[s])])) },
+    { label: 'Average', values: cells(columns, 'average', result.summary) },
+    { label: 'Total', values: cells(columns, 'total', result.summary) },
   ]
+  const box = isBoxLine(stats)
+  if (box) footer.push({ label: 'Shooting', values: cells(columns.filter((c) => c.pct), 'pct', result.summary) })
   // Games from more than one league (a question that named none): tag each game with its league.
   const showLeague = new Set(result.games.map((g) => g.competition)).size > 1
-  return { columns, rows, footer, showLeague }
+  return { columns, rows, footer, showLeague, box }
 }
 
 /** An answer over several leagues: one row per league, its games and averages. Null for one league. */
 export function leagueTable(result) {
   if (!result?.by_league || result.by_league.length < 2) return null
-  const stats = Object.keys(result.summary)
+  const columns = statColumns(result.summary, result.by_league[0].competition)
   return {
-    columns: [{ key: 'games', label: 'GP' }, ...stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+    columns: [GP, ...columns],
     rows: result.by_league.map((split) => ({
       rank: null, name: leagueName(split.competition),
-      values: { games: split.games,
-        ...Object.fromEntries(stats.map((s) => [s, split.summary[s]?.games ? summaryAverage(split.summary[s]) : '–'])) },
+      values: { games: split.games, ...cells(columns, 'average',
+        Object.fromEntries(Object.entries(split.summary).map(([k, s]) => [k, s?.games ? s : null]))) },
     })),
   }
 }
 
 /** A comparison ("with X vs without X", "home vs away"): one row per side, its averages. */
 export function comparisonTable(result) {
-  const stats = Object.keys(result.summary)
+  const columns = statColumns(result.summary, result.comparison.find((s) => s.result.games?.length)?.result.games[0].competition)
   return {
-    columns: [{ key: 'games', label: 'GP' }, ...stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+    columns: [GP, ...columns],
     rows: result.comparison.map((side) => ({
       rank: null, name: side.label,
-      values: { games: side.result.games.length,
-        ...Object.fromEntries(stats.map((s) => [s, summaryAverage(side.result.summary[s])])) },
+      values: { games: side.result.games.length, ...cells(columns, 'average', side.result.summary) },
     })),
   }
 }
@@ -98,11 +150,13 @@ export function opponentWords(conditions) {
     ? `that allow ${OP_WORDS[op]} ${value} ${longLabel(stat)}` : `with ${longLabel(stat)} ${OP_WORDS[op]} ${value}`)))}`
 }
 
-export function spanWords(spec, games, leagues = []) {
+export function spanWords(spec, games, leagues = [], names = null) {
   const parts = []
   parts.push(spec?.last_n ? `over the last ${spec.last_n} games` : `over ${games} game${games === 1 ? '' : 's'}`)
   if (spec?.opponent) parts.push(`against ${spec.opponent}`)
   if (spec?.opponent_is?.length) parts.push(`against ${opponentWords(spec.opponent_is)}`)
+  if (spec?.without_player) parts.push(`without ${names?.without_player ?? spec.without_player}`)
+  if (spec?.with_player) parts.push(`with ${names?.with_player ?? spec.with_player}`)
   if (spec?.venue === 'home') parts.push('at home')
   if (spec?.venue === 'away') parts.push('on the road')
   if (spec?.season) parts.push(`in ${spec.season}`)
@@ -112,6 +166,9 @@ export function spanWords(spec, games, leagues = []) {
   return parts.join(' ')
 }
 
+/** A note from the API with the stats' names as people write them: "total_rebounds" -> "rebounds". */
+export const plainNote = (note) => note.replace(/\b[a-z0-9]+(?:_[a-z0-9]+)+\b/g, (name) => longLabel(name))
+
 const ASKS_AVERAGE = /\b(average[sd]?|averaging|avg|mean|per[ -]game|ppg|rpg|apg)\b/i
 
 /** The sentence in the answer box for a single-subject answer, e.g.
@@ -120,14 +177,17 @@ const ASKS_AVERAGE = /\b(average[sd]?|averaging|avg|mean|per[ -]game|ppg|rpg|apg
 export function headline(result, spec, question = null) {
   const totals = Boolean(spec?.last_n) && question !== null && !ASKS_AVERAGE.test(question)
   // A player's minutes always come with the answer (they lead the table); the sentence has them only when asked for.
-  const asked = Object.entries(result.summary).filter(([stat]) => stat !== 'minutes' || (spec?.stats ?? ['minutes']).includes('minutes'))
+  // A whole box score line is in the table: the sentence has its three main numbers.
+  const box = isBoxLine(Object.keys(result.summary))
+  const asked = Object.entries(result.summary).filter(([stat]) => (box ? ['points', 'total_rebounds', 'assists'].includes(stat)
+    : stat !== 'minutes' || (spec?.stats ?? ['minutes']).includes('minutes')))
   const phrases = asked.map(([stat, s]) => (
     totals && s?.per_game != null && s.total != null ? `${formatNumber(s.total)} ${longLabel(stat)}` : statPhrase(stat, s))).filter(Boolean)
   if (!phrases.length) return `${result.subject}: no matching games.`
   const leagues = (result.by_league ?? []).map((split) => split.competition)
   // NBA averages are the regular season's unless the question names a phase: say so.
   const phase = spec?.competition === 'nba' && result.filters?.phase === 'regular_season' ? ' (regular season)' : ''
-  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length, leagues)}${phase}.`
+  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length, leagues, result.filters)}${phase}.`
 }
 
 /** The first line of the API's own text answer (the rest is the table). */

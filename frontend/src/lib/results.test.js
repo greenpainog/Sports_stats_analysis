@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { relatedSearches } from './related.js'
-import { comparisonTable, gamesTable, headline, joinAnd, leagueTable, rankingHeadline, rankingTable, spanWords } from './results.js'
+import { comparisonTable, gamesTable, headline, joinAnd, leagueTable, rankingHeadline, plainNote, rankingTable, spanWords } from './results.js'
 import { formatNumber, shortLabel, longLabel, summaryAverage, summaryTotal } from './stats.js'
 import { agentHtml } from './text.js'
 
@@ -197,5 +197,44 @@ describe('opponents picked by their numbers', () => {
     expect(spanWords(picked, 4)).toBe('over 4 games against teams with pace under 74')
     picked.opponent_is = [{ stat: 'points', side: 'opponent', op: '>', value: 85 }]
     expect(spanWords(picked, 1)).toBe('over 1 game against teams that allow over 85 points')
+  })
+})
+
+describe('a whole box score line', () => {
+  const one = { minutes: 19.8166, points: 12, fg2_made: 2, fg2_attempted: 4, fg3_made: 1, fg3_attempted: 5, ft_made: 5, ft_attempted: 6,
+    offensive_rebounds: 0, defensive_rebounds: 1, total_rebounds: 1, assists: 3, steals: 0, turnovers: 2, blocks: 0,
+    fouls_committed: 1, plus_minus: 8, pir: 11 }
+  const two = { ...one, minutes: 16.7667, points: 5, fg2_made: 1, fg3_made: 1, ft_made: 0, ft_attempted: 0, plus_minus: -3 }
+  const box = (lines, competition = 'euroleague') => ({
+    subject: 'Kendrick Nunn', filters: { without_player: 'Sylvain Francisco' }, comparison: null,
+    summary: Object.fromEntries(Object.keys(one).map((stat) => [stat, { stat, games: lines[0][stat] == null ? 0 : lines.length,
+      total: lines.reduce((n, l) => n + (l[stat] ?? 0), 0), per_game: lines.reduce((n, l) => n + (l[stat] ?? 0), 0) / lines.length }])),
+    games: lines.map((l, i) => ({ ...game(i + 1, 'Karditsa', 'home', 78, 64, l), competition })),
+  })
+
+  it('looks like a box score: a clock, made/attempted, and the percentages at the bottom', () => {
+    const table = gamesTable(box([one, two]))
+    expect(table.columns.map((c) => c.label)).toEqual(['MIN', 'PTS', 'FG', '3P', 'FT', 'OREB', 'DREB', 'REB', 'AST', 'STL', 'TOV',
+      'BLK', 'PF', '+/-', 'PIR'])
+    expect(table.rows[0].values).toMatchObject({ minutes: '19:49', points: '12', fg: '3/9', fg3: '1/5', ft: '5/6', plus_minus: '+8' })
+    expect(table.footer.map((f) => f.label)).toEqual(['Average', 'Total', 'Shooting'])
+    expect(table.footer[0].values).toMatchObject({ minutes: '18:17', points: '8.5', fg: '2.5/9.0', plus_minus: '+2.5' })
+    expect(table.footer[1].values).toMatchObject({ minutes: '36:35', points: '17', fg: '5/18', ft: '5/6' })
+    expect(table.footer[2].values).toMatchObject({ points: '', fg: '27.8%', fg3: '20.0%', ft: '83.3%' })
+  })
+
+  it('writes stat names in notes in words', () => {
+    expect(plainNote('total_rebounds: 2.8 per game; assists: 3.0 per game')).toBe('rebounds: 2.8 per game; assists: 3.0 per game')
+  })
+
+  it('leaves out what none of the games recorded', () => {
+    const greek = { ...one, plus_minus: null }
+    expect(gamesTable(box([greek], 'greek_league')).columns.map((c) => c.label)).not.toContain('+/-')
+  })
+
+  it('has a short sentence that names who was missing', () => {
+    const asked = { stats: Object.keys(one), season: '2026-27', without_player: 'francisco' }
+    expect(headline(box([one, two]), asked)).toBe('Kendrick Nunn had 8.5 points per game, 1.0 rebounds per game and '
+      + '3.0 assists per game over 2 games without Sylvain Francisco in 2026-27.')
   })
 })

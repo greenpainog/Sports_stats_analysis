@@ -7,8 +7,8 @@ from analysis.advanced import ADVANCED_PLAYER_STATS, ADVANCED_TEAM_STATS
 from analysis.lineups import lineup_rankings
 from analysis.player_rankings import player_profile, player_rankings
 from analysis.rankings import matchup, team_rankings
-from analysis.stat_query import (ALL_LEAGUES, COMPETITIONS, LEAGUE_PAGES, PERCENTAGE_STATS, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
-                                  _resolve, query_stats, stat_available, stored_stats)
+from analysis.stat_query import (ALL_LEAGUES, BOX_LINE, COMPETITIONS, LEAGUE_PAGES, PERCENTAGE_STATS, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
+                                  _resolve, is_box_line, league_connection, query_stats, stat_available, stored_stats)
 from analysis.teams import BOX_STATS
 from database.aliases import resolve_player, resolve_team
 from database.db import NBA, get_connection, has_nba
@@ -36,12 +36,26 @@ def _run(spec: QuerySpec) -> QueryResponse:
     """The spec's result. A player's always starts with his minutes, asked for or not (the user's rule):
     a number means little without them. Left out only where there are none: clutch time, or data without them."""
     filters = spec.model_dump(exclude={"compare", "show_games"})
+    if is_box_line(spec.stats) and spec.competition != ALL_LEAGUES:
+        filters["stats"] = _recorded(spec)
     if spec.player is not None and not spec.clutch:
         try:
-            return _response(query_stats(**{**filters, "stats": ["minutes", *(s for s in spec.stats if s != "minutes")]}))
+            return _response(query_stats(**{**filters, "stats": ["minutes", *(s for s in filters["stats"] if s != "minutes")]}))
         except QueryError:  # no minutes stored; any other problem is raised again below
             pass
     return _response(query_stats(**filters))
+
+
+def _recorded(spec: QuerySpec) -> list:
+    """A box score line without what the league doesn't record (a Greek League player's plus-minus)."""
+    conn = league_connection(spec.competition)
+    try:
+        stored = stored_stats(conn, spec.competition) | ({"plus_minus"} if spec.team else set())
+    finally:
+        conn.close()
+    if spec.competition == NBA:  # its own efficiency stands for PIR there (own_stats)
+        stored = stored | {"pir"}
+    return [s for s in spec.stats if s not in BOX_LINE or stat_available(s, stored)] or spec.stats
 
 
 def _response(result) -> QueryResponse:
@@ -352,6 +366,14 @@ FEW_GAMES = 5
 _SEASON_WORDS = re.compile(
     r"\bseasons?\b|\bszn\b|\byears?\b|\b(?:19|20)\d\d\b|\b\d\d\s*[/-]\s*\d\d\b|\bso far\b|\bcurrent(?:ly)?\b",
     re.IGNORECASE)
+
+
+LEAGUE_WORDS = re.compile(r"league|euro\s*cup|\bnba\b|\bgbl\b|\bel\b|\bec\b|greek|greece|domestic|ελλ|ευρω|λ[ιί]γκ", re.IGNORECASE)
+
+
+def names_league(question: str) -> bool:
+    """True when the question says which league's games it means (or "all leagues")."""
+    return bool(LEAGUE_WORDS.search(question))
 
 
 def names_season(question: str) -> bool:

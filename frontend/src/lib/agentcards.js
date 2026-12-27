@@ -183,6 +183,8 @@ export function agentCards(steps = []) {
   const cards = []
   const withData = mergeSameGames(steps.map((s) => s.data).filter((d) => d && d.result))
   const isTeam = (d) => d.kind === 'query' && d.result.subject_type === 'team' && !d.result.comparison?.length
+  // Two players asked together: each list of games says whose it is.
+  const several = new Set(withData.filter(single).map((d) => d.result.subject)).size > 1
   for (let i = 0; i < withData.length; i += 1) {
     const d = withData[i]
     const r = d.result
@@ -205,7 +207,7 @@ export function agentCards(steps = []) {
     } else if (d.kind === 'query' && r.comparison?.length) {
       cards.push(tableCard(r.subject, comparisonTable(r), 'SPLIT'), ...gamesCards(d))
     } else if (single(d)) {
-      cards.push(...gamesCards(d, true)) // its last rows are the average and the total
+      cards.push(...gamesCards(d, true).map((c) => (several ? { ...c, title: [r.subject, c.title].filter(Boolean).join(' · ') } : c))) // its last rows are the average and the total
     } else if (d.kind === 'query') {
       const one = { summary: r.summary, comparison: [{ label: r.subject, result: r }] }
       const words = filterWords(r.filters)

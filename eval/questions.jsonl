@@ -3,7 +3,7 @@
 {"id": "q03", "category": "basic_player", "question": "What is Campazzo's assist average?", "gold": {"stats": ["assists"], "player": "Facundo Campazzo", "season": "2026-27"}}
 {"id": "q04", "category": "basic_player", "question": "Walter Tavares blocks per game", "gold": {"stats": ["blocks"], "player": "Walter Tavares", "season": "2026-27"}}
 {"id": "q05", "category": "basic_player", "question": "Shane Larkin free throw percentage", "gold": {"stats": ["ft_pct"], "player": "Shane Larkin", "season": "2026-27"}}
-{"id": "q06", "category": "basic_player", "question": "How did Mike James play this season?", "gold": {"stats": ["points", "total_rebounds", "assists"], "player": "Mike James", "season": "2026-27"}}
+{"id": "q06", "category": "basic_player", "question": "How did Mike James play this season?", "gold": {"stats": ["box_score"], "player": "Mike James", "season": "2026-27"}}
 {"id": "q07", "category": "basic_team", "question": "Real Madrid's turnovers per game this season", "gold": {"stats": ["turnovers"], "team": "Real Madrid", "season": "2026-27"}}
 {"id": "q08", "category": "basic_team", "question": "Olympiacos three point percentage last season", "gold": {"stats": ["fg3_pct"], "team": "Olympiacos Piraeus", "season": "2025-26"}}
 {"id": "q09", "category": "basic_team", "question": "What's Fenerbahce's record?", "gold": {"stats": ["win_pct"], "team": "Fenerbahce Tarfin Istanbul", "season": "2026-27"}}
@@ -19,7 +19,7 @@
 {"id": "q19", "category": "last_n", "question": "Nunn's 3-point percentage in his last 5 games", "gold": {"stats": ["fg3_pct"], "player": "Kendrick Nunn", "last_n": 5}}
 {"id": "q20", "category": "last_n", "question": "Kevin Punter points in the last 10 games", "gold": {"stats": ["points"], "player": "Kevin Punter", "last_n": 10}}
 {"id": "q21", "category": "last_n", "question": "Paris Basketball's turnovers over their last 3 games", "gold": {"stats": ["turnovers"], "team": "Paris Basketball", "last_n": 3}}
-{"id": "q22", "category": "last_n", "question": "How has Sloukas played recently?", "gold": {"stats": ["points", "total_rebounds", "assists"], "player": "Kostas Sloukas", "last_n": 5}}
+{"id": "q22", "category": "last_n", "question": "How has Sloukas played recently?", "gold": {"stats": ["box_score"], "player": "Kostas Sloukas", "last_n": 5}}
 {"id": "q23", "category": "over_500", "question": "Jerian Grant's turnovers and assists against teams over .500", "gold": {"stats": ["turnovers", "assists"], "player": "Jerian Grant", "opponent_over_500": true, "season": "2026-27"}}
 {"id": "q24", "category": "over_500", "question": "Real Madrid's record against winning teams this season", "gold": {"stats": ["win_pct"], "team": "Real Madrid", "opponent_over_500": true, "season": "2026-27"}}
 {"id": "q25", "category": "over_500", "question": "Wade Baldwin's PIR against teams with a winning record", "gold": {"stats": ["pir"], "player": "Wade Baldwin IV", "opponent_over_500": true, "season": "2026-27"}}

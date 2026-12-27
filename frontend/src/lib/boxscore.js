@@ -25,7 +25,7 @@ const sum = (a, b) => (a == null || b == null ? null : a + b)
  * The box score's columns. `value(stats)` gives a cell; columns whose stat no player
  * has (plus-minus in Greek games) are left out by boxColumns().
  */
-const COLUMNS = [
+export const BOX_COLUMNS = [
   { key: 'minutes', label: 'MIN', title: 'Minutes', value: (s) => minutesText(s.minutes) },
   { key: 'points', label: 'PTS', title: 'Points', strong: true },
   { key: 'fg', label: 'FG', title: 'Field goals made/attempted', value: (s) => shooting(s, 'fg'), needs: 'fg2_made' },
@@ -51,7 +51,7 @@ function signedOrBlank(n) {
 /** The columns to show for a game: only stats that some player of either team has. */
 export function boxColumns(box) {
   const lines = [...box.home.players, ...box.away.players].map((p) => p.stats)
-  const columns = leagueColumns(COLUMNS, box.competition).map((c) => (
+  const columns = leagueColumns(BOX_COLUMNS, box.competition).map((c) => (
     c.key === 'minutes' ? { ...c, value: (s) => minutesText(s.minutes, box.competition) } : c))
   return columns.filter((c) => lines.some((s) => s[c.needs ?? c.key] != null))
 }

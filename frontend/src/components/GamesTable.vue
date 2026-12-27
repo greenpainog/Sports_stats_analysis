@@ -12,7 +12,7 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
 <template>
   <div class="card table-card">
     <div class="scroll">
-      <table :class="{ many: table.columns.length > 4 }">
+      <table :class="{ many: table.columns.length > 4, box: table.box }">
         <thead>
           <tr>
             <th class="left" />
@@ -22,7 +22,7 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
             <th class="left">OPP</th>
             <th class="left">RESULT</th>
             <th v-if="table.showLeague" class="left" title="League">LG</th>
-            <th v-for="c in table.columns" :key="c.key" :title="c.title">{{ c.label }}</th>
+            <th v-for="c in table.columns" :key="c.key" :title="c.title" :class="{ wide: c.wide }">{{ c.label }}</th>
           </tr>
         </thead>
         <tbody>
@@ -37,7 +37,7 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
             <td class="left opp" :title="row.opponent">{{ row.opponent }}</td>
             <td class="left" :class="row.won ? 'win' : 'loss'">{{ row.result }}</td>
             <td v-if="table.showLeague" class="left"><span class="league" :title="row.leagueName">{{ row.league }}</span></td>
-            <td v-for="c in table.columns" :key="c.key">{{ row.values[c.key] }}</td>
+            <td v-for="c in table.columns" :key="c.key" :class="{ wide: c.wide }">{{ row.values[c.key] }}</td>
           </tr>
         </tbody>
         <tfoot>
@@ -45,7 +45,7 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
             <td />
             <td class="left" :colspan="table.showLeague ? 5 : 4">{{ f.label }}</td>
             <td class="name" />
-            <td v-for="c in table.columns" :key="c.key">{{ f.values[c.key] }}</td>
+            <td v-for="c in table.columns" :key="c.key" :class="{ wide: c.wide }">{{ f.values[c.key] }}</td>
           </tr>
         </tfoot>
       </table>
@@ -71,6 +71,20 @@ tfoot tr { border-top: 1px solid var(--border); font-weight: 600; }
 /* Many stats, or little room: they matter more than the same name on every row. */
 .many .name { display: none; }
 .many th, .many td { padding: 9px 8px; }
+/* A whole box score line: tighter, and the rebounds' split only where there is room (as on the box score page). */
+.box { font-size: 13px; }
+.box th, .box td { padding: 9px 6px; }
+.box th { font-size: 11px; }
+.box .opp { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 860px) {
+  .wide { display: none; }
+  .box { font-size: 12px; }
+  .box th { font-size: 10px; }
+  .box th, .box td { padding: 9px 3px; }
+  .box th:first-child, .box td:first-child { display: none; } /* the row numbers */
+  .box th:nth-child(3), .box td:nth-child(3) { padding-left: 10px; }
+  .box .opp { max-width: 84px; }
+}
 @container (max-width: 760px) {
   .name { display: none; }
   th, td { padding: 9px 7px; }
