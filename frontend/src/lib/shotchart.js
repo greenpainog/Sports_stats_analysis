@@ -1,10 +1,11 @@
 // The box score popup: one player's game by quarter, and his shots on a half court.
-// Court sizes are FIBA's, in cm, in the shot list's own coordinates: the basket at
-// (0, 0), x sideways, y towards half court; the baseline is 157.5 cm behind the basket.
+// Court sizes in cm, in the shot list's own coordinates: the basket at (0, 0), x sideways,
+// y towards half court; FIBA's baseline is 157.5 cm behind the basket, the NBA's 160.
 import { minutesText, shooting } from './boxscore.js'
 import { formatNumber } from './stats.js'
 
-export const COURT = {
+const FIBA = {
+  shown: 900, // from the baseline: nearly every shot is inside; the rare longer one is pinned to the edge
   halfWidth: 750,
   baseline: -157.5,
   halfCourt: 1242.5, // 14 m from the baseline
@@ -17,8 +18,41 @@ export const COURT = {
   centerCircle: 180,
 }
 
-/** Where the corner three's straight line meets the arc (y), about 1.4 m in front of the basket. */
-export const cornerY = Math.sqrt(COURT.three.radius ** 2 - COURT.three.side ** 2)
+const NBA = {
+  shown: 1130, // threes from 9 m are common
+  halfWidth: 762,
+  baseline: -160,
+  halfCourt: 1272.5,
+  three: { radius: 724, side: 670.5 }, // 23 ft 9 in, and 22 ft in the corners
+  paint: { halfWidth: 244, front: 419 }, // 16 ft wide, 19 ft deep
+  freeThrowCircle: 183,
+  restricted: 122,
+  rim: 22.9,
+  backboard: { y: -38, halfWidth: 91.5 },
+  centerCircle: 183,
+}
+
+/** A league's court. */
+export const courtOf = (competition) => (competition === 'nba' ? NBA : FIBA)
+
+/** Where the corner three's straight line meets the arc (y): about 1.4 m in front of the basket (NBA: 2.7). */
+export const cornerY = (court) => Math.sqrt(court.three.radius ** 2 - court.three.side ** 2)
+
+/**
+ * The shots with a place to draw them ({ px, py }). The NBA's spots are in whole feet, so several of a player's
+ * can be the same: those after the first go around it, closer than the rounding, to be seen one by one.
+ */
+export function placed(shots) {
+  const seen = new Map()
+  return shots.map((s) => {
+    const key = `${s.x}/${s.y}`
+    const n = seen.get(key) ?? 0
+    seen.set(key, n + 1)
+    const angle = n * 2.4
+    const away = 15 * Math.sqrt(n)
+    return { ...s, px: s.x + away * Math.cos(angle), py: s.y + away * Math.sin(angle) }
+  })
+}
 
 /** The quarter buttons for a game: All, Q1-Q4, and OT when there was one. */
 export function periodOptions(periods) {
@@ -78,7 +112,8 @@ export function shotCounts(shots) {
 }
 
 /** The SVG path of the three-point line: corner, arc, corner. */
-export function threePointPath() {
-  const { radius, side } = COURT.three
-  return `M ${-side} ${COURT.baseline} L ${-side} ${cornerY} A ${radius} ${radius} 0 0 0 ${side} ${cornerY} L ${side} ${COURT.baseline}`
+export function threePointPath(court) {
+  const { radius, side } = court.three
+  const y = cornerY(court)
+  return `M ${-side} ${court.baseline} L ${-side} ${y} A ${radius} ${radius} 0 0 0 ${side} ${y} L ${side} ${court.baseline}`
 }

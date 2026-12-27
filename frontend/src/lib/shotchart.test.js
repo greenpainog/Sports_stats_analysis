@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cornerY, lineCells, lineFor, periodOptions, shotCounts, shotsIn, threePointPath } from './shotchart.js'
+import { cornerY, courtOf, lineCells, lineFor, periodOptions, placed, shotCounts, shotsIn, threePointPath } from './shotchart.js'
 
 const line = (stats) => ({ minutes: 0, points: 0, total_rebounds: 0, assists: 0, fg2_made: 0, fg2_attempted: 0,
   fg3_made: 0, fg3_attempted: 0, ft_made: 0, ft_attempted: 0, ...stats })
@@ -40,6 +40,11 @@ describe('quarters', () => {
 })
 
 describe('shot chart', () => {
+  it('sets shots from the same spot side by side, within the rounding of the NBA\'s whole feet', () => {
+    const [first, other, second] = placed([{ x: 0, y: 30 }, { x: 61, y: 30 }, { x: 0, y: 30 }])
+    expect([first.px, first.py, other.px]).toEqual([0, 30, 61])
+    expect(Math.hypot(second.px, second.py - 30)).toBeCloseTo(15)
+  })
   it('filters shots by period and counts them', () => {
     expect(shotsIn(game.shots, 'all')).toHaveLength(3)
     expect(shotsIn(game.shots, 3)).toEqual([game.shots[1]])
@@ -47,7 +52,8 @@ describe('shot chart', () => {
     expect(shotCounts(game.shots)).toEqual({ made: 2, missed: 1, threesMade: 1, threes: 2 })
   })
   it('draws the three-point line from the corners round the arc', () => {
-    expect(Math.round(cornerY)).toBe(142)
-    expect(threePointPath()).toMatch(/^M -660 -157.5 L -660 141\.\d+ A 675 675 0 0 0 660 141\.\d+ L 660 -157.5$/)
+    expect(Math.round(cornerY(courtOf('euroleague')))).toBe(142)
+    expect(Math.round(cornerY(courtOf('nba')))).toBe(273) // the NBA's corners are longer
+    expect(threePointPath(courtOf('euroleague'))).toMatch(/^M -660 -157.5 L -660 141\.\d+ A 675 675 0 0 0 660 141\.\d+ L 660 -157.5$/)
   })
 })

@@ -1,4 +1,4 @@
-"""The NBA's play-by-play: events and stints (who was on the floor), into the NBA's own database.
+"""The NBA's play-by-play: events, stints (who was on the floor) and shot spots, into the NBA's own database.
 
     python -m ingestion.nba_play_by_play                      # every loaded game without it yet
     python -m ingestion.nba_play_by_play --seasons 2026-27 --rebuild   # that season's games again
@@ -12,6 +12,9 @@ Two of SportsDataverse's files per season (see ingestion/nba.py for the source a
 So the rotations say who is on the floor, and the plays only say where in the order of events a change
 belongs: a substitution between two free throws has the same clock as both. Everything after that is as
 in Europe (play_by_play.build_stints, euroleague.save_events).
+
+Each field-goal attempt's spot is in the plays too, in whole feet, seen from half court as the NBA's own shot
+charts are (checked against the NBA's spots on 2026-27: half within 14 cm, 98% within 26, sides included).
 """
 import argparse
 import csv
@@ -26,6 +29,7 @@ from database.aliases import normalize_name
 from ingestion import nba
 from ingestion.euroleague import save_events
 from ingestion.play_by_play import NBA_QUARTER_SECONDS, OVERTIME_SECONDS, period_length, period_start
+from ingestion.shots import FIELD_GOALS
 
 PLAYS = ("espn_nba_pbp", "play_by_play_{year}.csv")
 SAME_MOMENT = 3  # seconds between a change's time in the two files (whole seconds in one, tenths in the other)
@@ -33,6 +37,8 @@ MINUTES_ROUNDING = 30  # seconds: the box score has whole minutes
 MINUTES_OFF = 60  # seconds beyond that rounding: the rotation is wrong, and the game's lineups aren't used
 NO_ROTATION = "no rotation in the source"
 HEAVES_FROM = 2026  # since 2025-26 a missed heave at the end of a quarter is nobody's attempt
+FOOT = 30.48  # cm
+BASKET_X = 25  # feet from the sideline; y counts from the basket
 # A technical is no personal foul, and the box score doesn't count it.
 NOT_PERSONAL = ("technical", "3-seconds", "delay", "flopping", "too many players", "hanging")
 
@@ -141,6 +147,39 @@ def play_events(row):
     if text in ("end period", "end game"):
         return [("EP" if text == "end period" else "EG", None, None)]  # the stints end here, not at the last play
     return []
+
+
+def shots_of(rows):
+    """[(team id, player id, play number, value, made, x, y, period, clock)] of the field-goal attempts with a spot:
+    cm from the basket, y towards half court, as in ingestion/shots.py."""
+    shots = []
+    for number, row in enumerate(rows, 1):
+        kind, team, player = (play_events(row) or [(None, None, None)])[0]
+        if kind not in FIELD_GOALS or not player:
+            continue
+        x, y = (float(row[name] or "nan") for name in ("coordinate_x_raw", "coordinate_y_raw"))
+        if not (0 <= x <= 50 and -6 <= y <= 90):  # no spot in the source (also when it's nan)
+            continue
+        value, made = FIELD_GOALS[kind]
+        period = int(float(row["period_number"]))
+        left = (period_start(period + 1, NBA_QUARTER_SECONDS) - elapsed_seconds(period, row["clock_display_value"]))
+        shots.append((team, player, number, value, made, round((x - BASKET_X) * FOOT), round(y * FOOT), period,
+                      f"{left // 60:02d}:{left % 60:02d}"))
+    return shots
+
+
+def store_shots(conn, game_id, rows, player_ids):
+    """Replace one game's shots (no commit)."""
+    teams = dict(conn.execute("""SELECT t.source_team_id, t.id FROM games g
+                                 JOIN teams t ON t.id IN (g.home_team_id, g.away_team_id) WHERE g.id = ?""", (game_id,)))
+    found = shots_of(rows)
+    saved = [(game_id, teams[team], player_ids[player], *shot) for team, player, *shot in found
+             if team in teams and player in player_ids]
+    conn.execute("DELETE FROM shots WHERE game_id = ?", (game_id,))
+    conn.executemany("""INSERT INTO shots (game_id, team_id, player_id, play_number, value, made, x, y, period, clock)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", saved)
+    conn.execute("INSERT OR REPLACE INTO shot_checks (game_id, shots, skipped) VALUES (?, ?, ?)",
+                 (game_id, len(saved), len(found) - len(saved)))
 
 
 def changes(stints):
@@ -291,6 +330,7 @@ def store_game(conn, game_id, rows, rotation, broken, home_code, away_code, know
         for player in names[code]:
             box[code, player] = (played[player] + max(0, abs(minutes[player] - played[player]) - MINUTES_ROUNDING),
                                  box[code, player][1])
+    store_shots(conn, game_id, rows, player_ids)
     events, starters = build_events(rows, rotations, home_code, away_code)
     return save_events(conn, game_id, events, starters, box, player_ids, home_code, away_code,
                        NBA_QUARTER_SECONDS, problems, "the rotation isn't the box score's", MINUTES_OFF)
@@ -303,14 +343,15 @@ def nba_game_id(rows):
 
 
 def load_season(conn, year, current=False, download=True, rebuild=False):
-    """Store the play-by-play of one season's loaded games that lack it, or whose rotation wasn't out yet.
+    """Store the play-by-play of one season's loaded games that lack it (or their shots), or whose rotation wasn't out yet.
     Returns the pbp_checks rows."""
     todo = {source_id: (game_id, home, away) for source_id, game_id, home, away in conn.execute(
         """SELECT g.source_game_id, g.id, h.source_team_id, a.source_team_id FROM games g
            JOIN teams h ON h.id = g.home_team_id JOIN teams a ON a.id = g.away_team_id
            JOIN seasons s ON s.id = g.season_id
            WHERE s.name = ? AND g.source = ? AND g.status = 'finished'
-             AND (? OR g.id NOT IN (SELECT game_id FROM pbp_checks WHERE problems IS NULL OR problems NOT LIKE ?))""",
+             AND (? OR g.id NOT IN (SELECT game_id FROM pbp_checks WHERE problems IS NULL OR problems NOT LIKE ?)
+                  OR g.id NOT IN (SELECT game_id FROM shot_checks))""",
         (nba.season_label(year), nba.SOURCE, int(rebuild), f"%{NO_ROTATION}%"))}
     if not todo:
         return []

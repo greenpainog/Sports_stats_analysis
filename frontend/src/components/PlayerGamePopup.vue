@@ -1,13 +1,13 @@
 <!-- A player's game, opened from a box score: his line (whole game or one quarter) and his
      field-goal attempts on a half court. Made shots are dots, misses are crosses. The name
-     opens his player page. Greek league and NBA games have no play-by-play or shot spots, so they
-     show the game line only. Closes with Esc, the × button or a click outside. -->
+     opens his player page. Greek league games have no play-by-play or shot spots, so they show the
+     game line only. Closes with Esc, the × button or a click outside. -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getPlayerGame } from '../lib/api.js'
 import { venueWord } from '../lib/matchup.js'
 import { formatDate } from '../lib/results.js'
-import { COURT, lineCells, lineFor, periodOptions, shotCounts, shotsIn, threePointPath } from '../lib/shotchart.js'
+import { courtOf, lineCells, lineFor, periodOptions, placed, shotCounts, shotsIn, threePointPath } from '../lib/shotchart.js'
 import PlayerPhoto from './PlayerPhoto.vue'
 import TeamBadge from './TeamBadge.vue'
 
@@ -57,20 +57,21 @@ onBeforeUnmount(() => {
 
 const options = computed(() => periodOptions(game.value?.periods))
 const cells = computed(() => (game.value ? lineCells(lineFor(game.value, period.value), period.value, game.value.competition) : []))
-const shown = computed(() => (game.value ? shotsIn(game.value.shots, period.value) : []))
+const shown = computed(() => (game.value ? placed(shotsIn(game.value.shots, period.value)) : []))
 const counts = computed(() => shotCounts(shown.value))
-const hasChart = computed(() => game.value && !['greek_league', 'nba'].includes(game.value.competition))
+const hasChart = computed(() => game.value && game.value.competition !== 'greek_league')
 const result = computed(() => {
   const g = game.value
   if (!g || g.team_score == null) return null
   return { won: g.team_score > g.opponent_score, text: `${g.team_score > g.opponent_score ? 'W' : 'L'} ${g.team_score}-${g.opponent_score}` }
 })
 
-// SVG: the court is drawn in the shot list's cm, baseline at the top. Shown down to 9 m from
-// the baseline, where nearly every shot is; the rare longer heave is pinned to the edge.
-const VIEW_BOTTOM = 900 + COURT.baseline
-const viewBox = `${-COURT.halfWidth} ${COURT.baseline} ${2 * COURT.halfWidth} ${VIEW_BOTTOM - COURT.baseline}`
-const pinned = (s) => ({ x: Math.max(-735, Math.min(735, s.x)), y: Math.min(VIEW_BOTTOM - 15, s.y) })
+// SVG: the court is drawn in the shot list's cm, baseline at the top, shown down to court.shown
+// from the baseline; the rare longer heave is pinned to the edge.
+const court = computed(() => courtOf(game.value?.competition))
+const bottom = computed(() => court.value.shown + court.value.baseline)
+const viewBox = computed(() => `${-court.value.halfWidth} ${court.value.baseline} ${2 * court.value.halfWidth} ${court.value.shown}`)
+const pinned = (s) => ({ x: Math.max(-735, Math.min(735, s.px)), y: Math.min(bottom.value - 15, s.py) })
 const tip = (s) => `${s.made ? 'Made' : 'Missed'} ${s.value}-pointer, ${s.period <= 4 ? `Q${s.period}` : 'OT'}${s.clock ? ` ${s.clock} left` : ''}`
 </script>
 
@@ -111,14 +112,14 @@ const tip = (s) => `${s.made ? 'Made' : 'Missed'} ${s.value}-pointer, ${s.period
           <svg class="court" :viewBox="viewBox" role="img"
                :aria-label="`Shot chart: ${counts.made} made, ${counts.missed} missed`">
             <g class="lines">
-              <rect :x="-COURT.halfWidth" :y="COURT.baseline" :width="2 * COURT.halfWidth" :height="VIEW_BOTTOM - COURT.baseline" />
-              <rect :x="-COURT.paint.halfWidth" :y="COURT.baseline" :width="2 * COURT.paint.halfWidth"
-                    :height="COURT.paint.front - COURT.baseline" class="paint" />
-              <circle cx="0" :cy="COURT.paint.front" :r="COURT.freeThrowCircle" />
-              <path :d="threePointPath()" />
-              <path :d="`M ${-COURT.restricted} 0 A ${COURT.restricted} ${COURT.restricted} 0 0 0 ${COURT.restricted} 0`" />
-              <line :x1="-COURT.backboard.halfWidth" :y1="COURT.backboard.y" :x2="COURT.backboard.halfWidth" :y2="COURT.backboard.y" class="board" />
-              <circle cx="0" cy="0" :r="COURT.rim" class="rim" />
+              <rect :x="-court.halfWidth" :y="court.baseline" :width="2 * court.halfWidth" :height="bottom - court.baseline" />
+              <rect :x="-court.paint.halfWidth" :y="court.baseline" :width="2 * court.paint.halfWidth"
+                    :height="court.paint.front - court.baseline" class="paint" />
+              <circle cx="0" :cy="court.paint.front" :r="court.freeThrowCircle" />
+              <path :d="threePointPath(court)" />
+              <path :d="`M ${-court.restricted} 0 A ${court.restricted} ${court.restricted} 0 0 0 ${court.restricted} 0`" />
+              <line :x1="-court.backboard.halfWidth" :y1="court.backboard.y" :x2="court.backboard.halfWidth" :y2="court.backboard.y" class="board" />
+              <circle cx="0" cy="0" :r="court.rim" class="rim" />
             </g>
             <g v-for="(s, i) in shown" :key="i" :transform="`translate(${pinned(s).x} ${pinned(s).y})`">
               <title>{{ tip(s) }}</title>
@@ -133,8 +134,7 @@ const tip = (s) => `${s.made ? 'Made' : 'Missed'} ${s.value}-pointer, ${s.period
             <span v-if="!shown.length">No field-goal attempts{{ period === 'all' ? '' : ' in this period' }}.</span>
           </p>
         </template>
-        <p v-else class="muted note">No shot chart or quarters: {{ game.competition === 'nba' ? "the NBA's play-by-play and shot spots aren't loaded"
-          : "the Greek league's data has no play-by-play or shot spots" }}.</p>
+        <p v-else class="muted note">No shot chart or quarters: the Greek league's data has no play-by-play or shot spots.</p>
       </template>
     </div>
   </div>
