@@ -1,49 +1,57 @@
-"""Fetch bookmakers' lines on Euroleague players from PropLine, and keep every reading.
+"""Fetch bookmakers' lines on Euroleague and NBA players from PropLine, and keep every reading.
 
 PropLine (prop-line.com) is an odds service with a free plan: 1,000 requests a day, current prices
 only (past prices are on its paid plans). So a line that isn't saved before tip-off is lost, and
 this module keeps every reading. Its terms (2026-12-23) allow keeping records and showing single
 prices in an app, not reselling or republishing the data in bulk.
 
-One call per run: every coming game's over/under player lines at Stoiximan and Superbet Romania
+One call per league: every coming game's over/under player lines at Stoiximan and Superbet Romania
 (DraftKings has only "15+ points" lines for the Euroleague). The answer is saved as it came under
 data/raw/propline/, then read from the saved copy: each game is matched to ours by the two team
 names and the start time (analysis.odds.match_game), each player by his name among the two teams'
 players. A name that fits nobody is kept without a player and logged. A game under way is skipped.
 
 The lines are for the user alone: they go to the player_lines table of data/odds/odds.db, the file
-the deploy never uploads (analysis/odds.py). Nothing on the site reads them.
+the deploy never uploads (analysis/odds.py). The Player picks page on this PC shows them, never the
+public site. Opening it asks for new ones (refresh), at most once in REFRESH_MINUTES per league, since one
+answer has every game: that's how the NBA's are fetched.
 
 The key is PROPLINE_API_KEY in .env (any capitalisation of the name). It is never logged. The
-17:00 and 21:00 runs of ingestion.odds_api fetch the player lines too.
+17:00 and 21:00 runs of ingestion.odds_api fetch the Euroleague's too, so its games are all on record.
 
-    python -m ingestion.propline            # fetch and store
+    python -m ingestion.propline            # fetch and store (--league nba for the NBA)
     python -m ingestion.propline --file data/raw/propline/<saved>.json   # store a saved answer again
 """
 import argparse
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from analysis import odds
-from analysis.odds import OddsError, match_game
-from analysis.stat_query import COMPETITIONS
+from analysis.odds import MATCH_WINDOW, OddsError, match_game
+from analysis.stat_query import LEAGUE_PAGES
 from database.aliases import NAME_SUFFIXES, normalize_name
-from database.db import PROJECT_ROOT, get_connection
-from ingestion.odds_api import answer_time, api_key
+from database.db import NBA, PROJECT_ROOT, get_connection
+from ingestion.odds_api import MATCH_WINDOWS, answer_time, api_key
 
 log = logging.getLogger(__name__)
 
 API_URL = "https://api.prop-line.com/v1/sports/{sport}/odds"
-SPORTS = {"euroleague": "basketball_euroleague"}
+SPORTS = {"euroleague": "basketball_euroleague", NBA: "basketball_nba"}
 BOOKMAKERS = ("stoiximan", "superbet_ro")
 RAW_DIR = PROJECT_ROOT / "data" / "raw" / "propline"
 KEY_NAME = "PROPLINE_API_KEY"
 ATTEMPTS = 6  # connecting to the API fails now and then on this PC
 RETRY_WAIT = 10  # seconds
+REFRESH_MINUTES = 15  # a page opened again sooner shows the saved lines
+FAILED_MINUTES = 2  # after a failed request, before a page asks again
+
+_lock = threading.Lock()
+_failed_at = {}  # league -> when its last request failed
 
 # PropLine's market -> ours (as analysis.player_projections names a sum of stats).
 MARKETS = {
@@ -84,23 +92,29 @@ class StoreResult:
     unmatched: list = field(default_factory=list)  # "Player (Home - Away)"
 
 
-def fetch(key, competition="euroleague", now=None, raw_dir=RAW_DIR, client=None, wait=time.sleep):
-    """Ask the API once and save its answer as it came. Returns (saved file, requests left today or None)."""
+def request(url, key, params=None, client=None, attempts=ATTEMPTS, wait=time.sleep, timeout=30):
+    """One answered GET (the connection is tried `attempts` times); RuntimeError unless it's a 200."""
     import httpx
 
-    params = {"markets": ",".join(MARKETS), "bookmakers": ",".join(BOOKMAKERS)}
     get = client.get if client else httpx.get
-    for attempt in range(1, ATTEMPTS + 1):
+    for attempt in range(1, attempts + 1):
         try:
-            response = get(API_URL.format(sport=SPORTS[competition]), params=params, headers={"X-API-Key": key},
-                           timeout=30)
+            response = get(url, params=params, headers={"X-API-Key": key}, timeout=timeout)
             break
-        except httpx.ConnectError:
-            if attempt == ATTEMPTS:
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            if attempt == attempts:
                 raise
             wait(RETRY_WAIT)
     if response.status_code != 200:
         raise RuntimeError(f"PropLine answered {response.status_code}")
+    return response
+
+
+def fetch(key, competition="euroleague", now=None, raw_dir=None, **options):
+    """Ask the API once and save its answer as it came. Returns (saved file, requests left today or None)."""
+    raw_dir = raw_dir or RAW_DIR
+    params = {"markets": ",".join(MARKETS), "bookmakers": ",".join(BOOKMAKERS)}
+    response = request(API_URL.format(sport=SPORTS[competition]), key, params, **options)
     now = now or datetime.now(timezone.utc)
     path = Path(raw_dir) / f"{competition}_players_{now.strftime('%Y%m%dT%H%M%SZ')}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,7 +191,7 @@ def _lines(event):
 def store(events, fetched_at, competition="euroleague", conn=None, odds_db=None):
     """Match each game and player and add the lines as one reading. Returns a StoreResult."""
     own = conn is None
-    conn = conn or get_connection()
+    conn = conn or get_connection(competition)
     db = odds.connect(odds_db)
     result = StoreResult(games=len(events))
     try:
@@ -193,13 +207,13 @@ def store(events, fetched_at, competition="euroleague", conn=None, odds_db=None)
                     result.skipped.append(f"{label}: no player lines yet")
                     continue
                 try:
-                    code, game_id, home, away, _swapped = match_game(event["home_team"], event["away_team"], start,
-                                                                     conn=conn)
+                    code, game_id, home, away, _swapped = match_game(event["home_team"], event["away_team"], start, conn=conn,
+                                                                     window=MATCH_WINDOWS.get(competition, MATCH_WINDOW))
                 except OddsError as error:
                     result.skipped.append(f"{label}: {error}")
                     continue
-                if code != COMPETITIONS[competition]:
-                    result.skipped.append(f"{label}: matched a {code} game, not {COMPETITIONS[competition]}")
+                if code != LEAGUE_PAGES[competition]:
+                    result.skipped.append(f"{label}: matched a {code} game, not {LEAGUE_PAGES[competition]}")
                     continue
                 roster = _roster(conn, (home, away), start)
                 players = {name: match_player(name, roster) for name in {line[3] for line in lines}}
@@ -225,7 +239,40 @@ def store_file(path, competition="euroleague", conn=None, odds_db=None):
     return store(json.loads(Path(path).read_text(encoding="utf-8")), answer_time(path), competition, conn, odds_db)
 
 
-def run(file=None):
+def last_answer(competition, raw_dir=None):
+    """When the league's lines were last asked for (ISO UTC), from the saved answers; None before any."""
+    saved = Path(raw_dir or RAW_DIR).glob(f"{competition}_players_*.json")
+    return max((answer_time(path) for path in saved), default=None)
+
+
+def refresh(competition, now=None):
+    """Fetch a league's lines if the last ones are older than REFRESH_MINUTES. Returns 'fetched', 'fresh',
+    'no key' or 'failed'; never raises: a page is waiting."""
+    now = now or datetime.now(timezone.utc)
+    with _lock:
+        last = last_answer(competition)
+        if last and last >= (now - timedelta(minutes=REFRESH_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ"):
+            return "fresh"
+        failed = _failed_at.get(competition)
+        if failed and now - failed < timedelta(minutes=FAILED_MINUTES):
+            return "failed"
+        key = api_key(name=KEY_NAME)
+        if not key:
+            return "no key"
+        try:
+            path, left = fetch(key, competition, now, attempts=3, wait=lambda _: time.sleep(1))
+            result = store_file(path, competition)
+            log.info("Player lines, %s: %d games, %d lines (%s requests left today)", competition, len(result.stored),
+                     result.lines, left)
+            _failed_at.pop(competition, None)
+            return "fetched"
+        except Exception as error:
+            _failed_at[competition] = now
+            log.warning("Player lines, %s: not fetched: %s", competition, error)
+            return "failed"
+
+
+def run(file=None, competition="euroleague"):
     """Fetch (or take a saved answer), store and log. Returns the exit code."""
     if file:
         path = Path(file)
@@ -234,9 +281,9 @@ def run(file=None):
         if not key:
             log.info("No %s in .env: no player lines fetched.", KEY_NAME)
             return 1
-        path, left = fetch(key)
+        path, left = fetch(key, competition)
         log.info("PropLine: saved %s (%s requests left today)", path.name, left)
-    result = store_file(path)
+    result = store_file(path, competition)
     log.info("Player lines: %d of %d games stored, %d lines (%d under way, skipped)", len(result.stored),
              result.games, result.lines, result.started)
     for line in result.skipped:
@@ -247,12 +294,13 @@ def run(file=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Fetch bookmakers' lines on Euroleague players from PropLine.")
+    parser = argparse.ArgumentParser(description="Fetch bookmakers' lines on players from PropLine.")
+    parser.add_argument("--league", choices=sorted(SPORTS), default="euroleague")
     parser.add_argument("--file", help="store this saved answer instead of fetching")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    return run(args.file)
+    return run(args.file, args.league)
 
 
 if __name__ == "__main__":

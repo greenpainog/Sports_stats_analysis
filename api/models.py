@@ -1166,7 +1166,7 @@ class Injury(BaseModel):
     status: InjuryStatus = Field(description="listed: on the report, with no status word found.")
     note: str = Field(description="The report's comment (or its line).")
     reported_at: str = Field(description="When the report was saved, ISO 8601 UTC.")
-    source: str = Field(description="Who wrote the report, as shown: 'Basketnews' (\"per Basketnews\").")
+    source: str = Field(description="Who wrote the report, as shown after \"per\": 'Basketnews'.")
     source_url: str = Field(description="The report's article.")
     position: Optional[str] = Field(None, description="As the report writes it: 'PG'.")
     status_text: Optional[str] = Field(None, description="The report's own status words: 'Game-time'.")
@@ -1394,6 +1394,24 @@ class OddsPageRequest(BaseModel):
     url: str = Field(max_length=1000, examples=["https://www.stoiximan.gr/apodoseis/kolossos-aris/0000/"],
                      description="The bookmaker page's address (Stoiximan, Superbet or bet365).")
     text: str = Field(min_length=1, max_length=2000000, description="The page's text (or, from Stoiximan, its event data as JSON).")
+
+
+class PlayerOddsLine(BaseModel):
+    player_id: int
+    market: str = Field(description="As in the player picks' markets: 'points', 'pra', 'threes', ...")
+    bookmaker: str
+    line: float
+    over_price: Optional[float] = Field(description="Decimal odds; null when that side isn't offered.")
+    under_price: Optional[float]
+
+
+class PlayerOddsResponse(BaseModel):
+    available: bool = Field(description="False on the public site, without a key, and for leagues nobody prices.")
+    status: Optional[Literal["fetched", "fresh", "failed", "closed", "no key"]] = Field(None, description=(
+        "fetched: asked for just now; fresh: asked for in the last 15 minutes; failed: the service didn't answer, so "
+        "these are the last saved lines; closed: the game has started, so nothing is asked."))
+    fetched_at: Optional[str] = Field(None, description="When these lines were read, ISO 8601 UTC; null: none yet.")
+    lines: list[PlayerOddsLine] = []
 
 
 class OddsPageResponse(BaseModel):

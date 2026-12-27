@@ -12,6 +12,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import TeamBadge from './TeamBadge.vue'
 import { getProjection } from '../lib/api.js'
+import { reportName } from '../lib/injuries.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { oddsHere } from '../lib/session.js'
 import {
@@ -136,9 +137,8 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
           <div class="absences small">
             <p class="source">
               <template v-if="p.out_from === 'page'">Missing: your what-if from Player picks.
-                <button type="button" class="link-button" @click="setOut(undefined)">{{ nba ? 'Back to everyone playing' : 'Back to the injury report' }}</button></template>
-              <template v-else-if="nba">Nobody counted as missing: no NBA injury report is loaded yet. Mark who's out on Player picks.</template>
-              <template v-else>Missing: whoever the latest injury report (per Basketnews) lists as out.</template>
+                <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
+              <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out.</template>
               <RouterLink :to="picksLink" class="source-link change">Change who's out on Player picks</RouterLink>
               <span v-if="updating" class="muted"> Updating…</span>
             </p>

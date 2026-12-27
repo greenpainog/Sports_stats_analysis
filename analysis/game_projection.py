@@ -19,6 +19,7 @@ from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_factors import game_factors
 from analysis.game_player_picks import who_is_missing
 from analysis.game_preview import _find_game, _meetings, league_loaded
+from analysis.injury_report import report_name
 from analysis.market_lines import market_lines_for
 from analysis.odds import offers_for, price_lines
 from analysis.player_projections import REGULAR_MINUTES, game_player_projections
@@ -140,9 +141,9 @@ def _method(projection):
 
 def _absence_method(s, competition):
     if competition == NBA:
-        return (f"Missing players: those you mark out on Player picks (no NBA injury report is loaded yet). Each one's "
-                f"projected points above {s.absence_from:g}, times how often he played lately, count: his team scores "
-                f"{s.absence_own:g} x that less (the backtest's best on older seasons, 2024-26; a small effect, and none "
+        return (f"Missing players: before tip-off, those the latest injury report (per {report_name(competition)}) lists "
+                f"as out, or your what-if on Player picks. Each one's projected points above {s.absence_from:g}, times "
+                f"how often he played lately, count: his team scores {s.absence_own:g} x that less (the backtest's best on older seasons, 2024-26; a small effect, and none "
                 "to see yet on 2026-27: in the NBA his teammates take over most of his shots). After weeks out, the "
                 "ratings already show most of it.")
     return (f"Missing players: before tip-off, those the latest injury report (per Basketnews) lists as out, or "

@@ -400,7 +400,8 @@ streak, home team first. The tabs are:
   number marked. A **Per game / Allowed** switch shows what each team does, or what its
   opponents do against it (points allowed, fouls drawn by opponents, ...).
 
-The injury report is **per Basketnews**. The injury script (`scripts/injuries.py`, the owner's
+The NBA's injury report comes from the NBA's official report and ESPN, through PropLine, when a coming game is
+opened. The Euroleague's is **per Basketnews**. The injury script (`scripts/injuries.py`, the owner's
 own, run on their PC) saves Basketnews's EuroLeague injury report as `scripts/injuries.json`;
 `python -m ingestion.injury_report` loads that file (the daily update does too; `--upload` also
 sends the database to Azure). Each line is matched to our players: by the report's team, then

@@ -617,7 +617,6 @@ back.
     On 2026-27 the projected score misses the margin by 11.23 points and the total by 14.69, hardly better than
     plain season averages (11.25 and 14.66); the winner was right in 64.6%. The chances hold: lines given 75% or
     more came in 77.3%. Player picks came in 65.0%, where the model said 66.5%.
-  - There is no NBA injury report: a preview counts nobody as missing until someone is marked out on Player picks.
     With everyone healthy the projected minutes of a roster add up to well over 240.
   - **Play-by-play** (`python -m ingestion.nba_play_by_play`, and the daily update): clutch time, lineups, on-floor
     questions, a player's quarters and "Who steps up", as in Europe. Two files per season: ESPN's plays (over half a
@@ -628,7 +627,15 @@ back.
     Checked on 2026-27 (458 games): lineups are sound in 441, every player's plus-minus equals the box score's in
     326 of those and 94% of player-games match (the source's own two figures agree in 99%); points, shots and the
     rest match in over 99%. Where the rotation is missing or doesn't add up, the game is left out of lineup
-    answers; a missing one is tried again on every run. There are no shot charts.
+    answers; a missing one is tried again on every run.
+    The plays also give each shot's spot, for the box score pop-up's shot chart, drawn on the NBA's own court:
+    549,904 shots, equal to the box score's attempts and makes in 99.5% of player-games. Spots are in whole feet.
+  - **Injury report** (`ingestion/nba_injuries.py`): PropLine's feed of the NBA's official report and ESPN's list,
+    into `data/nba.db`. Asked for when a coming game is opened (at most once in 30 minutes) and by the daily
+    update. The official status counts until its game starts, then ESPN's ("Day-To-Day" = questionable).
+  - **Bookmakers' player lines** (NBA and Euroleague, on the PC only): opening Player picks asks PropLine
+    (`GET /previews/{league}/{id}/player-odds`), at most once in 15 minutes per league: one request brings every
+    coming game, of the free plan's 1,000 a day. The public site neither asks nor shows them.
   - Its game lines come from The Odds API, twice a day with the Euroleague's (`ingestion/odds_api.py`), into the
     NBA's file. A game must start within 8 hours of the bookmaker's time: two teams can meet again the next day.
   - Questions (`/ask`, `/agent`, `/query`, the rankings): `competition: "nba"` reads the NBA's file

@@ -190,6 +190,17 @@ export async function getPlayerPicks(competition, sourceGameId, signal, out = nu
 }
 
 /**
+ * Bookmakers' lines on a game's players (GET /previews/{competition}/{id}/player-odds). The API asks for new ones
+ * only when this is called, and at most once in 15 minutes per league. Null when there is nothing to show (the
+ * public site, a league nobody prices, or the request failed): the page works without them.
+ */
+export async function getPlayerOdds(competition, sourceGameId, signal) {
+  const path = `/previews/${encodeURIComponent(competition)}/${encodeURIComponent(sourceGameId)}/player-odds`
+  const { status, data } = await get(path, {}, signal)
+  return status === 200 && data?.available ? data : null
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *

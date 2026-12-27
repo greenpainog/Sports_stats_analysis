@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  allowsChips, averageLine, blowoutText, counts, direction, lineChances, marketRows, picksTrackText, tableRows,
-  toggleOut,
+  allowsChips, averageLine, blowoutText, counts, direction, lineChances, marketRows, oddsByMarket,
+  pickOffers, picksTrackText, priceText, tableRows, toggleOut,
 } from './playerpicks.js'
 
 describe('lineChances', () => {
@@ -153,5 +153,24 @@ describe('counts', () => {
   it('lists his games', () => {
     expect(counts([25, 19, 2.5])).toBe('25, 19, 2.5')
     expect(counts([])).toBe('–')
+  })
+})
+
+describe("bookmakers' lines", () => {
+  const lines = [
+    { player_id: 1, market: 'points', bookmaker: 'Stoiximan', line: 20.5, over_price: 1.78, under_price: 1.93 },
+    { player_id: 1, market: 'points', bookmaker: 'Superbet', line: 24.5, over_price: null, under_price: 1.7 },
+  ]
+  it('gives a pick the price of its side and the chance at the bookmaker\'s line', () => {
+    const offers = oddsByMarket({ lines }).get('1/points')
+    const player = { markets: [{ market: 'points', mean: 24, variance: 36 }] }
+    const found = pickOffers({ market: 'points', side: 'over', line: 19.5 }, player, offers)
+    expect(found).toHaveLength(1) // Superbet has no over
+    expect(found[0]).toMatchObject({ bookmaker: 'Stoiximan', line: 20.5, price: 1.78 })
+    expect(found[0].chance).toBeCloseTo(lineChances(player.markets[0], 20.5).over)
+    expect(oddsByMarket(null).size).toBe(0)
+  })
+  it('writes a line with its prices', () => {
+    expect(lines.map(priceText)).toEqual(['20.5 · over 1.78, under 1.93', '24.5 · under 1.70'])
   })
 })
