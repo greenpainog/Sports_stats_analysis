@@ -410,6 +410,10 @@ full name or surname, players of the club's other leagues and known alternate na
 Jaiteh" is Mam Jaiteh). The preview lists each team's players with the report's own status
 (Out, Doubtful, Uncertain, Game-time...), position, round and comment, their minutes and points,
 and a **New** badge for a line's first 24 hours; players with no game here yet are listed by name.
+
+Before a game, the **+** next to a team's button marks one of its players out (type to find him), and the **×** on a
+line takes a player off the report. Both count in the projections and player picks. These changes are the reader's
+own: kept in that browser for 10 days, for all the team's games in every league, never stored on the server.
 A report replaces the last one. Each team also has an **Injury report** button that opens its
 table of the report (`...html#panathinaikos`) in a small window.
 Missed games (DNPs) are never read as injuries.

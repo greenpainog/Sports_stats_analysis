@@ -13,6 +13,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import TeamBadge from './TeamBadge.vue'
 import { getProjection } from '../lib/api.js'
 import { reportName } from '../lib/injuries.js'
+import { changesText } from '../lib/myinjuries.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { oddsHere } from '../lib/session.js'
 import {
@@ -23,6 +24,7 @@ const props = defineProps({
   league: { type: String, required: true },
   id: { type: String, required: true },
   order: { type: Array, required: true }, // ['home', 'away'] in the order shown
+  mine: { type: Object, default: () => ({}) }, // the reader's changes to the injury report: { add, remove }
 })
 
 const route = useRoute()
@@ -50,7 +52,7 @@ async function load(lines = lastLines) {
   const { signal } = controller
   lastLines = lines
   try {
-    const result = await getProjection(props.league, props.id, lines, signal, out.value)
+    const result = await getProjection(props.league, props.id, lines, signal, out.value, props.mine)
     if (signal.aborted) return
     error.value = result.error ?? (result.projection === null ? 'No projection for this game.' : null)
     if (result.projection) p.value = result.projection
@@ -69,7 +71,7 @@ watch([() => props.league, () => props.id], () => {
   p.value = null
   load({})
 }, { immediate: true })
-watch(out, () => {
+watch([out, () => props.mine.add, () => props.mine.remove], () => {
   updating.value = true
   load()
 })
@@ -138,7 +140,7 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
             <p class="source">
               <template v-if="p.out_from === 'page'">Missing: your what-if from Player picks.
                 <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
-              <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out.</template>
+              <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out{{ changesText(mine) }}.</template>
               <RouterLink :to="picksLink" class="source-link change">Change who's out on Player picks</RouterLink>
               <span v-if="updating" class="muted"> Updating…</span>
             </p>

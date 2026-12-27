@@ -17,7 +17,7 @@ from analysis import projections
 from analysis.projections import clear_cache, load_all_games
 from api.main import app
 from database.repositories import save_game_bundle
-from database.schema import create_tables
+from database.schema import INJURIES_TABLE_SQL, create_tables
 
 # No decay, no prior, no other-league/team discount: plain averages, easy to check by hand.
 FLAT = PlayerSettings(minutes_half_life=1e9, rate_half_life=1e9, other_league_minutes=1, other_league_rates=1,
@@ -415,6 +415,42 @@ def test_what_if_he_is_out(league):
     nobody = game_player_picks("euroleague", "E3", out=[])
     assert nobody.out_from == "page" and nobody.missing == {"home": [], "away": []}
     assert sorted(row.name for row in nobody.players["away"]) == ["Ace", "Mover"]
+
+
+def test_my_own_changes_to_the_injury_report(league):
+    conn = db.get_connection()
+    conn.execute(INJURIES_TABLE_SQL)
+    with conn:
+        conn.execute("""INSERT INTO fixtures (season_id, source, source_game_id, start_time, home_team_id, away_team_id)
+                        SELECT season_id, source, 'E4', '2026-10-22T18:00:00Z', ?, ? FROM games LIMIT 1""",
+                     (league["Alpha"], league["Beta"]))
+        conn.execute("INSERT INTO injuries VALUES (?, ?, 'out', '', '2026-10-21T10:00:00Z', 'basketnews', 'https://basketnews.com/x')",
+                     (league["Bo"], league["Beta"]))
+    conn.close()
+    clear_cache()
+    client = TestClient(app)
+
+    def missing(kind, query="", game="E4"):
+        response = client.get(f"/previews/euroleague/{game}/{kind}{query}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["out_from"] == "report"
+        return {side: [(m["player"]["name"], m["status"]) for m in body[side]["missing"]] for side in ("home", "away")}, body
+
+    ace, bo = league["Ace"], league["Bo"]
+    for kind in ("players", "projection"):
+        assert missing(kind)[0] == {"home": [], "away": [("Bo", "out")]}
+        assert missing(kind, f"?add={ace}")[0] == {"home": [("Ace", "out")], "away": [("Bo", "out")]}
+        assert missing(kind, f"?add={ace}&remove={bo}")[0] == {"home": [("Ace", "out")], "away": []}
+        assert missing(kind, "?add=99999")[0] == {"home": [], "away": [("Bo", "out")]}  # nobody of these teams
+        assert missing(kind, f"?add={ace}", game="E3")[0] == {"home": [], "away": []}  # already played: nothing to change
+        assert client.get(f"/previews/euroleague/E4/{kind}?add=ace").status_code == 422
+    factors = missing("projection", f"?add={ace}&remove={bo}")[1]["factors"]
+    assert "Alpha, marked out by you: Ace." in factors["home"]
+    assert not any("injury report" in s for s in factors["away"])
+    # Nothing was stored: the next reader gets the report as it is.
+    assert missing("players")[0] == {"home": [], "away": [("Bo", "out")]}
+    clear_cache()
 
 
 def test_a_missing_scorer_moves_the_team_projection(league, monkeypatch):

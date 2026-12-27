@@ -154,8 +154,10 @@ def _players(conn, ids):
     return dict(conn.execute(f"SELECT id, name FROM players WHERE id IN ({marks})", sorted(ids)).fetchall())
 
 
-def team_factors(conn, team_id, code, season, season_start, before, league_rotation=None):
-    """The sentences for one team before a game of league `code` starting at `before`."""
+def team_factors(conn, team_id, code, season, season_start, before, league_rotation=None, added=(),
+                 removed=(), injuries=None):
+    """The sentences for one team before a game of league `code` starting at `before`.
+    added, removed: the reader's own changes to the injury report (player ids); injuries: {player_id: Injury}."""
     name = _names(conn, {team_id}).get(team_id, "?")
     games = _team_games(conn, team_id, before, season_start)
     result = TeamFactors(team_id, name)
@@ -218,16 +220,19 @@ def team_factors(conn, team_id, code, season, season_start, before, league_rotat
 
     # Absences, from the latest report (never inferred from missed games).
     rows = conn.execute(
-        """SELECT p.name, i.status, i.reported_at, i.source FROM injuries i JOIN players p ON p.id = i.player_id
+        """SELECT p.name, i.status, i.reported_at, i.source, i.player_id FROM injuries i JOIN players p ON p.id = i.player_id
            WHERE i.team_id = ? AND i.status != 'available' ORDER BY i.status, p.name""", (team_id,)).fetchall()
-    rows = [r for r in rows if _days(r[2], before) <= REPORT_DAYS]
+    rows = [r for r in rows if _days(r[2], before) <= REPORT_DAYS and r[4] not in added and r[4] not in removed]
     if rows:
         say(f"{name} on the injury report ({rows[0][3].capitalize()}, {rows[0][2][:10]}): "
-            + ", ".join(f"{player} ({status})" for player, status, _at, _src in rows) + ".")
+            + ", ".join(f"{player} ({status})" for player, status, _at, _src, _id in rows) + ".")
+    mine = sorted(injuries[i].name for i in added if injuries[i].team_id == team_id)
+    if mine:
+        say(f"{name}, marked out by you: " + ", ".join(mine) + ".")
     return result
 
 
-def game_factors(code, season, home_id, away_id, before):
+def game_factors(code, season, home_id, away_id, before, added=(), removed=(), injuries=None):
     """{'home': TeamFactors, 'away': TeamFactors} for a game of league `code` starting at `before`."""
     conn = get_connection(NBA if code == LEAGUE_PAGES[NBA] else None)
     try:
@@ -236,7 +241,8 @@ def game_factors(code, season, home_id, away_id, before):
                WHERE s.name = ?""", (season,)).fetchone()[0] or before
         # A team's season starts with its first game of any league that season (the Euroleague can start first).
         league_rotation = _league_rotation(conn, code, season, before)
-        return {side: team_factors(conn, tid, code, season, season_start, before, league_rotation)
+        return {side: team_factors(conn, tid, code, season, season_start, before, league_rotation, added, removed,
+                                   injuries)
                 for side, tid in (("home", home_id), ("away", away_id))}
     finally:
         conn.close()
