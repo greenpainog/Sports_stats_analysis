@@ -26,19 +26,20 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from analysis.game_preview import _find_game
+from analysis.game_preview import _find_game, league_loaded
 from analysis.injuries import team_injuries
-from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKET_NAMES, MARKETS, PICK_FROM,
+from analysis.player_projections import (DEFAULT_SETTINGS, MARKET_NAMES, MARKETS, PICK_FROM,
                                          PICK_MARKETS, PICK_MIN_MOVE, REGULAR_MINUTES, SAME_POSITION,
                                          cached_player_lines, game_player_projections, market_value,
-                                         season_average_pick)
+                                         season_average_pick, settings_for)
 
 OPPONENT_SMALL_GAMES = 5  # fewer of the opponent's games this season: flagged as a small sample
 from analysis.projections import cached_games, cached_models_before
-from analysis.stat_query import COMPETITIONS, QueryError
-from database.db import get_connection
+from analysis.stat_query import LEAGUE_PAGES, QueryError
+from database.db import NBA, get_connection
 
 BACKTEST = Path(__file__).resolve().parent.parent / "data" / "projections" / "player_backtest.json"
+NBA_BACKTEST = BACKTEST.with_name("player_backtest_nba.json")
 PICK_MIN_GAMES = 3  # his games this season (the backtest's rule)
 NO_PICK_STATUSES = ("out", "doubtful")  # on the latest injury report
 PICKS_PER_PLAYER = 2
@@ -148,9 +149,10 @@ class _Game:
     values: dict  # market -> value
 
 
-def _season_games(player_ids, season, before):
-    """{player_id: [_Game]} this season before `before`, every league, oldest first."""
-    games, (lines, _) = cached_games(), cached_player_lines()
+def _season_games(player_ids, season, before, competition=None):
+    """{player_id: [_Game]} this season before `before`, every league played together with
+    `competition`, oldest first."""
+    games, (lines, _) = cached_games(competition), cached_player_lines(competition)
     wanted = set(player_ids)
     found = {player_id: [] for player_id in wanted}
     for competition, played in games.items():
@@ -192,7 +194,7 @@ def _row(name, projection, history, opponent_id, injury=None, everyone=None):
         markets.append(MarketLine(
             market, MARKET_NAMES[market], round(projection.means[market], 2), spread[0] if spread else None,
             spread[1] if spread else None, None if variance is None else round(variance, 4),
-            CHANCE_SHRINK.get(market, 1.0), None if average is None else round(average, 2),
+            projection.settings.shrink(market), None if average is None else round(average, 2),
             [g.values[market] for g in recent], [g.values[market] for g in versus],
             _moved(projection.means[market], everyone.means[market] if everyone else None),
             _moved(projection.means[market], projection.opponent["without"][market] if projection.opponent else None)))
@@ -209,14 +211,17 @@ def _row(name, projection, history, opponent_id, injury=None, everyone=None):
                      round(off, 1) if off >= MOVED else None)
 
 
-def _reasons(row, market_line, history, possessions, opponent_name, missing=(), opponent=None, blowout=None):
+def _reasons(row, market_line, history, possessions, opponent_name, missing=(), opponent=None, blowout=None,
+             competition=None):
     """The pick's reasons. blowout: {"team": its name, "margin"} when blowout risk moves his minutes."""
     label = market_line.label.lower()
+    leagues = "" if competition == NBA else " (every league)"
+    elsewhere = "earlier seasons" if competition == NBA else "earlier seasons and other leagues"
     low, high = market_line.low, market_line.high
     reasons = [f"Projection {market_line.mean:.1f} {label} in {row.minutes:.0f} minutes"
                + (f" (80% range {low} to {high})." if low is not None else ".")]
     recent = market_line.last_games
-    reasons.append(f"This season {market_line.season_average:.1f} a game in {row.games} games (every league); "
+    reasons.append(f"This season {market_line.season_average:.1f} a game in {row.games} games{leagues}; "
                    f"last {len(recent)}, latest first: {', '.join(_number(v) for v in recent)}.")
     last_minutes = _average([g.minutes for g in history[-LAST_GAMES:]])
     reasons.append(f"Minutes: {row.minutes:.1f} projected; {last_minutes:.1f} a game in his last "
@@ -227,7 +232,7 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=(), 
         season = sum(g.values[market_line.market] for g in history) / played * 36
         if season > 0 and abs(projected / season - 1) >= 0.05:
             reasons.append(f"Per 36 minutes: {projected:.1f} projected, {season:.1f} this season (the model also "
-                           f"weighs his earlier seasons and other leagues, and the league average for his position).")
+                           f"weighs his {elsewhere}, and the league average for his position).")
     if missing and (row.everyone_minutes is not None or market_line.everyone_mean is not None):
         names = ", ".join(m.name for m in missing)
         minutes = row.everyone_minutes if row.everyone_minutes is not None else row.minutes
@@ -268,7 +273,7 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=(), 
     return reasons
 
 
-def _picks(players, projections, histories, possessions, names, opponent, missing, blowout=None):
+def _picks(players, projections, histories, possessions, names, opponent, missing, blowout=None, competition=None):
     """The strongest leans: PICK_FROM or more, at most PICKS_PER_PLAYER per player, PICKS_SHOWN in all.
     blowout: 'home'/'away' -> {"team", "margin"} or None."""
     blowout = blowout or {}
@@ -297,66 +302,71 @@ def _picks(players, projections, histories, possessions, names, opponent, missin
         picks.append(Pick(row.player_id, row.name, side, m.market, direction, line, text, round(chance, 3),
                           m.mean, _reasons(row, m, histories[row.player_id], possessions,
                                            names[opponent[side]], counted, projections[row.player_id].opponent,
-                                           blowout.get(side))))
+                                           blowout.get(side), competition)))
         if len(picks) == PICKS_SHOWN:
             break
     return picks
 
 
-def _method(possessions):
+def _method(possessions, competition=None):
+    nba, settings = competition == NBA, settings_for(competition)
     pace = (f"scaled to the {possessions:.1f} possessions the team model expects in this game"
             if possessions is not None else "at the usual pace of his games")
     return [
-        "Minutes from his recent games: a game counts half after 4 of his games, and games in another league "
-        "count 10% (rotations differ between leagues).",
+        f"Minutes from his recent games: a game counts half after {settings.minutes_half_life:g} of his games"
+        + ("." if nba else ", and games in another league count 10% (rotations differ between leagues)."),
         "Output per possession on the floor (shots, rebounds, assists and the rest) from a longer run of his "
         "games, mixed with the league average for his position.",
         f"Every counting stat is {pace}. Points = 2 x 2-pointers + 3 x 3-pointers + free throws; the combos are "
         "sums.",
         "The chance of each side of a line comes from a count curve fitted to the model's past misses in this "
         "league.",
-        "Picks: a bookmaker's line usually sits near a player's season average (every league). A pick is the "
+        f"Picks: a bookmaker's line usually sits near a player's season average{'' if nba else ' (every league)'}. "
+        "A pick is the "
         f"side of the half point next to it where the projection moved at least {PICK_MIN_MOVE:g} of its spread "
         f"away from that average, and the model gives {PICK_FROM:.0%} or more. Players with {PICK_MIN_GAMES}+ "
         f"games this season and 15+ projected minutes, at most {PICKS_PER_PLAYER} per player; lines of 0.5 are "
         "left out (too obvious to price).",
-        _absences_method(),
+        _absences_method(settings, nba),
         "The opponent's defence: what players got against this opponent this season next to what they usually "
         "get (so a team that faced good shooters isn't blamed for their usual threes), for guards, forwards and "
-        "centers. Recent games count more, its games in its other league count half, and a few games say "
+        f"centers. Recent games count more, {'' if nba else 'its games in its other league count half, '}and a few games say "
         "little: it's mixed with \"as usual\" until they add up. On earlier seasons this brought the "
         "projections closer. A player's own games against the opponent added nothing on top, so they're "
         "listed in the reasons but left out of the numbers.",
-        _blowout_method(),
-        "A projection assumes he plays; bookmakers void a line when he doesn't. Before tip-off, players the latest "
-        "injury report (per Basketnews) lists as out or doubtful get no pick.",
+        _blowout_method(settings, nba),
+        "A projection assumes he plays; bookmakers void a line when he doesn't. "
+        + ("No NBA injury report is loaded yet: check who plays, and mark who doesn't." if nba else
+           "Before tip-off, players the latest injury report (per Basketnews) lists as out or doubtful get no pick."),
     ]
 
 
-def _blowout_method(settings=DEFAULT_SETTINGS):
+def _blowout_method(settings=DEFAULT_SETTINGS, nba=False):
     if settings.blowout_weight <= 0:
         return "Not in the model: blowout risk (starters sitting out the end of a lopsided game)."
     return (f"Blowout risk: when the team model expects either side to win by more than {settings.blowout_from:g}, "
             f"starters tend to sit the end of the game. So a share of each player's minutes above "
             f"{settings.blowout_pivot:g} comes off: {settings.blowout_weight:.0%} for each point of the margin "
             f"above {settings.blowout_from:g}, at most {settings.blowout_cap:.0%}; his output per minute stays. "
-            "The margin is the team model's from the two teams' ratings, before who's missing. On the backtest, "
+            "The margin is the team model's from the two teams' ratings, before who's missing."
+            + (" The NBA's own numbers, picked on its 2024-26 games." if nba else " On the backtest, "
             "starters (25+ minutes) in games expected to go 12+ either way had been projected 2.4 minutes too "
             "many; now 0.3 (2024-26), 0.5 on 2026-27's 32. The bench stays as it is: giving it more minutes made "
-            "its projections worse (garbage time often goes to players without a projection).")
+            "its projections worse (garbage time often goes to players without a projection)."))
 
 
-def _absences_method(settings=DEFAULT_SETTINGS):
+def _absences_method(settings=DEFAULT_SETTINGS, nba=False):
     share = settings.absence_minutes
-    text = ("Who's missing: before tip-off, the players the latest injury report (per Basketnews) lists as out, or "
-            f"the ones you mark out. A missing regular ({REGULAR_MINUTES}+ projected minutes) leaves ")
+    who = ("the players you mark out" if nba else "before tip-off, the players the latest injury report (per "
+           "Basketnews) lists as out, or the ones you mark out")
+    text = (f"Who's missing: {who}. A missing regular ({REGULAR_MINUTES}+ projected minutes) leaves ")
     if share <= 0:
         return text + "nothing to hand out: on earlier seasons, handing out his minutes made the projections worse."
     position = ("almost all to his own position" if SAME_POSITION >= 50
                 else f"{SAME_POSITION:g} times as much to his own position")
     text += f"{share:.0%} of his minutes to the teammates who play, {position} and to those with room for minutes."
     replaced = settings.absence_replacement
-    if replaced > 0:
+    if replaced > 0 and not nba:
         text += (f" {replaced:.0%} of that goes instead to the teammates who come on when he sits, from this "
                  "season's play-by-play (Greek league games use the club's Euroleague or EuroCup minutes; without "
                  "play-by-play it all goes by position).")
@@ -367,13 +377,16 @@ def _absences_method(settings=DEFAULT_SETTINGS):
     if settings.absence_rates <= 0:
         text += (" His shots, rebounds and assists aren't shared out on top (that made the projections worse "
                  "too): the extra minutes bring their own.")
+    else:
+        text += (f" {settings.absence_rates:.0%} of the shots, rebounds and assists those extra minutes don't cover "
+                 "is shared among his teammates too.")
     return text
 
 
 def _track_record(competition):
     """How the page's picks did in the league's newest season of the backtest, or None before it's run."""
     try:
-        leagues = json.loads(BACKTEST.read_text(encoding="utf-8")).get("leagues", {})
+        leagues = json.loads((NBA_BACKTEST if competition == NBA else BACKTEST).read_text(encoding="utf-8")).get("leagues", {})
     except (OSError, ValueError):
         return None
     seasons = leagues.get(competition)
@@ -386,7 +399,7 @@ def _track_record(competition):
     return {"season": season, "player_games": seasons[season].get("player_games"), **rule}
 
 
-def _missing(team, statuses, injuries, team_id, absent):
+def _missing(team, statuses, injuries, team_id, absent, settings=DEFAULT_SETTINGS):
     """[MissingPlayer] of one team: its roster's missing, most minutes handed out first, then anyone the report
     lists as out who hasn't played for the team this season."""
     rows = []
@@ -395,7 +408,7 @@ def _missing(team, statuses, injuries, team_id, absent):
                                      "nobody's numbers move for him.")
         rows.append(MissingPlayer(player_id, name, statuses.get(player_id),
                                   round(absence.minutes, 1) if absence else None,
-                                  round(DEFAULT_SETTINGS.absence_minutes * absence.missing, 1) if absence else None,
+                                  round(settings.absence_minutes * absence.missing, 1) if absence else None,
                                   note))
     rows.sort(key=lambda m: (-(m.handed_out or 0), m.name))
     listed = {m.player_id for m in rows}
@@ -432,11 +445,13 @@ def game_player_picks(competition, source_game_id, out=None):
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
     injury report lists as out (nobody for a game already played).
     Raises QueryError when nothing earlier is known to project from."""
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    conn = get_connection()
+    if competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
+    if not league_loaded(competition):
+        return None
+    conn = get_connection(competition)
     try:
-        game = _find_game(conn, COMPETITIONS[competition], source_game_id)
+        game = _find_game(conn, LEAGUE_PAGES[competition], source_game_id)
         if game is None:
             return None
         names = dict(conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)",
@@ -445,7 +460,8 @@ def game_player_picks(competition, source_game_id, out=None):
     finally:
         conn.close()
     home_id, away_id, season, start = game["home_id"], game["away_id"], game["season"], game["start_time"]
-    team = cached_models_before(start)[competition].project(competition, season, home_id, away_id, start_time=start)
+    team = cached_models_before(start, competition)[competition].project(competition, season, home_id, away_id,
+                                                                         start_time=start)
     possessions = team.possessions if team is not None else None
     margin = team.means[("game", "margin")] if team is not None else None
     statuses = {player_id: injury.status for player_id, injury in injuries.items()}
@@ -455,18 +471,19 @@ def game_player_picks(competition, source_game_id, out=None):
         raise QueryError("No earlier games for either roster to project from.")
     ids = {"home": home_id, "away": away_id}
     opponent = {"home": away_id, "away": home_id}
-    histories = _season_games([p.player_id for t in sides.values() for _, p in t.players], season, start)
+    histories = _season_games([p.player_id for t in sides.values() for _, p in t.players], season, start,
+                              competition)
     players = {side: [_row(name, p, histories[p.player_id], opponent[side], statuses.get(p.player_id),
                            t.everyone.get(p.player_id)) for name, p in t.players] for side, t in sides.items()}
-    missing = {side: _missing(t, statuses, injuries, ids[side], absent) for side, t in sides.items()}
+    missing = {side: _missing(t, statuses, injuries, ids[side], absent, settings_for(competition)) for side, t in sides.items()}
     projections = {p.player_id: p for t in sides.values() for _, p in t.players}
     blowout = {side: None if t.blowout is None else {"team": names.get(ids[side]), **t.blowout}
                for side, t in sides.items()}
     return GamePlayerPicks(competition, season, source_game_id, start, home_id, away_id,
                            {ids["home"]: names.get(home_id, "Home"), ids["away"]: names.get(away_id, "Away")},
                            None if possessions is None else round(possessions, 1), players,
-                           _picks(players, projections, histories, possessions, names, opponent, missing, blowout),
-                           _method(possessions),
+                           _picks(players, projections, histories, possessions, names, opponent, missing, blowout, competition),
+                           _method(possessions, competition),
                            _track_record(competition), missing, out_from,
                            {side: _allows(t) for side, t in sides.items()},
                            {side: None if b is None else {"margin": round(b["margin"], 1), "share": round(b["share"], 3)}

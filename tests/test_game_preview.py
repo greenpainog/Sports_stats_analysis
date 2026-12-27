@@ -128,7 +128,7 @@ def test_played_game_and_unknown_ids(league):
     assert game_preview("euroleague", "E2026-99", now=NOW) is None
     assert game_preview("greek_league", "E2026-9", now=NOW) is None  # the id belongs to another league
     with pytest.raises(QueryError):
-        game_preview("nba", "E2026-9")
+        game_preview("nfl", "E2026-9")
 
 
 def test_endpoint(league):
@@ -148,4 +148,4 @@ def test_endpoint(league):
     assert body["home"]["venue_stats"]["home"]["stats"][0] == {
         "stat": "points", "value": 82.5, "rank": 2, "opponent": 75, "opponent_rank": 1}
     assert client.get("/previews/euroleague/E2026-99").status_code == 404
-    assert client.get("/previews/nba/E2026-9").status_code == 422
+    assert client.get("/previews/nfl/E2026-9").status_code == 422

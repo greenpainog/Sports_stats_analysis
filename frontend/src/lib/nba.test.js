@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { boxColumns, cell, didNotPlay } from './boxscore.js'
 import { gameRows as playerGames, seasonRows, splits } from './player.js'
 import { lineCells } from './shotchart.js'
-import { firstSeason, hasPreviews, leagueColumns } from './stats.js'
+import { firstSeason, leagueColumns } from './stats.js'
 import { GAME_COLUMNS, gameRows, historyRows, placeLine } from './team.js'
 
 describe('box score', () => {
@@ -67,7 +67,6 @@ describe('player page', () => {
   })
 })
 
-it('has no previews yet, and three seasons', () => {
-  expect([hasPreviews('nba'), hasPreviews('eurocup')]).toEqual([false, true])
+it('has three seasons', () => {
   expect([firstSeason('nba'), firstSeason('greek_league')]).toEqual(['2024-25', '2007-08'])
 })

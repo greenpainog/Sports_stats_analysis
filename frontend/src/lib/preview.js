@@ -5,7 +5,7 @@ import { NEUTRAL_STATS, ordinal, rankTone, rosterRows, roundText, statValue } fr
 import { formatDate } from './results.js'
 import { scoreText, venueWord } from './matchup.js'
 import { leagueShort } from './player.js'
-import { formatAverage, leagueName } from './stats.js'
+import { firstSeason, formatAverage, leagueName } from './stats.js'
 
 const WHEN = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
 const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -48,7 +48,7 @@ export function better(stat, awayRank, homeRank) {
 
 const LEADERS = [
   { stat: 'points', label: 'PPG' }, { stat: 'total_rebounds', label: 'RPG' },
-  { stat: 'assists', label: 'APG' }, { stat: 'pir', label: 'PIR' },
+  { stat: 'assists', label: 'APG' }, { stat: 'pir', label: 'PIR' }, { stat: 'efficiency', label: 'EFF' },
 ]
 
 /** The season leaders card: per stat, each team's leader. A side without one is null. */
@@ -73,7 +73,7 @@ export const TEAM_STATS = [
   ['total_rebounds', 'Rebounds'], ['offensive_rebounds', 'Offensive rebounds'], ['assists', 'Assists'],
   ['turnovers', 'Turnovers'], ['steals', 'Steals'], ['blocks', 'Blocks'], ['fg2_pct', '2P%'], ['fg3_pct', '3P%'],
   ['fg3_attempted', '3P attempts'], ['ft_pct', 'FT%'], ['ft_attempted', 'Free throw attempts'],
-  ['fouls_committed', 'Fouls'], ['pir', 'PIR'],
+  ['fouls_committed', 'Fouls'], ['pir', 'PIR'], ['efficiency', 'Efficiency'],
 ]
 
 function statOf(team, stat) {
@@ -146,7 +146,7 @@ export function headToHead(preview) {
   const wins = (side) => rows.filter((r) => r.winner === preview[side].team.id).length
   const away = wins('away')
   const home = wins('home')
-  let summary = 'No meetings in the loaded seasons (2007-08 on).'
+  let summary = `No meetings in the loaded seasons (${firstSeason(preview.competition)} on).`
   if (rows.length) {
     const count = `${rows.length} meeting${rows.length === 1 ? '' : 's'}`
     if (away === home) summary = `${count}, ${away}-${home}.`

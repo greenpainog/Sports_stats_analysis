@@ -187,7 +187,7 @@ def test_mistakes(league):
     with pytest.raises(QueryError, match="hasn't played for Alpha"):
         without_player(league["Alpha"], league["Rival"])
     with pytest.raises(QueryError, match="competition"):
-        without_player(league["Alpha"], league["Star"], competition="nba")
+        without_player(league["Alpha"], league["Star"], competition="nfl")
     assert without_player(league["Alpha"], 9999) is None
 
 

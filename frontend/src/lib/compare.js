@@ -21,7 +21,7 @@ export const COMPARE_GROUPS = [
     ['steals', 'Steals'], ['blocks', 'Blocks'], ['blocks_against', 'Shots blocked'],
     ['fouls_committed', 'Fouls'], ['fouls_received', 'Fouls drawn'],
   ] },
-  { title: 'Overall', rows: [['pir', 'PIR']] },
+  { title: 'Overall', rows: [['pir', 'PIR'], ['efficiency', 'Efficiency']] },
 ]
 
 /**

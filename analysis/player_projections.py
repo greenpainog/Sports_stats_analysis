@@ -60,9 +60,9 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 
-from analysis.projections import _cache, cached_games, cached_replay, last_game_before, walk_all
-from analysis.stat_query import COMPETITIONS
-from database.db import get_connection
+from analysis.projections import cache_for, cached_games, cached_replay, last_game_before, walk_all
+from analysis.stat_query import LEAGUE_PAGES
+from database.db import NBA, get_connection
 
 # Counted stats: each gets an output per possession on the floor.
 COUNTED = ("fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted",
@@ -98,7 +98,7 @@ MARKET_NAMES = {
     "points_rebounds": "Points + rebounds", "points_assists": "Points + assists",
     "rebounds_assists": "Rebounds + assists",
 }
-TEAM_MINUTES = 200  # five players x 40 minutes
+GAME_MINUTES = 40
 POSITIONS = ("Guard", "Forward", "Center")
 ALLOWS_MARKETS = ("points", "rebounds", "assists", "threes")  # the page's "what the opponent allows"
 MISS_WINDOW = 6000  # player-games of misses kept per league and market
@@ -136,7 +136,7 @@ REGULAR_MINUTES = 10  # a missing player counts from this many projected minutes
 # The backtest's missing: regulars who played this share of the team's recent games. Lower (0.2-0.6) counted
 # the 13th-16th men of a Euroleague roster who sit by turns, whose places are taken by others already projected.
 MIN_PRESENCE = 0.8
-MAX_MINUTES = 38  # a teammate's absence pushes nobody past this
+MAX_MINUTES = 38  # a teammate's absence pushes nobody past this (of 40; in the NBA settings.max_minutes)
 SAME_POSITION = 100.0  # his minutes go this many times more to his own position: almost all (tried 1, 2, 4, 8)
 MADE_FOLLOWS = {"fg2_made": "fg2_attempted", "fg3_made": "fg3_attempted", "ft_made": "ft_attempted"}
 
@@ -190,9 +190,28 @@ class PlayerSettings:
     blowout_pivot: float = 18.0  # minutes: the share of his minutes above this comes off
     blowout_cap: float = 0.5
     blowout_underdog: float = 1.0  # the underdog's share, x the favourite's
+    game_minutes: float = GAME_MINUTES  # a game without overtime: 40 in Europe
+    max_minutes: float = MAX_MINUTES
+    # {market: a chance's pull toward 50-50} of this league's own (None: CHANCE_SHRINK).
+    chance_shrink: dict | None = field(default=None, hash=False, compare=False)
+
+    def shrink(self, market):
+        return (CHANCE_SHRINK if self.chance_shrink is None else self.chance_shrink).get(market, 1.0)
 
 
 DEFAULT_SETTINGS = PlayerSettings()
+# The NBA's own, picked on 2024-26 as Europe's were (python -m eval.backtest_player_projections --nba): the miss
+# against the season-average baseline went from 0.9683 to 0.9665 of it, and on 2026-27 from 0.9816 to 0.9778.
+NBA_SETTINGS = PlayerSettings(
+    game_minutes=48, max_minutes=40, minutes_half_life=3, minutes_prior_games=0.25, blowout_weight=0.01,
+    chance_shrink={
+        "points": 0.9, "rebounds": 0.95, "assists": 1.0, "threes": 1.0, "threes_attempted": 1.0, "twos": 1.0,
+        "twos_attempted": 0.95, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.95, "blocks": 0.95,
+        "turnovers": 1.0, "pra": 0.9, "points_rebounds": 0.9, "points_assists": 0.9, "rebounds_assists": 1.0})
+
+
+def settings_for(competition):
+    return NBA_SETTINGS if competition == NBA else DEFAULT_SETTINGS
 
 
 @dataclass
@@ -290,12 +309,12 @@ class PlayerProjection:
 
     def chance(self, market, line, side="over", shrink=None):
         """The model's chance that `side` of `line` wins, or None when the spread isn't known yet.
-        shrink: {market: pull toward 50-50}, CHANCE_SHRINK by default ({} for the curve's own chance)."""
+        shrink: {market: pull toward 50-50}, the league's own by default ({} for the curve's own chance)."""
         variance = self.variances.get(market)
         if variance is None:
             return None
         over = chance_over(self.means[market], variance, line)
-        over = 0.5 + (CHANCE_SHRINK if shrink is None else shrink).get(market, 1.0) * (over - 0.5)
+        over = 0.5 + (self.settings.shrink(market) if shrink is None else shrink.get(market, 1.0)) * (over - 0.5)
         return over if side == "over" else 1 - over
 
     def range(self, market):
@@ -512,7 +531,7 @@ class PlayerModel:
             presence = self.presence(team_id, competition, season, player_id)
             gone = self._base(player_id, team_id, competition, season, expected_possessions) if presence > 0 else None
             if gone is not None and gone.minutes >= REGULAR_MINUTES:
-                on_floor = gone.minutes / 40 * gone.pace
+                on_floor = gone.minutes / s.game_minutes * gone.pace
                 points = market_value("points", {stat: gone.rates[stat] * on_floor for stat in COUNTED})
                 absences.append((Absence(player_id, presence, gone.minutes, presence * gone.minutes, points), gone))
         share = self.blowout_share(expected_margin)
@@ -522,27 +541,27 @@ class PlayerModel:
         minutes = {player_id: b.minutes for player_id, b in bases.items()}
         for absence, gone in absences:
             weights = {player_id: (SAME_POSITION if b.position and b.position == gone.position else 1.0)
-                       * b.minutes * max(0.0, MAX_MINUTES - minutes[player_id]) for player_id, b in bases.items()}
+                       * b.minutes * max(0.0, s.max_minutes - minutes[player_id]) for player_id, b in bases.items()}
             total = sum(weights.values())
             if total <= 0:
                 continue
             shares = {player_id: weight / total for player_id, weight in weights.items()}
             replacing = self.replacements(team_id, season, absence.player_id,
-                                          [p for p in bases if minutes[p] < MAX_MINUTES])
+                                          [p for p in bases if minutes[p] < s.max_minutes])
             if replacing and s.absence_replacement > 0:
                 shares = {p: (1 - s.absence_replacement) * part + s.absence_replacement * replacing.get(p, 0.0)
                           for p, part in shares.items()}
             for player_id, part in shares.items():
                 added = s.absence_minutes * absence.missing * part
-                minutes[player_id] += min(added, max(0.0, MAX_MINUTES - minutes[player_id]))
+                minutes[player_id] += min(added, max(0.0, s.max_minutes - minutes[player_id]))
 
         factors = {stat: 1.0 for stat in COUNTED}
         for stat in (COUNTED if absences else ()):
             if stat in MADE_FOLLOWS:
                 continue
-            left = sum(a.presence * g.rates[stat] * g.minutes / 40 * g.pace for a, g in absences)
-            covered = sum((minutes[p] - b.minutes) / 40 * b.pace * b.rates[stat] for p, b in bases.items())
-            volume = sum(minutes[p] / 40 * b.pace * b.rates[stat] for p, b in bases.items())
+            left = sum(a.presence * g.rates[stat] * g.minutes / s.game_minutes * g.pace for a, g in absences)
+            covered = sum((minutes[p] - b.minutes) / s.game_minutes * b.pace * b.rates[stat] for p, b in bases.items())
+            volume = sum(minutes[p] / s.game_minutes * b.pace * b.rates[stat] for p, b in bases.items())
             gap = s.absence_rates * max(0.0, left - covered)
             factors[stat] = 1 + gap / volume if volume > 0 else 1.0
         for made, attempted in MADE_FOLLOWS.items():
@@ -653,7 +672,7 @@ class PlayerModel:
         competition, minutes_var = start.competition, start.minutes_var
         minutes = start.minutes if minutes is None else minutes
         rates = start.rates if rates is None else rates
-        on_floor = minutes / 40 * start.pace
+        on_floor = minutes / s.game_minutes * start.pace
         counted = {stat: rates[stat] * on_floor for stat in COUNTED}
 
         minutes_scale, dispersions = self._spread(competition)
@@ -821,24 +840,34 @@ class PlayerModel:
 
 # --- data ---------------------------------------------------------------------
 
+def _connection(games_by_competition):
+    return get_connection(NBA if NBA in games_by_competition else None)
+
+
+def _position(name):
+    """'Point Guard' -> 'Guard' (the NBA's list has both kinds); as it is otherwise."""
+    return next((p for p in POSITIONS if name and name.endswith(p)), name)
+
+
 def load_player_lines(games_by_competition):
     """{game_id: [PlayerLine]} for the played games given ({competition: [Played]}), and {player_id: position}."""
     possessions = {g.game_id: g.possessions for games in games_by_competition.values() for g in games}
     stats = ("minutes", *COUNTED)
-    conn = get_connection()
+    conn = _connection(games_by_competition)
     try:
         rows = conn.execute(
             f"""SELECT game_id, team_id, player_id, stat_name, stat_value FROM game_stats
                 WHERE entity_type = 'player' AND period = 'match' AND stat_name IN ({','.join('?' * len(stats))})
                   AND game_id IN (SELECT value FROM json_each(?))""",
             (*stats, json.dumps(list(possessions)))).fetchall()
-        positions = dict(conn.execute("SELECT id, position FROM players").fetchall())
+        positions = {player_id: _position(name) for player_id, name in conn.execute("SELECT id, position FROM players")}
     finally:
         conn.close()
     raw = {}
     for game_id, team_id, player_id, stat, value in rows:
         if game_id in possessions:
             raw.setdefault((game_id, team_id, player_id), {})[stat] = value or 0
+    full = 5 * (settings_for(NBA) if NBA in games_by_competition else DEFAULT_SETTINGS).game_minutes
     team_minutes = {}
     for (game_id, team_id, _), values in raw.items():
         team_minutes[(game_id, team_id)] = team_minutes.get((game_id, team_id), 0) + values.get("minutes", 0)
@@ -848,7 +877,7 @@ def load_player_lines(games_by_competition):
         if minutes <= 0:
             continue
         total = team_minutes[(game_id, team_id)]
-        share = minutes / (total if total >= 0.75 * TEAM_MINUTES else TEAM_MINUTES) * 5
+        share = minutes / (total if total >= 0.75 * full else full) * 5
         lines.setdefault(game_id, []).append(PlayerLine(
             game_id, team_id, player_id, minutes, {stat: values.get(stat, 0) for stat in COUNTED},
             share * possessions[game_id], possessions[game_id]))
@@ -862,7 +891,7 @@ def load_floor_time(games_by_competition):
     given whose play-by-play substitutions add up (pbp_checks), for who comes on when a player sits."""
     wanted = {g.game_id for games in games_by_competition.values() for g in games}
     games = json.dumps(sorted(wanted))
-    conn = get_connection()
+    conn = _connection(games_by_competition)
     try:
         sound = {g for (g,) in conn.execute("SELECT game_id FROM pbp_checks WHERE problems IS NULL")} & wanted
         stints = {stint_id: (game_id, team_id, seconds, set()) for stint_id, game_id, team_id, seconds in conn.execute(
@@ -881,7 +910,7 @@ def load_floor_time(games_by_competition):
     return floor
 
 
-def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTINGS, before=None,
+def walk_players(games_by_competition, lines, positions, settings=None, before=None,
                  team_settings=None, expected=None, model=None, absences=None, floor=None, learning=False):
     """Every league's games in date order: each player who played is projected just before his game is added.
 
@@ -893,7 +922,8 @@ def walk_players(games_by_competition, lines, positions, settings=DEFAULT_SETTIN
     model's backtest uses it). `floor`: load_floor_time's stints (loaded when not given).
     `learning`: the projections hold only what the model learns from (see PlayerModel._finish).
     """
-    model = model if model is not None else PlayerModel(settings)
+    if model is None:
+        model = PlayerModel(settings or settings_for(NBA if NBA in games_by_competition else None))
     floor = load_floor_time(games_by_competition) if floor is None else floor
     model.positions = positions
     fill = expected is None or not expected
@@ -941,27 +971,28 @@ def _plain_walk(games_by_competition, before):
         yield competition, None, game, None
 
 
-def cached_player_lines():
-    """load_player_lines() of every league's games, kept while the database is unchanged."""
-    return _cache.get("player_lines", lambda: load_player_lines(cached_games()))
+def cached_player_lines(competition=None):
+    """load_player_lines() of the games of the league's group, kept while the database is unchanged."""
+    return cache_for(competition).get("player_lines", lambda: load_player_lines(cached_games(competition)))
 
 
-def player_model_before(before, settings=DEFAULT_SETTINGS):
+def player_model_before(before, settings=None, competition=None):
     """The PlayerModel after every played game that started before `before` (ISO time), cached while the
     database is unchanged (as analysis/projections.cached_models_before)."""
-    last = last_game_before(before)
+    settings = settings or settings_for(competition)
+    last = last_game_before(before, competition)
 
     def make():
-        games, (lines, positions) = cached_games(), cached_player_lines()
+        games, (lines, positions) = cached_games(competition), cached_player_lines(competition)
         floor = load_floor_time(games)  # not kept: big, and only this replay reads it
-        expected = cached_replay(before)[1]  # the team model's own replay: not walked a second time
+        expected = cached_replay(before, competition)[1]  # the team model's own replay: not walked a second time
         model = PlayerModel(settings)
         for _ in walk_players(games, lines, positions, settings, before=last + "~" if last else "", model=model,
                               floor=floor, expected=expected, learning=True):
             pass
         return model
 
-    return _cache.get(("player_model", last, settings), make)
+    return cache_for(competition).get(("player_model", last, settings), make)
 
 
 def roster(conn, team_id, season, before):
@@ -996,15 +1027,15 @@ class TeamProjection:
 
 
 def game_player_projections(competition, season, home_id, away_id, start_time, expected_possessions,
-                            settings=DEFAULT_SETTINGS, absent=(), expected_margin=None):
+                            settings=None, absent=(), expected_margin=None):
     """{'home': TeamProjection, 'away': TeamProjection}: both rosters before tip-off. absent: the player ids
     missing the game (the injury report's "out", or the page's choice); each counts for his own team.
     expected_margin: the home team's, by the team model (blowout risk)."""
-    if competition not in COMPETITIONS:
+    if competition not in LEAGUE_PAGES:
         raise ValueError(f"unknown competition {competition}")
-    model = player_model_before(start_time, settings)
+    model = player_model_before(start_time, settings, competition)
     absent = set(absent)
-    conn = get_connection()
+    conn = get_connection(competition)
     try:
         sides = {}
         for side, team_id in (("home", home_id), ("away", away_id)):

@@ -18,7 +18,7 @@ import {
   splits, statTables, upcomingRows,
 } from '../lib/team.js'
 import { groupTitle } from '../lib/league.js'
-import { firstSeason, hasPreviews, leagueColumns, leagueName } from '../lib/stats.js'
+import { firstSeason, leagueColumns, leagueName } from '../lib/stats.js'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
@@ -74,7 +74,6 @@ const history = computed(() => (page.value ? historyRows(page.value.history, pag
 const nba = computed(() => page.value?.competition === 'nba')
 const gameColumns = computed(() => leagueColumns(GAME_COLUMNS, page.value?.competition))
 const rosterColumns = computed(() => leagueColumns(ROSTER_COLUMNS, page.value?.competition))
-const previews = computed(() => hasPreviews(page.value?.competition))
 const record = computed(() => page.value?.record)
 const latestSeason = computed(() => page.value?.seasons[0] ?? null)
 
@@ -100,7 +99,6 @@ function openGame(id) {
   router.push({ name: 'game', params: { id } })
 }
 function openPreview(sourceId) {
-  if (!previews.value) return
   router.push({ name: 'preview', params: { league: page.value.competition, id: sourceId } })
 }
 function openPlayer(id) {
@@ -157,8 +155,8 @@ function openPlayer(id) {
         <!-- Overview -->
         <template v-if="tab === 'overview'">
           <div class="cards">
-            <section v-if="next" class="card mini" :class="{ link: previews }" :role="previews ? 'link' : undefined"
-                     :tabindex="previews ? 0 : undefined" :title="previews ? 'Game preview' : undefined"
+            <section v-if="next" class="card mini link" role="link"
+                     tabindex="0" title="Game preview"
                      @click="openPreview(next.sourceId)" @keydown.enter="openPreview(next.sourceId)">
               <h2>Next game <span class="muted small">{{ next.round }}</span></h2>
               <p class="big">
@@ -262,7 +260,7 @@ function openPlayer(id) {
               <table>
                 <thead><tr><th class="left">WHEN</th><th class="left">{{ nba ? 'PHASE' : 'ROUND' }}</th><th class="left">OPP</th><th class="left wide">ARENA</th></tr></thead>
                 <tbody>
-                  <tr v-for="u in upcoming" :key="u.key" :class="{ clickable: previews }" :title="previews ? 'Game preview' : undefined" @click="openPreview(u.sourceId)">
+                  <tr v-for="u in upcoming" :key="u.key" class="clickable" title="Game preview" @click="openPreview(u.sourceId)">
                     <td class="left">{{ u.when }}</td>
                     <td class="left muted">{{ u.round }}</td>
                     <td class="left"><span class="opp"><TeamBadge :team="u.opponent" :size="20" />{{ u.at }} {{ u.opponent.name }}</span></td>

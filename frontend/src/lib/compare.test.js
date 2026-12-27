@@ -59,7 +59,7 @@ describe('the Compare tab', () => {
   it('covers every stat the team page sends', () => {
     const stats = COMPARE_GROUPS.flatMap((g) => g.rows.map(([stat]) => stat))
     expect(new Set(stats).size).toBe(stats.length)
-    expect(stats).toHaveLength(26)
+    expect(stats).toHaveLength(27) // PIR and efficiency: a league has one of them
     const advanced = ADVANCED_GROUPS.flatMap((g) => g.rows.map(([stat, , side]) => `${stat}:${side ?? 'own'}`))
     expect(new Set(advanced).size).toBe(advanced.length)
     expect(advanced.filter((r) => r.endsWith(':own'))).toHaveLength(19) // every advanced stat

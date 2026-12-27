@@ -214,11 +214,11 @@ def _iso(moment):
     return moment.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def _candidates(conn, start_time, now):
+def _candidates(conn, start_time, now, window):
     """(competition, source_game_id, home_id, away_id, start_time) of games and fixtures near the date."""
     if start_time:
         middle = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
-        low, high = middle - MATCH_WINDOW, middle + MATCH_WINDOW
+        low, high = middle - window, middle + window
     else:  # the page shows no date: a game from earlier today up to a week ahead
         low, high = now - timedelta(hours=12), now + timedelta(days=8)
     rows = []
@@ -230,16 +230,17 @@ def _candidates(conn, start_time, now):
     return rows
 
 
-def match_game(home_name, away_name, start_time=None, now=None, conn=None):
+def match_game(home_name, away_name, start_time=None, now=None, conn=None, window=MATCH_WINDOW):
     """The game a bookmaker's page is about: (competition code, source_game_id, home_id, away_id, swapped).
 
     swapped: the bookmaker lists the teams the other way round (then its 'home' prices are our away team's).
+    window: how far from start_time our game may start (in the NBA two teams can meet again the next day).
     OddsError when no game near the date has both teams, or two games fit equally well.
     """
     own = conn is None
     conn = conn or get_connection()
     try:
-        candidates = _candidates(conn, start_time, now or datetime.now(timezone.utc))
+        candidates = _candidates(conn, start_time, now or datetime.now(timezone.utc), window)
         team_ids = {t for c in candidates for t in c[2:4]}
         names = {}
         if team_ids:

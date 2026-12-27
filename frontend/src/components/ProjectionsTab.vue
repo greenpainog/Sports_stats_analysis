@@ -4,7 +4,7 @@
      marked (underdog or not). Next to them, the reasons to weigh that the model doesn't: this week's
      picture for each team (rest, league form, rotation, Greek players' minutes, injuries) and form
      and venue. Odds come from the "Odds to GreenStats" bookmark and stay on this PC (lib/odds.js).
-     The Euroleague's market lines (Market lines card) come from The Odds API, whose terms allow showing them.
+     The Euroleague's and the NBA's market lines (Market lines card) come from The Odds API, whose terms allow showing them.
      Who's missing: the injury report's out, or the Player picks' "what if he's out" (?out=ids, shared with
      that view): a missing top scorer takes points off his team and adds a few to the opponent. -->
 <script setup>
@@ -32,6 +32,7 @@ function setOut(value) {
   router.replace({ query: { ...route.query, out: value } })
 }
 
+const nba = computed(() => props.league === 'nba')
 const loading = ref(true)
 const updating = ref(false) // a what-if is loading: the last numbers stay on screen
 const error = ref(null)
@@ -117,7 +118,7 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
       <div class="column">
         <section class="card block">
           <h2>Projected score <span class="muted small">from the games before tip-off</span></h2>
-          <div class="score-row">
+          <div class="score-row" :class="{ wide: nba }">
             <div v-for="(s, i) in sides" :key="s.side" class="score-side" :class="i ? 'second' : 'first'">
               <TeamBadge :team="s.team" :size="40" />
               <span class="score-text">
@@ -135,7 +136,8 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
           <div class="absences small">
             <p class="source">
               <template v-if="p.out_from === 'page'">Missing: your what-if from Player picks.
-                <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
+                <button type="button" class="link-button" @click="setOut(undefined)">{{ nba ? 'Back to everyone playing' : 'Back to the injury report' }}</button></template>
+              <template v-else-if="nba">Nobody counted as missing: no NBA injury report is loaded yet. Mark who's out on Player picks.</template>
               <template v-else>Missing: whoever the latest injury report (per Basketnews) lists as out.</template>
               <RouterLink :to="picksLink" class="source-link change">Change who's out on Player picks</RouterLink>
               <span v-if="updating" class="muted"> Updating…</span>
@@ -194,7 +196,7 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
         </section>
 
         <section v-if="p.context.length" class="card block">
-          <h2>Form and venue <span class="muted small">every league</span></h2>
+          <h2>Form and venue <span v-if="!nba" class="muted small">every league</span></h2>
           <ul class="plain small">
             <li v-for="c in p.context" :key="c">{{ c }}</li>
           </ul>
@@ -322,7 +324,7 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
               <input v-model="handicap" type="number" step="0.5" min="-60" max="60" placeholder="e.g. -5.5" />
             </label>
             <label>Total points
-              <input v-model="total" type="number" step="0.5" min="50" max="300" placeholder="e.g. 162.5" />
+              <input v-model="total" type="number" step="0.5" min="50" max="300" :placeholder="nba ? 'e.g. 228.5' : 'e.g. 162.5'" />
             </label>
             <button type="submit" :disabled="checking || (handicap === '' && total === '')">{{ checking ? 'Checking…' : 'Check' }}</button>
           </form>
@@ -367,6 +369,10 @@ h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted);
 .score-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0 10px; }
 .score-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .score-side.second { flex-direction: row-reverse; text-align: right; }
+.score-row.wide .score-side { flex-wrap: wrap; row-gap: 4px; }
+.score-row.wide .score-text { flex: 1; }
+.score-row.wide .points { flex-basis: 100%; margin: 0; }
+.score-row.wide .team { white-space: normal; }
 .score-text { display: flex; flex-direction: column; min-width: 0; }
 .team { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .points { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: auto; }

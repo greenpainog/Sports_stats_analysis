@@ -73,6 +73,7 @@ from api.models import (
     MatchupSpec,
     Named,
     PerformanceLine,
+    QueryCompetition,
     PerformancesResponse,
     PlayerProfileResponse,
     PlayerProfileSpec,
@@ -786,7 +787,7 @@ def team_without(
     player_id: int,
     season: str | None = Query(None, pattern=r"^\d{4}-\d{2}$",
                                description="A season he played for the team, e.g. 2025-26; his latest if left out."),
-    competition: Literal["all", "euroleague", "eurocup", "greek_league"] = Query(
+    competition: QueryCompetition = Query(
         "all", description="Which league's games count; every league by default."),
 ):
     """Who steps up when this player is out: each teammate with him and without him.
@@ -831,7 +832,7 @@ def team_without(
     responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"},
                400: {"model": ErrorResponse, "description": "No earlier games to project from"}},
 )
-def projection(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str,
+def projection(competition: LeaguePage, source_game_id: str,
                handicap: Optional[float] = Query(None, ge=-60, le=60, description=(
                    "A bookmaker's handicap for the HOME team, e.g. 6.5 when the away team is -6.5.")),
                total: Optional[float] = Query(None, ge=50, le=300, description="A bookmaker's total points line."),
@@ -916,7 +917,7 @@ def _market_response(market, competition):
     responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"},
                400: {"model": ErrorResponse, "description": "No earlier games to project from"}},
 )
-def player_picks(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str,
+def player_picks(competition: LeaguePage, source_game_id: str,
                  out: Optional[str] = Query(None, max_length=500, pattern=r"^[0-9,]*$", examples=["82,1043"], description=(
                      "\"What if he's out\": the ids of the players missing the game, comma-separated (empty: nobody). "
                      "Default: those the latest injury report lists as out."))):
@@ -997,7 +998,7 @@ def store_odds_page(request: OddsPageRequest):
     response_model=GamePreviewResponse,
     responses={404: {"model": ErrorResponse, "description": "No game with that id in that league"}},
 )
-def preview(competition: Literal["euroleague", "eurocup", "greek_league"], source_game_id: str):
+def preview(competition: LeaguePage, source_game_id: str):
     """One game's preview: both teams side by side.
 
     The game is found by its league and the league's own id (`source_game_id` in GET /games).
@@ -1016,7 +1017,7 @@ def preview(competition: Literal["euroleague", "eurocup", "greek_league"], sourc
         return Named(id=tid, name=names.get(tid, "?"), image=images.team(tid))
 
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = get_connection()
+    conn = get_connection(competition)
     try:
         report = {s.team_id: team_report(conn, s.team_id, now) for s in sides}
     finally:

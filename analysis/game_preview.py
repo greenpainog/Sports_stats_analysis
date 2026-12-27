@@ -13,7 +13,7 @@ cut down to what the preview shows:
   included, and what opponents did against it, over
   all its games and over its home games and away games only (each ranked among every
   team's games at that venue);
-- season leaders: the best per-game points, rebounds, assists and PIR among
+- season leaders: the best per-game points, rebounds, assists and PIR (the NBA: efficiency) among
   players with at least half of the team's games;
 - the roster: each player's averages this season and over his loaded games
   against the other team, for any club and league ("career" = 2007-08 on).
@@ -27,11 +27,11 @@ from datetime import datetime, timezone
 
 from analysis.injuries import team_injuries
 from analysis.players import LOG_STATS, GameLogRow, averages
-from analysis.stat_query import COMPETITIONS, QueryError
+from analysis.stat_query import LEAGUE_PAGES, QueryError
 from analysis.teams import ALL_ADVANCED_STATS, LEAGUE, _team_stats, team_page
-from database.db import get_connection
+from database.db import NBA, get_connection, has_nba
 
-LEADER_STATS = ("points", "total_rebounds", "assists", "pir")
+LEADER_STATS = ("points", "total_rebounds", "assists", "pir", "efficiency")  # pir: Europe; efficiency: the NBA
 FORM_GAMES = 10  # the "last 10" record
 
 
@@ -119,6 +119,11 @@ class GamePreview:
     team_count: int = 0  # teams in the league's stat ranks
     head_to_head: list = field(default_factory=list)  # Meeting, every league, newest first
     team_names: dict = field(default_factory=dict)  # every team id above -> name
+
+
+def league_loaded(competition):
+    """False only for the NBA where its file isn't there (the public site)."""
+    return competition != NBA or has_nba()
 
 
 def _find_game(conn, code, source_game_id):
@@ -252,16 +257,18 @@ def _meetings(conn, team_a, team_b):
 def game_preview(competition, source_game_id, now=None):
     """The GamePreview, or None when the league has no game with that id.
 
-    competition: 'euroleague', 'eurocup' or 'greek_league'.
+    competition: 'euroleague', 'eurocup', 'greek_league' or 'nba' (its averages and ranks: the regular season's).
     source_game_id: the league's own id, as the scores calendar gives it.
     now: ISO UTC time (tests), for ages; the current time by default.
     """
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
+    if not league_loaded(competition):
+        return None
     now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = get_connection()
+    conn = get_connection(competition)
     try:
-        game = _find_game(conn, COMPETITIONS[competition], source_game_id)
+        game = _find_game(conn, LEAGUE_PAGES[competition], source_game_id)
     finally:
         conn.close()
     if game is None:
@@ -269,7 +276,7 @@ def game_preview(competition, source_game_id, now=None):
     home_id, away_id, season = game["home_id"], game["away_id"], game["season"]
     pages = {tid: team_page(tid, competition, season, now) for tid in (home_id, away_id)}
 
-    conn = get_connection()
+    conn = get_connection(competition)
     try:
         versus = {tid: _versus(conn, [p.player_id for p in pages[tid].players], other)
                   for tid, other in ((home_id, away_id), (away_id, home_id))}

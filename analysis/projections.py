@@ -25,6 +25,9 @@ The method (Projection.method says it in words):
    as the model's own misses in the league's earlier games (their standard
    deviation). So a line's probability is only as good as those past misses say.
 
+The NBA works the same way with settings of its own (LEAGUE_SETTINGS), from its own database: its games are
+never mixed with the European leagues' (load_all_games and the kept replays take a league, for its group).
+
 The app never claims these are certain: they are suggestions, with their reasons
 (analysis/edges.py) and the backtest's record (eval/backtest_projections.py).
 """
@@ -35,8 +38,8 @@ from datetime import datetime
 
 from analysis.advanced import possessions
 from analysis.cache import Cache
-from analysis.stat_query import COMPETITIONS, QueryError
-from database.db import get_connection
+from analysis.stat_query import COMPETITIONS, LEAGUE_PAGES, QueryError
+from database.db import NBA, get_connection
 
 POSSESSION_STATS = ("points", "fg2_attempted", "fg3_attempted", "offensive_rebounds", "turnovers", "ft_attempted")
 # The rest of the box score the Four Factors need (Settings.factor_total_weight).
@@ -55,8 +58,6 @@ OBVIOUS = 0.90
 # Misses kept for the spread of each market, and how many are needed before a line gets a probability.
 RESIDUAL_WINDOW = 400
 MIN_RESIDUALS = 60
-# Team-games used for the league averages (about a season of one league).
-LEAGUE_WINDOW = 400
 SHORT_REST_HOURS = 72
 TOTAL_CORRECTION_GAMES = 100  # the league's last games the total correction averages over
 MIN_TOTAL_MISSES = 20
@@ -79,7 +80,9 @@ class Settings:
     form_weight: float = 0.0  # x the average miss of its last form_games games
     form_games: int = 5
     venue_weight: float = 0.0  # x the average miss of this season's games at the same venue (home/away)
-    rest_penalty: float = 0.0  # points off the margin after a game less than SHORT_REST_HOURS ago
+    rest_penalty: float = 0.0  # points off the margin after a game less than short_rest_hours ago
+    short_rest_hours: float = SHORT_REST_HOURS
+    league_window: int = 400  # team-games used for the league averages (about a season of one league)
     # Totals: the ratings ran 1-2 points low in most leagues and seasons (scoring rises, and last season's and
     # league-average play are mixed in), so 75% Unders hit 73.6% and Overs 77.8%. Adding back this share of the
     # league's average total miss over its last TOTAL_CORRECTION_GAMES games evened them (76.8% / 75.3%).
@@ -120,7 +123,22 @@ LEAGUE_SETTINGS = {
     "euroleague": Settings(half_life=25, previous_season_weight=0.5, previous_season_until=15, prior_games=6),
     "eurocup": Settings(half_life=6, previous_season_weight=0.25, previous_season_until=15, prior_games=3),
     "greek_league": Settings(half_life=12, previous_season_weight=0.5, previous_season_until=15, prior_games=3),
+    # Picked on 2024-25 and 2025-26 (2,534 games), held on 2026-27's first 410 (2026-12-27); margin + total miss.
+    # The Euroleague's settings were already close (26.332). What helped: 2 points off after a game the day before
+    # (0.07), league averages over 600 games instead of 200 (0.02: the NBA plays 200 in two weeks), half of the
+    # total from the Four Factors (0.03). Last season fading out by game 50 instead of 15 won 0.02 on the older
+    # seasons and lost 0.07 on 2026-27, so the user's rule stands. Form and venue form didn't help.
+    # Missing players move NBA scores far less than Europe's: Europe's own weights did much worse than none (27.32
+    # against 26.24); these 26.19 on the older seasons, and 25.92 against 25.90 without them on 2026-27.
+    NBA: Settings(half_life=25, previous_season_weight=0.5, previous_season_until=15, prior_games=6,
+                  rest_penalty=2.0, short_rest_hours=36, league_window=1200, factor_total_weight=0.5,
+                  absence_from=14.0, absence_own=0.2, absence_opponent=0.0),
 }
+
+
+def league_group(competition=None):
+    """The leagues replayed together: the NBA alone, or every European one (whose clubs play in two of them)."""
+    return (NBA,) if competition == NBA else tuple(COMPETITIONS)
 
 
 @dataclass
@@ -156,10 +174,10 @@ def recent_seasons(conn, count=PROJECTION_SEASONS):
 
 def load_games(competition, seasons=PROJECTION_SEASONS):
     """The league's played games with box scores in the newest `seasons` seasons (None = all), oldest first."""
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
-    code = COMPETITIONS[competition]
-    conn = get_connection()
+    if competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
+    code = LEAGUE_PAGES[competition]
+    conn = get_connection(competition)
     try:
         names = recent_seasons(conn, seasons)
         marks = ", ".join("?" * len(names))
@@ -464,7 +482,7 @@ class Form:
         venue_miss = sum(g.miss for g in at_venue) / (len(at_venue) + VENUE_SHRINK) if at_venue else None
         rest = _hours(games[-1].start_time, start_time) if games and start_time else None
         adjustment = (settings.form_weight * (recent_miss or 0) + settings.venue_weight * (venue_miss or 0)
-                      - (settings.rest_penalty if rest is not None and rest < SHORT_REST_HOURS else 0))
+                      - (settings.rest_penalty if rest is not None and rest < settings.short_rest_hours else 0))
         return TeamForm(recent, recent_miss, venue, at_venue, venue_miss, rest, adjustment)
 
 
@@ -502,6 +520,22 @@ def _ratio(parts, prior, k):
     return (num + k * prior[0]) / (den + k * prior[1]) if den + k * prior[1] else 0.0
 
 
+# What one game adds to the league averages: points, possessions, 1 with a home side, its edge per 100 possessions,
+# 1 with quarters, their points, 1 with box scores, the points of each period, each factor's numerator and denominator.
+LEAGUE_NUMBERS = 7 + len(PERIODS) - 1 + 2 * len(FACTORS)
+
+
+def _league_numbers(game, parts):
+    points = game.home_points + game.away_points
+    numbers = [points, game.possessions,
+               *((0, 0.0) if game.neutral else (1, 100 * (game.home_points - game.away_points) / game.possessions)),
+               *((1, points) if game.periods else (0, 0.0)), 1 if parts else 0]
+    numbers += [sum(game.periods[period]) if game.periods else 0.0 for period in PERIODS[1:]]
+    for name in FACTORS:
+        numbers += [parts[0][name][i] + parts[1][name][i] if parts else 0.0 for i in (0, 1)]
+    return numbers
+
+
 # --- The walk through a league's games ---------------------------------------
 
 class Model:
@@ -512,39 +546,36 @@ class Model:
         self.form = form if form is not None else Form()  # shared across leagues by walk_all
         self.history = {}  # team_id -> [(season, possessions, points for, points against)]
         self.factor_history = {}  # team_id -> [(season, own factor parts, the opponent's factor parts)]
-        self.recent = deque(maxlen=LEAGUE_WINDOW // 2)  # Played, for the league averages
-        self.recent_parts = deque(maxlen=LEAGUE_WINDOW // 2)  # their (home, away) factor parts; None without boxes
+        self.recent = deque()  # the last league_window // 2 games' numbers (_league_numbers), for the averages
+        self.recent_sums = [0.0] * LEAGUE_NUMBERS  # ... and their sums, kept up to date game by game
         self.residuals = {}  # (period, part) -> deque of actual - projected
         self.total_misses = deque(maxlen=TOTAL_CORRECTION_GAMES)  # actual total - total before the correction
 
     def league(self):
-        games = [g for g in self.recent]
+        """The League over the last league_window // 2 games, or None before the first."""
+        games = len(self.recent)
         if not games:
             return None
-        points = sum(g.home_points + g.away_points for g in games) / (2 * len(games))
-        poss = sum(g.possessions for g in games) / len(games)
+        points, poss, venue, edge, timed, full, boxed, *rest = self.recent_sums
+        points, poss = points / (2 * games), poss / games
         rating = 100 * points / poss
-        venue = [g for g in games if not g.neutral]
-        edge = sum(100 * (g.home_points - g.away_points) / g.possessions for g in venue) / len(venue) if venue else 0
-        edge *= len(venue) / (len(venue) + 100)  # shrink toward no edge while there are few games
-        with_periods = [g for g in games if g.periods]
+        edge = edge / venue if venue else 0
+        edge *= venue / (venue + 100)  # shrink toward no edge while there are few games
         shares = {}
-        if len(with_periods) >= 20:
-            full = sum(g.home_points + g.away_points for g in with_periods)
-            for period in PERIODS[1:]:
-                shares[period] = sum(sum(g.periods[period]) for g in with_periods) / full
+        if timed >= 20:
+            shares = {period: rest[i] / full for i, period in enumerate(PERIODS[1:])}
         factors = {}
-        boxed = [parts for parts in self.recent_parts if parts]
         if boxed:
-            for name in FACTORS:
-                num = den = 0.0
-                for home, away in boxed:
-                    n, d = home[name]
-                    num, den = num + n, den + d
-                    n, d = away[name]
-                    num, den = num + n, den + d
-                factors[name] = (num / (2 * len(boxed)), den / (2 * len(boxed)))
-        return League(points, poss, rating, edge, shares, len(games), factors)
+            sums = rest[len(PERIODS) - 1:]
+            factors = {name: (sums[2 * i] / (2 * boxed), sums[2 * i + 1] / (2 * boxed)) for i, name in enumerate(FACTORS)}
+        return League(points, poss, rating, edge, shares, games, factors)
+
+    def _add_to_league(self, game, parts):
+        numbers = _league_numbers(game, parts)
+        self.recent.append(numbers)
+        self.recent_sums = [total + new for total, new in zip(self.recent_sums, numbers)]
+        if len(self.recent) > self.settings.league_window // 2:
+            self.recent_sums = [total - old for total, old in zip(self.recent_sums, self.recent.popleft())]
 
     def _previous_weight(self, games, season):
         """What an earlier season's game counts, by how many games of `season` are in the team's history."""
@@ -684,8 +715,7 @@ class Model:
             self.factor_history.setdefault(game.home_id, []).append((game.season, home, away))
             self.factor_history.setdefault(game.away_id, []).append((game.season, away, home))
             parts = (home, away)
-        self.recent.append(game)
-        self.recent_parts.append(parts)
+        self._add_to_league(game, parts)
         # Form: the margin against the ratings alone, so form never feeds on itself.
         miss = None if projection is None else (game.home_points - game.away_points) - projection.base_margin
         competition = projection.competition if projection is not None else ""
@@ -729,12 +759,13 @@ def walk_all(games_by_competition, settings_by_competition=None, before=None):
         model.add(game, projection)
 
 
-def load_all_games():
-    return {competition: load_games(competition) for competition in COMPETITIONS}
+def load_all_games(competition=None):
+    """{league: its games} for every league replayed together with `competition` (default: the European ones)."""
+    return {name: load_games(name) for name in league_group(competition)}
 
 
 def models_before(before=None, settings_by_competition=None, games_by_competition=None):
-    """{competition: Model} after every played game that started before `before`, in every league."""
+    """{competition: Model} after every played game that started before `before`, in every European league."""
     games = games_by_competition if games_by_competition is not None else load_all_games()
     return _replay(games, settings_by_competition or LEAGUE_SETTINGS, before)[0]
 
@@ -745,32 +776,40 @@ def models_before(before=None, settings_by_competition=None, games_by_competitio
 # Six results: every league's games, the players' lines, and the team and player replays of two dates
 # (with fewer, one page's results would push each other out and be made again on every view).
 _cache = Cache(6)
+_nba_cache = Cache(6)  # the NBA's own, so the two groups never push each other's out
+
+
+def cache_for(competition=None):
+    return _nba_cache if competition == NBA else _cache
 
 
 def clear_cache():
     _cache.clear()
+    _nba_cache.clear()
 
 
-def cached_games():
-    """load_all_games(), kept while the database is unchanged."""
-    return _cache.get("games", load_all_games)
+def cached_games(competition=None):
+    """load_all_games(competition), kept while the database is unchanged."""
+    return cache_for(competition).get("games", lambda: load_all_games(competition))
 
 
-def last_game_before(before):
-    """The start of the last played game before `before` ("" before the first one)."""
-    return max((g.start_time for games in cached_games().values() for g in games if g.start_time < before), default="")
+def last_game_before(before, competition=None):
+    """The start of the last played game before `before` ("" before the first one), in the league's group."""
+    return max((g.start_time for games in cached_games(competition).values() for g in games if g.start_time < before),
+               default="")
 
 
-def cached_replay(before):
+def cached_replay(before, competition=None):
     """(models_before(before), {game_id: (projected possessions, projected home margin)}) with the league
-    settings, reusing a replay while the database is unchanged."""
-    last = last_game_before(before)
+    settings, reusing a replay while the database is unchanged. competition: any league of the group to replay."""
+    last = last_game_before(before, competition)
     # Every game that started at or before `last` and nothing later: the same games as `before`.
-    return _cache.get(("replay", last), lambda: _replay(cached_games(), LEAGUE_SETTINGS, last + "~" if last else ""))
+    return cache_for(competition).get(("replay", last), lambda: _replay(
+        cached_games(competition), LEAGUE_SETTINGS, last + "~" if last else ""))
 
 
-def cached_models_before(before):
-    return cached_replay(before)[0]
+def cached_models_before(before, competition=None):
+    return cached_replay(before, competition)[0]
 
 
 def _replay(games, settings, before):
@@ -797,4 +836,4 @@ def model_before(competition, before=None, settings=DEFAULT_SETTINGS, games=None
     otherwise every league is walked, so form and rest include the other leagues' games."""
     if games is not None:
         return _replay({competition: games}, {competition: settings}, before)[0][competition]
-    return _replay(load_all_games(), LEAGUE_SETTINGS, before)[0][competition]
+    return _replay(load_all_games(competition), LEAGUE_SETTINGS, before)[0][competition]

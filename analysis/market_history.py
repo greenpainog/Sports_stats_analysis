@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from analysis.game_preview import _find_game
 from analysis.market_lines import KIND_ORDER, Row, consensus
-from analysis.stat_query import COMPETITIONS, QueryError
+from analysis.stat_query import LEAGUE_PAGES, QueryError
 from database.db import get_connection
 from database.schema import MARKET_HISTORY_TABLE_SQL
 
@@ -31,12 +31,12 @@ def _projection(competition, source_game_id, fetched_at, replayed):
         if not replayed:  # exactly what the page shows, the injury report counted
             found = game_projection(competition, source_game_id)
             return found and found.projection
-        conn = get_connection()
+        conn = get_connection(competition)
         try:
-            game = _find_game(conn, COMPETITIONS[competition], source_game_id)
+            game = _find_game(conn, LEAGUE_PAGES[competition], source_game_id)
         finally:
             conn.close()
-        return game and cached_models_before(fetched_at)[competition].project(
+        return game and cached_models_before(fetched_at, competition)[competition].project(
             competition, game["season"], game["home_id"], game["away_id"], start_time=game["start_time"])
     except QueryError:  # no earlier games to go on
         return None
@@ -52,7 +52,7 @@ def add_readings(readings, fetched_at, competition="euroleague", replayed=False)
             chance = projection and projection.probability("game", price.kind, price.side, price.line)
             rows.append((competition, game_id, fetched_at, price.kind, price.side, price.line, price.price, books,
                          None if chance is None else round(chance, 3), int(replayed)))
-    conn = get_connection()
+    conn = get_connection(competition)
     try:
         with conn:
             conn.execute(MARKET_HISTORY_TABLE_SQL)
@@ -124,7 +124,7 @@ def _result(kind, side, line, home, away):
 def market_record(competition, conn=None):
     """The newest season's MarketRecord, or None when no finished game has a reading with the model's chance."""
     own = conn is None
-    conn = conn or get_connection()
+    conn = conn or get_connection(competition)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'market_history'").fetchone():
             return None
@@ -140,7 +140,7 @@ def market_record(competition, conn=None):
                  AND h.fetched_at = (SELECT MAX(l.fetched_at) FROM market_history l
                                      WHERE l.competition = h.competition AND l.source_game_id = h.source_game_id
                                        AND l.fetched_at < g.start_time)
-               ORDER BY g.start_time, h.source_game_id, h.id""", (COMPETITIONS[competition], competition)).fetchall()
+               ORDER BY g.start_time, h.source_game_id, h.id""", (LEAGUE_PAGES[competition], competition)).fetchall()
     finally:
         if own:
             conn.close()

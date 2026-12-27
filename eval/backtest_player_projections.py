@@ -2,6 +2,7 @@
 
     python -m eval.backtest_player_projections            # the report + data/projections/player_backtest.json
     python -m eval.backtest_player_projections --tune     # also pick the settings (on older seasons only)
+    python -m eval.backtest_player_projections --nba      # the NBA alone, into player_backtest_nba.json
 
 Every played game is replayed in date order (analysis/player_projections.walk_players): each player
 who played is projected from his earlier games only, as on the day. Then:
@@ -31,10 +32,11 @@ import math
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from analysis.player_projections import (CHANCE_SHRINK, DEFAULT_SETTINGS, MARKETS, PICK_MARKETS, load_floor_time,
+from analysis.player_projections import (DEFAULT_SETTINGS, MARKETS, PICK_MARKETS, load_floor_time,
                                          load_player_lines,
-                                         market_value, season_average_pick, walk_players)
+                                         market_value, season_average_pick, settings_for, walk_players)
 from analysis.projections import load_all_games
+from database.db import NBA
 
 MIN_GAMES = 3
 MIN_MINUTES = 15
@@ -44,6 +46,7 @@ BANDS = [i / 10 for i in range(11)]
 PICK_BANDS = ((0.55, 0.60), (0.60, 0.65), (0.65, 0.70), (0.70, 1.01))
 SHRINKS = tuple(round(0.5 + 0.05 * i, 2) for i in range(11))  # 0.5 ... 1.0
 OUTPUT = Path(__file__).resolve().parent.parent / "data" / "projections" / "player_backtest.json"
+NBA_OUTPUT = OUTPUT.with_name("player_backtest_nba.json")
 # Each knob's candidates for --tune (one knob at a time, twice round).
 CANDIDATES = {
     "blowout_weight": (0, 0.01, 0.02, 0.03),
@@ -149,9 +152,9 @@ class _Tally:
 def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
     """{competition: {season: summary}} for these settings. data: (games, lines, positions, expected, floor),
     shared across calls (expected fills on the first). shrink: each market's pull toward 50-50
-    (CHANCE_SHRINK by default). pairs: a dict to fill with {(competition, season): {market: [(chance, over)]}}."""
+    (the settings' own by default). pairs: a dict to fill with {(competition, season): {market: [(chance, over)]}}."""
     games, lines, positions, expected, floor = data if data is not None else load_data()
-    shrink = CHANCE_SHRINK if shrink is None else shrink
+    shrink = {market: settings.shrink(market) for market in MARKETS} if shrink is None else shrink
     tallies, affected = {}, {}
     so_far = {}  # (player_id, season) -> [games, minutes, *market totals]
     for competition, game, line, projection in walk_players(games, lines, positions, settings, expected=expected,
@@ -181,8 +184,8 @@ def backtest(settings=DEFAULT_SETTINGS, data=None, shrink=None, pairs=None):
     return result
 
 
-def load_data():
-    games = load_all_games()
+def load_data(competition=None):
+    games = load_all_games(competition)
     lines, positions = load_player_lines(games)
     return games, lines, positions, {}, load_floor_time(games)
 
@@ -203,10 +206,10 @@ def score(result, seasons):
     return total / weight if weight else float("inf")
 
 
-def tune(data, rounds=2):
+def tune(data, rounds=2, start=DEFAULT_SETTINGS):
     """One knob at a time, on the seasons before TEST_SEASON; returns (settings, score)."""
-    seasons = {s for by_season in backtest(DEFAULT_SETTINGS, data).values() for s in by_season if s != TEST_SEASON}
-    best = DEFAULT_SETTINGS
+    seasons = {s for by_season in backtest(start, data).values() for s in by_season if s != TEST_SEASON}
+    best = start
     best_score = score(backtest(best, data), seasons)
     print(f"start: {best_score:.4f}")
     for _ in range(rounds):
@@ -268,12 +271,15 @@ def report(result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--tune", action="store_true", help="pick the settings on the older seasons first")
+    parser.add_argument("--nba", action="store_true", help="the NBA instead of the European leagues")
     args = parser.parse_args()
-    data = load_data()
-    settings = DEFAULT_SETTINGS
-    shrink = CHANCE_SHRINK
+    competition = NBA if args.nba else None
+    output = NBA_OUTPUT if args.nba else OUTPUT
+    data = load_data(competition)
+    settings = settings_for(competition)
+    shrink = {market: settings.shrink(market) for market in MARKETS}
     if args.tune:
-        settings, _ = tune(data)
+        settings, _ = tune(data, start=settings)
         print(f"\npicked: {settings}")
         pairs = {}
         backtest(settings, data, shrink={}, pairs=pairs)
@@ -281,10 +287,10 @@ def main():
         print(f"CHANCE_SHRINK = {shrink}")
     result = backtest(settings, data, shrink)
     report(result)
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(json.dumps({"settings": asdict(settings), "chance_shrink": shrink, "leagues": result}, indent=1),
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps({"settings": asdict(settings), "chance_shrink": shrink, "leagues": result}, indent=1),
                       encoding="utf-8")
-    print(f"\nSaved {OUTPUT}")
+    print(f"\nSaved {output}")
 
 
 if __name__ == "__main__":
