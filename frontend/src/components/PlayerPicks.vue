@@ -1,12 +1,12 @@
 <!-- The Projections tab's Player picks (/preview/<league>/<id>?tab=projections&view=players).
-     Suggestions, not predictions: where the stats lean against each player's season average (near where a
-     bookmaker usually sets his line), with the reasons; both teams' projected lines; and one player's every
-     market with a box for the bookmaker's own line, giving both sides' chances (worked out here from the
+     Suggestions, not predictions: the sides of the bookmakers' real lines the model backs, with the reasons (no
+     line, no pick; none either on a player the model sees very differently); both teams' projected lines; and one
+     player's every market with a box for the bookmaker's own line, giving both sides' chances (worked out here from the
      projection and its spread: lib/playerpicks.js). Player projections live on this tab only.
      Who's missing: the injury report's out, or "what if he's out" (?out=ids, '' for nobody): their minutes and
      output go to the teammates who play, and each number keeps what it would be if everyone played.
-     Bookmakers' lines: asked for when this tab is opened (getPlayerOdds; on the user's PC only), then shown next
-     to the picks and in the player's table, with the model's chance at each line.
+     Bookmakers' lines: asked for when this tab is opened (getPlayerOdds; on the user's PC only), before the picks,
+     which the API judges at them; also in the player's table, with the model's chance at each line.
      Blowout risk: when the team model expects a lopsided game, a share of each starter's minutes comes off. -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -14,15 +14,14 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PlayerPhoto from './PlayerPhoto.vue'
 import TeamBadge from './TeamBadge.vue'
 import { getPlayerOdds, getPlayerPicks } from '../lib/api.js'
-import { reportName } from '../lib/injuries.js'
+import { reportName, unpriced, UNPRICED_TITLE } from '../lib/injuries.js'
 import { changesText } from '../lib/myinjuries.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { percent } from '../lib/projection.js'
 import {
-  TABLE_MARKETS, allowsChips, blowoutText, counts, lineChances, marketRows, oddsByMarket, one, pickOffers,
-  picksTrackText, priceText, tableRows, toggleOut,
+  TABLE_MARKETS, allowsChips, blowoutText, counts, farOffText, lineChances, marketRows, noPicksText, oddsByMarket, one,
+  priceText, tableRows, toggleOut,
 } from '../lib/playerpicks.js'
-import { leagueName } from '../lib/stats.js'
 
 const props = defineProps({
   league: { type: String, required: true },
@@ -44,6 +43,20 @@ const loading = ref(true)
 const updating = ref(false) // a what-if is loading: the last numbers stay on screen
 const error = ref(null)
 const data = ref(null)
+// The bookmakers' lines, once per game opened (a what-if doesn't ask again).
+const odds = ref(null)
+let oddsGame = null
+async function loadOdds(league, id, signal) {
+  odds.value = null
+  oddsGame = null
+  try {
+    const found = await getPlayerOdds(league, id, signal)
+    if (!signal.aborted) odds.value = found
+  } catch {
+    // The page works without them.
+  }
+  if (!signal.aborted) oddsGame = `${league}/${id}`
+}
 let controller = null
 let shownGame = null
 watch([() => props.league, () => props.id, out, () => props.mine.add, () => props.mine.remove], async ([league, id, outIds]) => {
@@ -59,6 +72,8 @@ watch([() => props.league, () => props.id, out, () => props.mine.add, () => prop
   }
   error.value = null
   try {
+    if (game !== oddsGame) await loadOdds(league, id, signal) // the picks are judged at these lines
+    if (signal.aborted) return
     const result = await getPlayerPicks(league, id, signal, outIds, props.mine)
     if (signal.aborted) return
     error.value = result.error ?? (result.picks === null ? 'No game with this id.' : null)
@@ -75,26 +90,6 @@ watch([() => props.league, () => props.id, out, () => props.mine.add, () => prop
 }, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
-// The bookmakers' lines, once per game opened (a what-if doesn't ask again).
-const odds = ref(null)
-const oddsLoading = ref(false)
-let oddsController = null
-watch([() => props.league, () => props.id], async ([league, id]) => {
-  oddsController?.abort()
-  oddsController = new AbortController()
-  const { signal } = oddsController
-  odds.value = null
-  oddsLoading.value = true
-  try {
-    const found = await getPlayerOdds(league, id, signal)
-    if (!signal.aborted) odds.value = found
-  } catch {
-    // The page works without them.
-  } finally {
-    if (!signal.aborted) oddsLoading.value = false
-  }
-}, { immediate: true })
-onBeforeUnmount(() => oddsController?.abort())
 const offers = computed(() => oddsByMarket(odds.value))
 const READ_AT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const oddsText = computed(() => {
@@ -132,14 +127,15 @@ function markOut(event) {
   if (id) setOut(toggleOut(missingIds.value, id, false))
 }
 function missTitle(m) {
+  if (unpriced(m.status, data.value?.out_from)) {
+    return `${UNPRICED_TITLE} Press × if he plays. ${m.note ?? ''}`
+  }
   return m.note ?? `${one(m.minutes)} projected minutes when he plays; the model hands ${one(m.handed_out)} to his `
     + 'teammates. Only a share: whoever comes in for him usually has minutes of his own, and fewer still when he '
     + 'has missed games lately (their recent games already show it).'
 }
-const picks = computed(() => (data.value?.picks ?? []).map((p) => ({ ...p, offers: pickOffers(
-  p, data.value[p.side_key].players.find((r) => r.player.id === p.player.id),
-  offers.value.get(`${p.player.id}/${p.market}`)) })))
-const track = computed(() => picksTrackText(data.value?.track_record, leagueName(props.league)))
+const picks = computed(() => data.value?.picks ?? [])
+const farOff = computed(() => new Set((data.value?.far_off ?? []).map((f) => f.player.id)))
 
 // The player whose every line is shown: the first pick's, else the first listed (kept through a what-if if he plays).
 const selectedId = ref(null)
@@ -165,7 +161,7 @@ const rows = computed(() => (selected.value ? marketRows(selected.value.row).map
   const typed = lines.value[m.market]
   const priced = offers.value.get(`${selected.value.row.player.id}/${m.market}`) ?? []
   const wrote = typed !== undefined && typed !== null && typed !== ''
-  const start = priced[0]?.line ?? m.averageLine // a bookmaker's line, else the one next to his season average
+  const start = priced[0]?.line ?? null // only a bookmaker's real line, never one of ours
   const own = wrote || priced.length > 0
   const chances = lineChances(m, wrote ? typed : start)
   const favoured = chances && Math.abs(chances.over - chances.under) > 1e-9 ? (chances.over > chances.under ? 'over' : 'under') : null
@@ -195,36 +191,33 @@ async function choose(playerId, market = null) {
     <p class="small source">
       <template v-if="data.out_from === 'page'">Your what-if: the players marked out below.
         <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
-      <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out{{ changesText(mine) }}. Mark another player out,
+      <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out{{
+        odds?.lines.length ? ", and anyone it isn't sure about whom no bookmaker prices" : '' }}{{ changesText(mine) }}. Mark another player out,
         or put one back in, to see what changes.</template>
       <span v-if="updating" class="muted"> Updating…</span>
     </p>
 
     <section class="card block">
-      <h2>Where the stats lean <span class="muted small">against each player's season average</span></h2>
-      <p class="small muted intro">A bookmaker's line usually sits near a player's season average. These are the sides
-        where his projection moved well away from it, the model's chance next to each.
-        {{ offers.size ? "In grey, its chance at a bookmaker's real line: with players missing, that line has often moved too."
-          : "Check them against the bookmaker's own line." }}</p>
-      <p v-if="!picks.length" class="small muted">No player's projection moves far enough from his season average for a pick.</p>
+      <h2>Picks <span class="muted small">at the bookmakers' real lines</span></h2>
+      <p v-if="picks.length" class="small muted intro">Each line and price is one you can find at that bookmaker. In green, the
+        model's chance; in grey, the chance in the bookmaker's own prices.</p>
+      <p v-else class="small muted intro">{{ noPicksText(odds, farOff.size) }}</p>
       <details v-for="p in picks" :key="p.text" class="pick">
         <summary>
           <TeamBadge :team="data[p.side_key].team" :size="18" />
           <span class="strong">{{ p.text }}</span>
-          <span v-if="p.offers[0]?.chance != null" class="muted small at-line">{{ percent(p.offers[0].chance) }} at {{ p.offers[0].bookmaker }}'s {{ p.offers[0].line }}</span>
+          <span class="muted small at-line">{{ p.bookmaker }} {{ p.price.toFixed(2) }} · {{ percent(p.book_probability) }}</span>
           <span class="chance">{{ percent(p.probability) }}</span>
         </summary>
-        <p v-for="o in p.offers" :key="o.bookmaker" class="small offer-line">
-          {{ o.bookmaker }}: {{ p.side }} {{ o.line }} at {{ o.price.toFixed(2) }}<template v-if="o.chance != null">;
-            the model gives that {{ percent(o.chance) }}</template></p>
         <ul class="plain small">
           <li v-for="r in p.reasons" :key="r">{{ r }}</li>
         </ul>
-        <button type="button" class="link-button small" @click="choose(p.player.id, p.market)">Check the bookmaker's line</button>
+        <button type="button" class="link-button small" @click="choose(p.player.id, p.market)">See all his lines</button>
       </details>
-      <p v-if="oddsLoading" class="small muted foot">Asking for the bookmakers' lines…</p>
-      <p v-else-if="oddsText" class="small muted foot">{{ oddsText }}</p>
-      <p v-if="track" class="small muted foot">{{ track }}</p>
+      <p v-if="farOff.size" class="small muted foot">Left out, because our projection is far from the bookmakers' line and
+        they probably know something the model doesn't: {{ farOffText(data.far_off) }}.</p>
+      <p v-if="oddsText" class="small muted foot">{{ oddsText }}</p>
+      <p v-if="picks.length" class="small muted foot">No track record yet: picks at real lines started on 27 December 2026.</p>
     </section>
 
     <div class="columns">
@@ -236,7 +229,8 @@ async function choose(playerId, market = null) {
           <span v-for="m in t.missing" :key="m.player.id" class="miss" :title="missTitle(m)">
             {{ m.player.name }}
             <span v-if="m.status" class="status" :class="m.status">{{ INJURY_STATUS[m.status] ?? m.status }}</span>
-            <span class="muted">{{ m.handed_out != null ? `${one(m.handed_out)} min handed out` : 'nothing moves' }}</span>
+            <span class="muted">{{ unpriced(m.status, data.out_from) ? 'no line · ' : '' }}{{
+              m.handed_out == null ? 'nothing moves' : `${one(m.handed_out)} min${unpriced(m.status, data.out_from) ? '' : ' handed out'}` }}</span>
             <button type="button" class="x" :aria-label="`What if ${m.player.name} plays`" title="What if he plays"
                     @click="setOut(toggleOut(missingIds, m.player.id, true))">×</button>
           </span>
@@ -266,7 +260,8 @@ async function choose(playerId, market = null) {
                 <td class="left">
                   <span class="who-cell"><PlayerPhoto :player="r.player" :size="24" /> {{ r.player.name }}
                     <span v-if="r.injury" class="status" :class="r.injury" :title="`On the latest injury report (per ${reportName(league)})`">{{ INJURY_STATUS[r.injury] ?? r.injury }}</span>
-                    <span v-if="r.note" class="rough-mark" :title="r.note">few games</span></span>
+                    <span v-if="r.note" class="rough-mark" :title="r.note">few games</span>
+                    <span v-if="farOff.has(r.player.id)" class="rough-mark" title="Our projection is far from the bookmakers' line: don't lean on it">far from line</span></span>
                 </td>
                 <td :title="r.minutesTitle">{{ r.minutes }}<span v-if="r.moved" class="moved" :title="r.movedTitle">{{ r.moved }}</span></td>
                 <td v-for="c in TABLE_MARKETS" :key="c.key" :title="r.cells[c.key].title" :class="r.cells[c.key].dir">
@@ -327,7 +322,7 @@ async function choose(playerId, market = null) {
         </table>
       </div>
       <p class="foot muted small">Type the bookmaker's line in a market's box: both sides' chances are the model's.
-        Until you do, they're for the grey number: {{ offers.size ? "the first bookmaker's line, or without one " : '' }}the half point next to his season average. A whole-number line
+        Until you do, they're for the grey number, the first bookmaker's line. A whole-number line
         can also land exactly (a push). A small number after a projection: what it would be if everyone played.
         Hover a projection for what it would be without the opponent's defence.</p>
     </section>
@@ -384,7 +379,6 @@ tr.rough td { color: var(--muted); }
   font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); cursor: help;
 }
 .offer { display: block; }
-.offer-line { margin: 6px 0 0; }
 .source { margin: 0; }
 .missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 16px 8px; }
 .miss {

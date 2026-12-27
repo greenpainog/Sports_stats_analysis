@@ -1,16 +1,17 @@
-"""One game's player picks: each player's projected line, and the sides the stats lean to, with reasons.
+"""One game's player picks: each player's projected line, and the sides of the bookmakers' lines to look at.
 
     game_player_picks("euroleague", "E2026-165")
 
 Joins analysis/player_projections (the numbers) with each player's season so far (the reasons).
-The page checks a bookmaker's own line from the mean and spread given for each market. The picks
-are the sides the model backs most against the player's season average (every league), near where
-a bookmaker usually sets his line (player_projections.season_average_pick; its backtest is in
-eval/backtest_player_projections.py, "the page's picks").
+The page checks a bookmaker's own line from the mean and spread given for each market.
+
+The picks are judged at the bookmakers' real lines only (`offers`; player_projections.real_line_pick): no line, no
+pick. A player the model sees very differently from a bookmaker in any market gets none either (`far_off`).
 
 Who's missing: for a game not yet played, the players the latest injury report (per Basketnews,
 analysis/injuries.py) lists as out, unless the page says otherwise (`out`: "what if he's out").
-They leave the rows, and the model hands their minutes and output to the teammates who play
+So does a player listed as questionable or doubtful when bookmakers price at least PRICED_TEAMMATES of his team
+but not him. They leave the rows, and the model hands their minutes and output to the teammates who play
 (player_projections, point 5); each row keeps what he'd get if everyone played, for comparison.
 Every player's report status is shown, and a player listed out or doubtful gets no pick.
 
@@ -22,26 +23,22 @@ backtest, so they're only listed as a reason to weigh.
 Blowout risk: when the team model expects a lopsided game, a share of each starter's minutes comes off
 (player_projections, point 7); each team says so, and each pick it moves says by how much.
 """
-import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 
 from analysis.game_preview import _find_game, league_loaded
 from analysis.injuries import Injury, team_injuries
 from analysis.injury_report import report_name
 from analysis.player_projections import (DEFAULT_SETTINGS, MARKET_NAMES, MARKETS, PICK_FROM,
-                                         PICK_MARKETS, PICK_MIN_MOVE, REGULAR_MINUTES, SAME_POSITION,
+                                         PICK_MARKETS, PICK_MAX_GAP, PICK_MIN_PRICE, REGULAR_MINUTES, SAME_POSITION,
                                          cached_player_lines, game_player_projections, market_value,
-                                         season_average_pick, settings_for)
+                                         real_line_pick, settings_for)
 
 OPPONENT_SMALL_GAMES = 5  # fewer of the opponent's games this season: flagged as a small sample
 from analysis.projections import cached_games, cached_models_before
 from analysis.stat_query import LEAGUE_PAGES, QueryError
 from database.db import NBA, get_connection
 
-BACKTEST = Path(__file__).resolve().parent.parent / "data" / "projections" / "player_backtest.json"
-NBA_BACKTEST = BACKTEST.with_name("player_backtest_nba.json")
 PICK_MIN_GAMES = 3  # his games this season (the backtest's rule)
 NO_PICK_STATUSES = ("out", "doubtful")  # on the latest injury report
 PICKS_PER_PLAYER = 2
@@ -49,6 +46,9 @@ PICKS_SHOWN = 12
 LAST_GAMES = 5
 SMALL_SAMPLE_GAMES = 3
 OUT = "out"  # the report's status that counts as missing
+UNSURE = ("questionable", "doubtful")  # missing too when bookmakers price his teammates but not him
+PRICED_TEAMMATES = 5  # priced players his team needs before a missing line says anything
+PRICES_HOURS = 24  # lines read longer ago than this say nothing about who plays
 MY_CHANGE = "you"  # the source of an injury the reader added
 MOVED = 0.05  # a change smaller than this (minutes, or a market's mean) isn't shown
 
@@ -116,7 +116,22 @@ class Pick:
     text: str
     probability: float
     mean: float
+    bookmaker: str
+    price: float
+    book_probability: float  # in the bookmaker's own prices, his margin taken out
     reasons: list = field(default_factory=list)
+
+
+@dataclass
+class FarOff:
+    """A player the model sees very differently from a bookmaker (his widest gap): no picks on him."""
+
+    player_id: int
+    name: str
+    label: str
+    line: float
+    bookmaker: str
+    mean: float
 
 
 @dataclass
@@ -132,7 +147,6 @@ class GamePlayerPicks:
     players: dict  # 'home'/'away' -> [PlayerRow]
     picks: list  # Pick
     method: list
-    track_record: dict | None
     missing: dict = field(default_factory=dict)  # 'home'/'away' -> [MissingPlayer]
     out_from: str = "report"  # who said who's missing: 'report' (the injury report) or 'page' ("what if")
     # 'home'/'away' -> {"games": the opponent's games this season, "items": [Allowed]}: the defence that side faces
@@ -140,6 +154,7 @@ class GamePlayerPicks:
     # 'home'/'away' -> {"margin": the team's expected margin, "share": of each player's minutes above
     # blowout_pivot that comes off} or None: blowout risk
     blowout: dict = field(default_factory=dict)
+    far_off: list = field(default_factory=list)  # FarOff, one per player
 
 
 @dataclass
@@ -276,39 +291,47 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=(), 
     return reasons
 
 
-def _picks(players, projections, histories, possessions, names, opponent, missing, blowout=None, competition=None):
-    """The strongest leans: PICK_FROM or more, at most PICKS_PER_PLAYER per player, PICKS_SHOWN in all.
+def _picks(players, projections, histories, possessions, names, opponent, missing, blowout=None, competition=None,
+           offers=()):
+    """([Pick], [FarOff]). Picks: PICK_FROM or more at a bookmaker's line, at most PICKS_PER_PLAYER per player,
+    PICKS_SHOWN in all. offers: the bookmakers' lines (player_odds.PlayerOdds.lines); without any, no picks.
     blowout: 'home'/'away' -> {"team", "margin"} or None."""
     blowout = blowout or {}
-    candidates = []
+    by_market = {}
+    for offer in offers:
+        by_market.setdefault((offer["player_id"], offer["market"]), []).append(offer)
+    candidates, far = [], {}
     for side, rows in players.items():
         for row in rows:
             if row.games < PICK_MIN_GAMES or row.injury in NO_PICK_STATUSES:
                 continue
-            history = histories[row.player_id]
             for m in row.markets:
-                if m.market in PICK_MARKETS:
-                    # The exact average (the row's is rounded for the page).
-                    average = _average([g.values[m.market] for g in history])
-                    found = season_average_pick(projections[row.player_id], m.market, average)
-                    if found:
-                        direction, line, chance = found
-                        candidates.append((chance, side, row, m, direction, line))
+                if m.market not in PICK_MARKETS:
+                    continue
+                found = real_line_pick(projections[row.player_id], m.market, by_market.get((row.player_id, m.market), ()))
+                if found is None:
+                    continue
+                if found.matches:
+                    candidates.append((found.chance, side, row, m, found))
+                elif row.player_id not in far or found.chance - found.book_chance > far[row.player_id][0]:
+                    far[row.player_id] = (found.chance - found.book_chance, FarOff(
+                        row.player_id, row.name, m.label.lower(), found.line, found.bookmaker, m.mean))
+    candidates = [c for c in candidates if c[2].player_id not in far]  # the model misses something about him
     candidates.sort(key=lambda c: (-c[0], c[2].name, c[3].market))
     picks, per_player = [], {}
-    for chance, side, row, m, direction, line in candidates:
+    for chance, side, row, m, found in candidates:
         if per_player.get(row.player_id, 0) >= PICKS_PER_PLAYER:
             continue
         per_player[row.player_id] = per_player.get(row.player_id, 0) + 1
-        text = f"{row.name}: {direction.title()} {line:g} {m.label.lower()}"
+        text = f"{row.name}: {found.side.title()} {found.line:g} {m.label.lower()}"
         counted = [p for p in missing[side] if p.handed_out]
-        picks.append(Pick(row.player_id, row.name, side, m.market, direction, line, text, round(chance, 3),
-                          m.mean, _reasons(row, m, histories[row.player_id], possessions,
+        picks.append(Pick(row.player_id, row.name, side, m.market, found.side, found.line, text, round(chance, 3),
+                          m.mean, found.bookmaker, found.price, round(found.book_chance, 3), _reasons(row, m, histories[row.player_id], possessions,
                                            names[opponent[side]], counted, projections[row.player_id].opponent,
                                            blowout.get(side), competition)))
         if len(picks) == PICKS_SHOWN:
             break
-    return picks
+    return picks, [f for _, f in sorted(far.values(), key=lambda x: -x[0])]
 
 
 def _method(possessions, competition=None):
@@ -324,12 +347,11 @@ def _method(possessions, competition=None):
         "sums.",
         "The chance of each side of a line comes from a count curve fitted to the model's past misses in this "
         "league.",
-        f"Picks: a bookmaker's line usually sits near a player's season average{'' if nba else ' (every league)'}. "
-        "A pick is the "
-        f"side of the half point next to it where the projection moved at least {PICK_MIN_MOVE:g} of its spread "
-        f"away from that average, and the model gives {PICK_FROM:.0%} or more. Players with {PICK_MIN_GAMES}+ "
-        f"games this season and 15+ projected minutes, at most {PICKS_PER_PLAYER} per player; lines of 0.5 are "
-        "left out (too obvious to price).",
+        f"Picks: only at a line a bookmaker offers now. The model gives that side {PICK_FROM:.0%} or more, and is at "
+        f"most {100 * PICK_MAX_GAP:.0f} points above the chance in the bookmaker's own prices (his margin taken out). "
+        "A wider gap usually means the bookmaker knows something the model doesn't, so a player with one in any "
+        f"market gets no pick. Nor does a price under {PICK_MIN_PRICE:.2f}. Players with "
+        f"{PICK_MIN_GAMES}+ games this season and 15+ projected minutes, at most {PICKS_PER_PLAYER} per player.",
         _absences_method(settings, competition),
         "The opponent's defence: what players got against this opponent this season next to what they usually "
         "get (so a team that faced good shooters isn't blamed for their usual threes), for guards, forwards and "
@@ -340,7 +362,8 @@ def _method(possessions, competition=None):
         _blowout_method(settings, nba),
         "A projection assumes he plays; bookmakers void a line when he doesn't. "
         f"Before tip-off, players the latest injury report (per {report_name(competition)}) lists as out or doubtful "
-        "get no pick.",
+        f"get no pick. One listed as uncertain counts as out when bookmakers price {PRICED_TEAMMATES}+ of his team "
+        "but not him.",
     ]
 
 
@@ -387,22 +410,6 @@ def _absences_method(settings=DEFAULT_SETTINGS, competition=None):
     return text
 
 
-def _track_record(competition):
-    """How the page's picks did in the league's newest season of the backtest, or None before it's run."""
-    try:
-        leagues = json.loads((NBA_BACKTEST if competition == NBA else BACKTEST).read_text(encoding="utf-8")).get("leagues", {})
-    except (OSError, ValueError):
-        return None
-    seasons = leagues.get(competition)
-    if not seasons:
-        return None
-    season = max(seasons)
-    rule = seasons[season].get("page_picks")
-    if not rule:
-        return None
-    return {"season": season, "player_games": seasons[season].get("player_games"), **rule}
-
-
 def _missing(team, statuses, injuries, team_id, absent, settings=DEFAULT_SETTINGS):
     """[MissingPlayer] of one team: its roster's missing, most minutes handed out first, then anyone the report
     lists as out who hasn't played for the team this season."""
@@ -433,6 +440,24 @@ def _allows(team):
     return {"games": games, "items": items}
 
 
+def unpriced_players(conn, game, injuries, odds):
+    """The ids of the players the report is unsure about (UNSURE) and no bookmaker has a line on, though they price
+    at least PRICED_TEAMMATES of his team. odds: player_odds.PlayerOdds, or None (the public site)."""
+    if odds is None or not odds.fetched_at or not odds.lines:
+        return set()
+    read = datetime.fromisoformat(odds.fetched_at.replace("Z", "+00:00"))
+    if (datetime.now(timezone.utc) - read).total_seconds() > PRICES_HOURS * 3600:
+        return set()
+    priced = {line["player_id"] for line in odds.lines}
+    marks = ",".join("?" * len(priced))
+    teams = dict(conn.execute(
+        f"""SELECT team_id, COUNT(DISTINCT player_id) FROM game_appearances
+            WHERE team_id IN (?, ?) AND player_id IN ({marks}) GROUP BY team_id""",
+        (game["home_id"], game["away_id"], *priced)).fetchall())
+    return {player_id for player_id, i in injuries.items() if i.status in UNSURE and player_id not in priced
+            and teams.get(i.team_id, 0) >= PRICED_TEAMMATES}
+
+
 def with_my_changes(conn, game, injuries, added, removed):
     """The report's {player_id: Injury} with a reader's own changes: `removed` players come off it, `added` ones are
     out, on whichever of the game's two teams they played for last (someone with no game for either is ignored)."""
@@ -448,25 +473,27 @@ def with_my_changes(conn, game, injuries, added, removed):
     return changed
 
 
-def who_is_missing(conn, game, out=None, added=(), removed=()):
+def who_is_missing(conn, game, out=None, added=(), removed=(), odds=None):
     """(injuries, absent, out_from) for a game (game_preview._find_game's row): the latest injury report's players
     of both teams, {player_id: Injury} (none for a game already played: the report is about now); the ids of the
-    players missing the game; and who said so, 'report' (its "out") or 'page' (`out`, "what if he's out").
-    added, removed: the reader's own changes to the report (with_my_changes)."""
+    players missing the game; and who said so, 'report' (its "out", and unpriced_players) or 'page' (`out`, "what
+    if he's out"). added, removed: the reader's own changes to the report (with_my_changes)."""
     injuries = {} if game["game_id"] else {
         i.player_id: i for tid in (game["home_id"], game["away_id"]) for i in team_injuries(conn, tid)}
     if (added or removed) and not game["game_id"]:
         injuries = with_my_changes(conn, game, injuries, added, removed)
     if out is None:
-        return injuries, {player_id for player_id, i in injuries.items() if i.status == OUT}, "report"
+        listed = {player_id for player_id, i in injuries.items() if i.status == OUT}
+        return injuries, listed | unpriced_players(conn, game, injuries, odds), "report"
     return injuries, set(out), "page"
 
 
-def game_player_picks(competition, source_game_id, out=None, added=(), removed=()):
+def game_player_picks(competition, source_game_id, out=None, added=(), removed=(), odds=None):
     """The GamePlayerPicks, or None when the league has no game with that id.
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
     injury report lists as out (nobody for a game already played).
     added, removed: the reader's own changes to that report, as player ids.
+    odds: the bookmakers' lines (player_odds.PlayerOdds) the picks are judged at; without them there are none.
     Raises QueryError when nothing earlier is known to project from."""
     if competition not in LEAGUE_PAGES:
         raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
@@ -479,7 +506,7 @@ def game_player_picks(competition, source_game_id, out=None, added=(), removed=(
             return None
         names = dict(conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)",
                                   (game["home_id"], game["away_id"])).fetchall())
-        injuries, absent, out_from = who_is_missing(conn, game, out, added, removed)
+        injuries, absent, out_from = who_is_missing(conn, game, out, added, removed, odds)
     finally:
         conn.close()
     home_id, away_id, season, start = game["home_id"], game["away_id"], game["season"], game["start_time"]
@@ -502,12 +529,12 @@ def game_player_picks(competition, source_game_id, out=None, added=(), removed=(
     projections = {p.player_id: p for t in sides.values() for _, p in t.players}
     blowout = {side: None if t.blowout is None else {"team": names.get(ids[side]), **t.blowout}
                for side, t in sides.items()}
+    picks, far_off = _picks(players, projections, histories, possessions, names, opponent, missing, blowout,
+                            competition, odds.lines if odds else ())
     return GamePlayerPicks(competition, season, source_game_id, start, home_id, away_id,
                            {ids["home"]: names.get(home_id, "Home"), ids["away"]: names.get(away_id, "Away")},
                            None if possessions is None else round(possessions, 1), players,
-                           _picks(players, projections, histories, possessions, names, opponent, missing, blowout, competition),
-                           _method(possessions, competition),
-                           _track_record(competition), missing, out_from,
+                           picks, _method(possessions, competition), missing, out_from,
                            {side: _allows(t) for side, t in sides.items()},
                            {side: None if b is None else {"margin": round(b["margin"], 1), "share": round(b["share"], 3)}
-                            for side, b in blowout.items()})
+                            for side, b in blowout.items()}, far_off)

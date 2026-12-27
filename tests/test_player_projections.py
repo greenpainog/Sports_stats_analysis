@@ -1,20 +1,23 @@
 """The player projections (analysis/player_projections.py): the counting curve, the weights, pace, the data."""
 import math
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import database.db as db
-from analysis.game_player_picks import game_player_picks
+from analysis.game_player_picks import _picks, _row, game_player_picks
 from analysis.player_projections import (CHANCE_SHRINK, COUNTED, DEFAULT_SETTINGS, MAX_MINUTES, PICK_FROM, PlayerLine,
                                          PlayerModel, PlayerProjection, PlayerSettings, _Misses, chance_over, load_player_lines, market_value, quantile,
-                                         roster, season_average_pick, walk_players)
-from analysis import player_projections
+                                         real_line_pick, roster, season_average_pick, walk_players)
+from analysis import game_player_picks as picks_module, player_projections
+from analysis.player_odds import PlayerOdds
 from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
 from analysis import projections
 from analysis.projections import clear_cache, load_all_games
+from api import main as api_main
 from api.main import app
 from database.repositories import save_game_bundle
 from database.schema import INJURIES_TABLE_SQL, create_tables
@@ -58,6 +61,49 @@ def test_chances_are_pulled_toward_even_where_the_backtest_said_so():
 def _projection(mean, variance, minutes=25):
     return PlayerProjection(7, 1, "euroleague", "2026-27", None, minutes, 5, 80, 40, 10, 10,
                             means={"rebounds": mean}, variances={"rebounds": variance})
+
+
+def _offer(line, over, under, player_id=7, market="rebounds", bookmaker="Stoiximan"):
+    return {"player_id": player_id, "market": market, "bookmaker": bookmaker, "line": line, "over_price": over,
+            "under_price": under}
+
+
+def test_picks_are_judged_at_the_bookmakers_real_line():
+    projection = _projection(6.0, 6.0)
+    assert real_line_pick(projection, "rebounds", []) is None  # no line, no pick
+    pick = real_line_pick(projection, "rebounds", [_offer(4.5, 1.40, 2.75)])
+    assert (pick.side, pick.line, pick.price, pick.bookmaker) == ("over", 4.5, 1.40, "Stoiximan")
+    assert pick.chance == pytest.approx(projection.chance("rebounds", 4.5))
+    assert pick.book_chance == pytest.approx((1 / 1.40) / (1 / 1.40 + 1 / 2.75))  # his margin taken out
+    assert pick.matches
+    # The same line at even money: the bookmaker sees him very differently, so it isn't to be trusted, even when
+    # another bookmaker agrees with us.
+    assert not real_line_pick(projection, "rebounds", [_offer(4.5, 1.90, 1.90)]).matches
+    assert not real_line_pick(projection, "rebounds", [_offer(4.5, 1.40, 2.75), _offer(4.5, 1.90, 1.90)]).matches
+    # Two bookmakers with the same line: the better price.
+    assert real_line_pick(projection, "rebounds", [_offer(4.5, 1.38, 2.75), _offer(4.5, 1.40, 2.75)]).price == 1.40
+    # Nothing at a line the model gives under 60% either way, one side only, a push line, a price too low.
+    for offer in (_offer(5.5, 1.9, 1.9), _offer(4.5, 1.6, None), _offer(4, 1.6, 2.2), _offer(1.5, 1.02, 9.0)):
+        assert real_line_pick(projection, "rebounds", [offer]) is None
+
+
+def test_no_picks_on_a_player_the_model_is_far_off_on():
+    projection = _projection(6.0, 6.0)
+    projection.means = {market: 6.0 for market in player_projections.MARKETS}
+    projection.variances = dict(projection.means)
+    game = picks_module._Game("2026-12-01T18:00:00Z", "euroleague", 9, 72, 25, {m: 6 for m in projection.means})
+    history = [game] * 3
+    row = _row("Rog", projection, history, 9)
+
+    def run(offers):
+        return _picks({"home": [row], "away": []}, {7: projection}, {7: history}, None, {1: "A", 9: "B"},
+                      {"home": 9, "away": 1}, {"home": [], "away": []}, offers=offers)
+
+    assert run([]) == ([], [])  # his season average is never a line
+    (pick,), far = run([_offer(4.5, 1.40, 2.75)])
+    assert (pick.text, pick.price, far) == ("Rog: Over 4.5 rebounds", 1.40, [])
+    picks, (far,) = run([_offer(4.5, 1.40, 2.75), _offer(4.5, 1.9, 1.9, market="assists")])
+    assert picks == [] and (far.name, far.label, far.line, far.mean) == ("Rog", "assists", 4.5, 6.0)
 
 
 def test_picks_need_a_real_move_from_his_season_average():
@@ -415,6 +461,43 @@ def test_what_if_he_is_out(league):
     nobody = game_player_picks("euroleague", "E3", out=[])
     assert nobody.out_from == "page" and nobody.missing == {"home": [], "away": []}
     assert sorted(row.name for row in nobody.players["away"]) == ["Ace", "Mover"]
+
+
+def test_an_uncertain_player_without_a_bookmakers_line_counts_as_out(league, monkeypatch):
+    conn = db.get_connection()
+    conn.execute(INJURIES_TABLE_SQL)
+    ace, mover = league["Ace"], league["Mover"]
+    with conn:
+        conn.execute("""INSERT INTO fixtures (season_id, source, source_game_id, start_time, home_team_id, away_team_id)
+                        SELECT season_id, source, 'E4', '2026-10-22T18:00:00Z', ?, ? FROM games LIMIT 1""",
+                     (league["Alpha"], league["Beta"]))
+        conn.execute("INSERT INTO injuries VALUES (?, ?, 'questionable', '', '2026-10-21T10:00:00Z', 'basketnews', 'x')",
+                     (ace, league["Alpha"]))
+    conn.close()
+    clear_cache()
+    monkeypatch.setattr(picks_module, "PRICED_TEAMMATES", 1)
+
+    def missing(player_id, hours=1, **more):
+        read = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        odds = PlayerOdds(read, [_offer(4.5, 1.9, 1.9, player_id=player_id)])
+        return [m.name for m in game_player_picks("euroleague", "E4", odds=odds, **more).missing["home"]]
+
+    assert game_player_picks("euroleague", "E4").missing["home"] == []  # no lines at all say nothing
+    assert missing(mover) == ["Ace"]  # his teammate is priced, he isn't
+    assert missing(ace) == []  # priced: expected to play
+    assert missing(league["Bo"]) == []  # only the other team is priced so far
+    assert missing(mover, hours=30) == []  # old lines
+    # Through the API the lines come from this PC's file; the public site never uses them.
+    odds = PlayerOdds(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), [_offer(4.5, 1.9, 1.9, player_id=mover)])
+    monkeypatch.setattr(api_main, "player_odds", lambda *_: odds)
+    for kind in ("players", "projection"):
+        body = TestClient(app).get(f"/previews/euroleague/E4/{kind}").json()
+        assert [(m["player"]["name"], m["status"]) for m in body["home"]["missing"]] == [("Ace", "questionable")]
+    with monkeypatch.context() as public:
+        public.setenv("SPORTS_API_KEY", "test-key")
+        body = TestClient(app).get("/previews/euroleague/E4/players", headers={"X-API-Key": "test-key"}).json()
+        assert body["home"]["missing"] == [] and body["picks"] == [] and body["far_off"] == []
+    assert missing(mover, removed=[ace]) == [] and missing(mover, out=[]) == []  # the reader knows better
 
 
 def test_my_own_changes_to_the_injury_report(league):

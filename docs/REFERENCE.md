@@ -631,7 +631,7 @@ back.
     --nba` and `python -m eval.backtest_player_projections --nba` (into `data/projections/*_nba.json`).
     On 2026-27 the projected score misses the margin by 11.23 points and the total by 14.69, hardly better than
     plain season averages (11.25 and 14.66); the winner was right in 64.6%. The chances hold: lines given 75% or
-    more came in 77.3%. Player picks came in 65.0%, where the model said 66.5%.
+    more came in 77.3%. Player sides next to the season average came in 65.0%, where the model said 66.5% (the page picks only at real lines).
     With everyone healthy the projected minutes of a roster add up to well over 240.
   - **Play-by-play** (`python -m ingestion.nba_play_by_play`, and the daily update): clutch time, lineups, on-floor
     questions, a player's quarters and "Who steps up", as in Europe. Two files per season: ESPN's plays (over half a

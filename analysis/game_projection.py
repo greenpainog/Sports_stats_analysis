@@ -374,7 +374,7 @@ def _reasons(line, projection, edges, names, missing=None):
 
 
 def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap=None, total=None, out=None,
-                    added=(), removed=()):
+                    added=(), removed=(), odds=None):
     """The GameProjection, or None when the league has no game with that id.
 
     handicap: a bookmaker's line for the home team (+6.5 = the home team gets 6.5 points);
@@ -382,6 +382,7 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
     injury report lists as out (nobody for a game already played).
     added, removed: the reader's own changes to that report, as player ids.
+    odds: the bookmakers' player lines (player_odds.PlayerOdds): an uncertain player they leave out counts as missing.
     Raises QueryError when the model has no earlier games to go on.
     """
     if competition not in LEAGUE_PAGES:
@@ -395,7 +396,7 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
             return None
         rows = conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)", (game["home_id"], game["away_id"]))
         team_names = dict(rows.fetchall())
-        injuries, absent, out_from = who_is_missing(conn, game, out, added, removed)
+        injuries, absent, out_from = who_is_missing(conn, game, out, added, removed, odds)
         if game["game_id"]:
             added = removed = ()
     finally:

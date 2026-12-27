@@ -2,6 +2,8 @@
 // Suggestions, not predictions: for every line both sides are shown with the model's chance and
 // the bookmaker's, and the side the stats favour is marked, even when it's the underdog.
 
+import { unpriced, UNPRICED_TITLE } from './injuries.js'
+
 export const PERIODS = ['game', 'first_half', 'second_half', 'q1', 'q2', 'q3', 'q4']
 export const PERIOD_LABELS = {
   game: 'Game', first_half: '1st half', second_half: '2nd half',
@@ -219,12 +221,12 @@ export function absenceRows(p, order) {
       const counts = m.own < 0
       const lately = m.presence != null && m.presence < 0.95 ? ` (he played ${Math.round(m.presence * 100)}% of its recent games)` : ''
       return {
-        key: m.player.id, name: m.player.name, status: m.status, counts,
+        key: m.player.id, name: m.player.name, status: m.status, counts, unpriced: unpriced(m.status, p.out_from),
         text: counts ? signed(m.own) : 'no change',
-        title: counts
+        title: (unpriced(m.status, p.out_from) ? `${UNPRICED_TITLE} ` : '') + (counts
           ? `${m.points.toFixed(1)} points projected if he played${lately}: ${t.team.name} ${signed(m.own)}, `
             + `${p[other(side)].team.name} ${signed(m.opponent)}.`
-          : m.note ?? '',
+          : m.note ?? ''),
       }
     })
     return { side, team: t.team, shift: t.absence_points ?? 0, chips }

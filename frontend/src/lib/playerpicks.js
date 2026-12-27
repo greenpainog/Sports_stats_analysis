@@ -1,5 +1,5 @@
-// The Projections tab's Player picks (components/PlayerPicks.vue): each player's projected line, where the
-// stats lean against his season average, and both sides of any bookmaker's line.
+// The Projections tab's Player picks (components/PlayerPicks.vue): each player's projected line, the picks at the
+// bookmakers' real lines, and both sides of any bookmaker's line.
 // The chance of a line comes from the same count curve as analysis/player_projections.py: a negative
 // binomial with the projection as its mean (a Poisson when it isn't wider), pulled toward 50-50 by the
 // market's shrink (fitted on the backtest).
@@ -14,8 +14,7 @@ export const TABLE_MARKETS = [
   { key: 'points', label: 'PTS' }, { key: 'rebounds', label: 'REB' }, { key: 'assists', label: 'AST' },
   { key: 'threes', label: '3PM' }, { key: 'pra', label: 'PRA' },
 ]
-// A projection this many spreads from his season average is marked up or down (the picks' rule,
-// PICK_MIN_MOVE in analysis/player_projections.py).
+// A projection this many spreads from his season average is marked up or down.
 export const MOVE = 0.2
 
 /** P(X = 0..upTo) for a count with this mean and variance. */
@@ -61,12 +60,6 @@ export function lineChances(market, line) {
   const even = (1 - push) / 2
   const k = market.shrink ?? 1
   return { over: even + k * (over - even), under: even + k * (under - even), push }
-}
-
-/** The half point next to his season average (2.5 for 2.3; 20 -> 20.5), or null without one. */
-export function averageLine(average) {
-  if (average == null) return null
-  return Math.floor(average) + 0.5
 }
 
 /** How far the projection moved from his season average, in spreads (null without both). */
@@ -152,10 +145,10 @@ export function toggleOut(missingIds, playerId, back) {
   return [...ids].sort((a, b) => a - b).join(',')
 }
 
-/** A player's markets in MARKET_ORDER, each with its season-average line for the box's placeholder. */
+/** A player's markets in MARKET_ORDER. */
 export function marketRows(player) {
   const byKey = Object.fromEntries((player?.markets ?? []).map((m) => [m.market, m]))
-  return MARKET_ORDER.filter((k) => byKey[k]).map((k) => ({ ...byKey[k], averageLine: averageLine(byKey[k].season_average) }))
+  return MARKET_ORDER.filter((k) => byKey[k]).map((k) => byKey[k])
 }
 
 /** A game's bookmaker lines (getPlayerOdds) by "player id/market", each list in the bookmakers' order. */
@@ -175,24 +168,16 @@ export function priceText(line) {
   return [String(line.line), sides.join(', ')].filter(Boolean).join(' · ')
 }
 
-/**
- * A pick against the bookmakers' own lines: [{ bookmaker, line, price, chance }] for the pick's side, the model's
- * chance worked out at each bookmaker's line (it can be far from the season average the pick was made on).
- */
-export function pickOffers(pick, player, offers) {
-  const market = player?.markets?.find((m) => m.market === pick.market)
-  return (offers ?? []).map((o) => ({
-    bookmaker: o.bookmaker, line: o.line, price: pick.side === 'over' ? o.over_price : o.under_price,
-    chance: lineChances(market, o.line)?.[pick.side] ?? null,
-  })).filter((o) => o.price != null)
+/** Why there are no picks: the odds (getPlayerOdds; null on the public site) and how many players were left out. */
+export function noPicksText(odds, farOff) {
+  if (!odds) return "Picks are made only at a bookmaker's real line, and there are none here. The projections below have no picks."
+  if (!odds.lines.length) return "No picks yet: they are made only at a bookmaker's real line, and none is out for this game's players."
+  return `No picks: at the bookmakers' lines, the model finds no side it can back${farOff ? ' (see the players left out below)' : ''}.`
 }
 
-/** The backtest in one sentence, or '' without one. */
-export function picksTrackText(record, league) {
-  if (!record?.picks) return ''
-  return `Tested on the ${record.season} ${league} games so far (${record.player_games.toLocaleString('en-GB')} `
-    + `player-games): picks like these came in ${record.hit_pct}% of the time (${record.picks.toLocaleString('en-GB')} `
-    + `picks), where the model said ${record.expected_pct}%.`
+/** The players without a pick because the model is far from a bookmaker: "Keaton Wallace (points: we have 7.1, the line is 9.5)". */
+export function farOffText(farOff) {
+  return (farOff ?? []).map((f) => `${f.player.name} (${f.label}: we have ${one(f.mean)}, the line is ${f.line})`).join(', ')
 }
 
 /** [25, 19, 2.5] -> "25, 19, 2.5"; [] -> "–". */

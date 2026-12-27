@@ -1,6 +1,7 @@
 """Shared by every test."""
 import pytest
 
+import analysis.odds
 import api.main
 import database.db as db
 import ingestion.nba_injuries
@@ -22,6 +23,12 @@ def no_requests(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(ingestion.nba_injuries, "api_key", lambda **_: None)
     monkeypatch.setattr(ingestion.propline, "api_key", lambda **_: None)
     monkeypatch.setattr(ingestion.propline, "RAW_DIR", tmp_path_factory.getbasetemp() / "no-propline")
+
+
+@pytest.fixture(autouse=True)
+def no_odds(monkeypatch, tmp_path):
+    """Nor its bookmakers' lines, which decide the player picks and who counts as missing."""
+    monkeypatch.setattr(analysis.odds, "ODDS_DB", tmp_path / "no-odds" / "odds.db")
 
 
 @pytest.fixture(autouse=True)

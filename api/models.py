@@ -1575,11 +1575,22 @@ class PlayerPickResponse(BaseModel):
     side_key: Literal["home", "away"]
     market: str
     side: Literal["over", "under"]
-    line: float = Field(description="The half point next to his season average.")
+    line: float = Field(description="The bookmaker's line.")
     text: str = Field(examples=["Cory Joseph: Over 3.5 rebounds + assists"])
     probability: float = Field(description="The model's chance, 0-1.")
     mean: float
+    bookmaker: str
+    price: float = Field(description="Decimal odds of that side.")
+    book_probability: float = Field(description="The chance in the bookmaker's own prices, his margin taken out.")
     reasons: list[str]
+
+
+class FarOffResponse(BaseModel):
+    player: Named
+    label: str = Field(examples=["points"])
+    line: float
+    bookmaker: str
+    mean: float = Field(description="Our projection.")
 
 
 class GamePlayerPicksResponse(BaseModel):
@@ -1591,12 +1602,11 @@ class GamePlayerPicksResponse(BaseModel):
     home: PlayerPicksTeam
     away: PlayerPicksTeam
     picks: list[PlayerPickResponse] = Field(description=(
-        "Where the stats lean against a player's season average (near where a bookmaker sets his line), strongest "
-        "first. Suggestions, not value bets."))
+        "Sides of the bookmakers' real lines that the model backs, strongest first; none without lines (always so "
+        "on the public site). Suggestions, not value bets."))
+    far_off: list[FarOffResponse] = Field(default_factory=list, description=(
+        "No picks: the model is too far from the bookmaker's own chance to be trusted. One per player."))
     method: list[str]
-    track_record: Optional[dict] = Field(description=(
-        "How these picks did in the league's newest season of the backtest (eval/backtest_player_projections.py). "
-        "Null until it is run."))
     out_from: Literal["report", "page"] = Field("report", description=(
         "Who said who's missing: the latest injury report's out, or the `out` list sent with the request."))
 
