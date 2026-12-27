@@ -47,7 +47,7 @@ import { keepInView } from '../lib/anchor.js'
 import { timeLabel } from '../lib/dates.js'
 import { matchupText, sideOrder } from '../lib/matchup.js'
 import { firstSeason, formatAverage, leagueColumns, leagueName } from '../lib/stats.js'
-import { VENUES, advancedGroups, compareGroups, venueCaption } from '../lib/compare.js'
+import { VENUES, advancedGroups, compareGroups, ranksApart, venueCaption } from '../lib/compare.js'
 
 const props = defineProps({ league: { type: String, required: true }, id: { type: String, required: true } })
 const route = useRoute()
@@ -413,8 +413,7 @@ function openPlayer(id) {
           <p v-if="tab === 'advanced'" class="muted small">Every advanced stat, {{ preview.season }}, {{ phases }}, from
             the box scores: ratings are points per 100 possessions, the four factors are what wins games (shooting,
             turnovers, rebounding, free throws). Rank among {{ preview.team_count }} teams, 1st = best (pace,
-            possessions and shot mix just describe a style). Home or away numbers are ranked among every team's home
-            (or away) games.</p>
+            possessions and shot mix just describe a style). Green marks the better number.</p>
           <div v-else class="switch" role="group" aria-label="Stats">
             <button type="button" :class="{ active: compareView === 'own' }" @click="compareView = 'own'">Per game</button>
             <button type="button" :class="{ active: compareView === 'allowed' }" @click="compareView = 'allowed'">Allowed</button>
@@ -422,7 +421,7 @@ function openPlayer(id) {
           <p v-if="tab === 'statistics'" class="muted small">{{ compareView === 'own'
             ? `What each team does per game, ${preview.season}, ${phases}. Rank among ${preview.team_count} teams, 1st = best.`
             : `What opponents do against each team per game, ${preview.season}. 1st = allowed the least (forced the most turnovers and fouls, blocked the most shots).` }}
-            Home or away numbers are ranked among every team's home (or away) games.</p>
+            Green marks the better number.</p>
         </div>
         <div class="venue-row">
           <div v-for="v in venueSwitches" :key="v.side" class="venue-team">
@@ -436,6 +435,9 @@ function openPlayer(id) {
             {{ asThisGame ? 'Back to all games' : 'As in this game: home vs away' }}
           </button>
         </div>
+        <p v-if="ranksApart(venues) && shownGroups.length" class="muted small apart">The two teams' ranks come from different
+          lists: "at home" is among every team's home games, "away" among every team's away games, "overall" among all games.
+          Teams usually do better at home, so a lower number away can rank higher.</p>
         <p v-if="!shownGroups.length" class="muted">No team stats for this season yet.</p>
         <div class="compare-grid">
           <VersusCard v-for="g in shownGroups" :key="g.title" :title="g.title"
@@ -655,6 +657,7 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 /* Compare tab */
 .compare-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
 .compare-top p { margin: 0; flex: 1 1 320px; }
+.apart { margin: 0 0 12px; }
 .venue-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-bottom: 14px; }
 .venue-team { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .venue-team .caption { min-width: 92px; }

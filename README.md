@@ -397,7 +397,8 @@ streak, home team first. The tabs are:
   club and in every league. Injured players are marked.
 - **Compare**: every team stat for both teams side by side, in groups (scoring, shooting,
   rebounding, ball control, defense, fouls, overall), each with its league rank and the better
-  number marked. A **Per game / Allowed** switch shows what each team does, or what its
+  number marked. (By the number, not the rank: a home and an away
+  rank come from different lists, and each says which.) A **Per game / Allowed** switch shows what each team does, or what its
   opponents do against it (points allowed, fouls drawn by opponents, ...).
 
 The NBA's injury report comes from the NBA's official report and ESPN, through PropLine, when a coming game is

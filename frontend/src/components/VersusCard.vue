@@ -1,7 +1,8 @@
 <!-- Two sides' numbers in one card, row by row: value and rank on each side, the stat in the
      middle, the better number marked. Used by the game preview (Team stats, Compare tab) and
      under the agent's answers. Rows are keyed by `keys` (['home', 'away'] on the preview):
-     { stat, label, [key]: { value, rank, tone }, better: one of the keys or null }.
+     { stat, label, [key]: { value, rank, tone, where? }, better: one of the keys or null }; `where` says
+     which games the rank is among ("at home"), when the two sides' ranks aren't from one list.
      `groups` are [{ title?, rows }]; a group's title shows as a small heading inside the card.
      `named` shows each side's name (and `captions`, e.g. "Home · 5 games") under its badge. -->
 <script setup>
@@ -41,11 +42,11 @@ defineProps({
       <div v-for="r in g.rows" :key="r.stat" class="stat-row">
         <span class="cell first">
           <span class="value" :class="{ best: r.better === keys[0] }">{{ r[keys[0]].value }}</span>
-          <span class="rank small" :class="r[keys[0]].tone">{{ r[keys[0]].rank }}</span>
+          <span class="rank small" :class="r[keys[0]].tone">{{ r[keys[0]].rank }}<span v-if="r[keys[0]].where" class="where"> {{ r[keys[0]].where }}</span></span>
         </span>
         <span class="stat-label">{{ r.label }}</span>
         <span class="cell second">
-          <span class="rank small" :class="r[keys[1]].tone">{{ r[keys[1]].rank }}</span>
+          <span class="rank small" :class="r[keys[1]].tone">{{ r[keys[1]].rank }}<span v-if="r[keys[1]].where" class="where"> {{ r[keys[1]].where }}</span></span>
           <span class="value" :class="{ best: r.better === keys[1] }">{{ r[keys[1]].value }}</span>
         </span>
       </div>
@@ -69,7 +70,7 @@ defineProps({
 }
 .group-title + .stat-row { border-top: none; }
 .stat-row {
-  display: grid; grid-template-columns: 1fr 150px 1fr; align-items: center; padding: 7px 16px; border-top: 1px solid var(--border);
+  display: grid; grid-template-columns: 1fr minmax(0, 150px) 1fr; align-items: center; padding: 7px 16px; border-top: 1px solid var(--border);
 }
 .stat-label { text-align: center; font-size: 13px; color: var(--muted); }
 .value { font-weight: 700; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 999px; }
@@ -78,6 +79,7 @@ defineProps({
 .cell.second { justify-content: flex-end; }
 .rank { color: var(--muted); min-width: 3ch; }
 .cell.second .rank { text-align: right; }
+.where { display: block; color: var(--muted); font-weight: 400; font-size: 11px; line-height: 1.1; white-space: nowrap; }
 .top { color: var(--win); font-weight: 600; }
 .bottom { color: var(--loss); }
 :slotted(.foot) { margin: 8px 16px 0; }

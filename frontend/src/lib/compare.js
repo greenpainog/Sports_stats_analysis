@@ -1,8 +1,7 @@
 // The preview's Compare tab: every team stat for both teams side by side, in groups.
 // Plain functions (no Vue), so they are easy to test. Like the rest of lib/preview.js, rows are
 // keyed by 'home'/'away'; the page puts the home team first.
-import { better } from './preview.js'
-import { NEUTRAL_STATS, ordinal, rankTone, statValue } from './team.js'
+import { NEUTRAL_STATS, betterSide, ordinal, rankTone, statValue } from './team.js'
 
 /** The Compare tab's groups (box-score stats) and their rows, in this order: [stat, label]. */
 export const COMPARE_GROUPS = [
@@ -77,15 +76,28 @@ export function venueCaption(team, venue = 'all') {
   return `${venue === 'home' ? 'Home' : 'Away'} · ${games}`
 }
 
+const RANKED = { all: 'overall', home: 'at home', away: 'away' }
+
+/** Whether the two teams' ranks come from different lists (one's home games, the other's away games). */
+export const ranksApart = (venues = {}) => (venues.home ?? 'all') !== (venues.away ?? 'all')
+
+function betterOf(stat, home, away, opponent) {
+  if (!home || !away || statValue(stat, home.value) === statValue(stat, away.value)) return null
+  return { a: 'home', b: 'away' }[betterSide(stat, home.value, away.value, opponent)] ?? null
+}
+
 /**
  * The groups with their rows for one view: 'own' (what each team does) or 'allowed' (what its
  * opponents do against it; box-score stats only). Each row is { stat, label, home, away, better },
  * home/away = { value, rank, tone }. A stat neither team has is left out, and so is an empty group.
  * venues: { home, away }, which of each team's games count ('all', 'home' or 'away'); a home or
- * away number is ranked among every team's games at that venue.
+ * away number is ranked among every team's games at that venue. When the two sides' ranks come from
+ * different lists, each cell says which (`where`): 86.8 can be 2nd away while 88.8 is 3rd at home.
+ * better: the side with the better number as shown, whatever the ranks.
  */
 export function compareGroups(preview, view = 'own', venues = {}, groups = COMPARE_GROUPS) {
   const allowed = view === 'allowed'
+  const apart = ranksApart(venues)
   const pick = (side, stat, opponent) => {
     const s = venueStats(preview[side], venues[side]).find((x) => x.stat === stat)
     if (!s) return null
@@ -93,8 +105,8 @@ export function compareGroups(preview, view = 'own', venues = {}, groups = COMPA
     if (value === null || value === undefined) return null
     return { value, rank: opponent ? s.opponent_rank : s.rank }
   }
-  const cell = (s, stat, opponent) => (s
-    ? { value: statValue(stat, s.value), rank: ordinal(s.rank),
+  const cell = (s, stat, opponent, side) => (s
+    ? { value: statValue(stat, s.value), rank: ordinal(s.rank), ...(apart && { where: RANKED[venues[side] ?? 'all'] }),
         tone: opponent ? rankTone(s.rank, preview.team_count, NEUTRAL_STATS.has(stat) ? stat : null)
           : rankTone(s.rank, preview.team_count, stat) }
     : { value: '–', rank: '', tone: '' })
@@ -107,8 +119,8 @@ export function compareGroups(preview, view = 'own', venues = {}, groups = COMPA
       if (!home && !away) return []
       return [{
         stat: side === 'opponent' ? `${stat}:opponent` : stat, label: (allowed && ALLOWED_LABELS[stat]) || label,
-        home: cell(home, stat, opponent), away: cell(away, stat, opponent),
-        better: better(stat, away?.rank, home?.rank),
+        home: cell(home, stat, opponent, 'home'), away: cell(away, stat, opponent, 'away'),
+        better: betterOf(stat, home, away, opponent),
       }]
     }),
   })).filter((g) => g.rows.length)

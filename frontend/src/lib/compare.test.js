@@ -87,6 +87,21 @@ describe('home and away numbers', () => {
     expect([points.home.value, points.home.rank, points.away.value, points.better]).toEqual(['95.0', '1st', '84.1', 'home'])
   })
 
+  it('marks the better number, not the better rank, when the ranks are from different lists', () => {
+    const at = (venue, stats) => ({ stats: [], venue_stats: { [venue]: { games: 5, stats } } })
+    const game = { team_count: 14, // PAOK at home, Panathinaikos away (27 Dec 2026)
+      home: at('home', [line('points', 88.8, 3, 80.0, 6), line('fg3_made', 11.8, 1), line('fouls_committed', 22.8, 9), line('steals', 5.0, 9)]),
+      away: at('away', [line('points', 86.8, 2, 82.0, 3), line('fg3_made', 13.2, 1), line('fouls_committed', 23.0, 7), line('steals', 5.0, 4)]) }
+    const rows = (view) => Object.fromEntries(compareGroups(game, view, { home: 'home', away: 'away' }).flatMap((g) => g.rows).map((r) => [r.stat, r]))
+    const own = rows('own')
+    expect(own.points).toMatchObject({ better: 'home', home: { rank: '3rd', where: 'at home' }, away: { rank: '2nd', where: 'away' } })
+    expect(own.fg3_made.better).toBe('away') // both 1st in their own list
+    expect(own.fouls_committed.better).toBe('home') // fewer is better
+    expect(own.steals.better).toBeNull() // the same number
+    expect(rows('allowed').points.better).toBe('home') // allowed fewer
+    expect(compareGroups(both)[0].rows[0].home.where).toBeUndefined() // one list: nothing to say
+  })
+
   it('shows a dash for a team with no games there', () => {
     const [points] = compareGroups(both, 'own', { home: 'all', away: 'away' })[0].rows
     expect(points.away).toEqual({ value: '–', rank: '', tone: '' })

@@ -9,18 +9,11 @@
 // Plain functions (no Vue), so they are easy to test.
 import { ADVANCED_GROUPS, COMPARE_GROUPS } from './compare.js'
 import { comparisonTable, rankingTable } from './results.js'
-import { formatAverage, isOpponentStat, longLabel, ownStat, toFixed } from './stats.js'
-import { ordinal, rankTone } from './team.js'
+import { formatAverage, longLabel, toFixed } from './stats.js'
+import { betterSide, ordinal, rankTone } from './team.js'
 import { signed } from './player.js'
 
 export const MAX_CARDS = 4
-
-// Less is better for a team's own number (the same rule as analysis/teams.py).
-const LOWER_IS_BETTER = new Set(['turnovers', 'fouls_committed', 'blocks_against', 'tov_pct', 'def_rating', 'points_against'])
-// What opponents did: less is better, except these (more is better: forced, drawn, blocked).
-const ALLOWED_HIGHER_IS_BETTER = new Set(['turnovers', 'fouls_committed', 'blocks_against', 'forced_turnovers', 'forced_tov_pct'])
-// Neither good nor bad.
-const NEUTRAL = new Set(['pace', 'possessions', 'fg3a_rate', 'minutes', 'games'])
 
 // The game preview's groups: Compare's box-score stats, then the Advanced tab's (the team's own
 // numbers; an agent card's Allowed side is said in its title).
@@ -52,14 +45,6 @@ export function valueText(stat, value) {
   if (stat === 'ast_to' || stat === 'ft_rate') return toFixed(value, 2)
   if (stat === 'net_rating' || stat === 'plus_minus') return signed(value)
   return formatAverage(value)
-}
-
-/** Which side is better: 'a', 'b' or null (equal, missing or neither good nor bad). */
-export function betterSide(stat, a, b, allowed = false) {
-  if (isOpponentStat(stat)) return betterSide(ownStat(stat), a, b, true)
-  if (NEUTRAL.has(stat) || a === null || a === undefined || b === null || b === undefined || a === b) return null
-  const lower = allowed ? !ALLOWED_HIGHER_IS_BETTER.has(stat) : LOWER_IS_BETTER.has(stat)
-  return (lower ? a < b : a > b) ? 'a' : 'b'
 }
 
 /** Rows ({ stat, label, a, b, better }) into groups, in the Compare tab's order; titles only if there are several. */
