@@ -190,3 +190,12 @@ describe('agent text', () => {
     expect(agentHtml('**2.3** per game <script>x</script>')).toBe('<b>2.3</b> per game &lt;script&gt;x&lt;/script&gt;')
   })
 })
+
+describe('opponents picked by their numbers', () => {
+  it('are named in the sentence', () => {
+    const picked = { ...spec, last_n: null, opponent_is: [{ stat: 'pace', side: 'team', op: '<', value: 74 }] }
+    expect(spanWords(picked, 4)).toBe('over 4 games against teams with pace under 74')
+    picked.opponent_is = [{ stat: 'points', side: 'opponent', op: '>', value: 85 }]
+    expect(spanWords(picked, 1)).toBe('over 1 game against teams that allow over 85 points')
+  })
+})

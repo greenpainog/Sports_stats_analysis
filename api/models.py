@@ -98,6 +98,20 @@ class SimilarTo(BaseModel):
         return self
 
 
+class OpponentIs(SimilarStat):
+    """A condition on the opponent's own season number, e.g. pace < 74 (analysis/opponent_is.py)."""
+
+    op: Literal["<", "<=", ">", ">="] = Field(description=(
+        "'lower than'/'under' is <, 'at most' <=, 'more than'/'over' >, 'at least'/'74+' >=."))
+    value: float = Field(description="Percentages as 0-100; the other stats per game (pace per 40 minutes).")
+
+    @model_validator(mode="after")
+    def check_side(self):
+        if self.stat == "win_pct" and self.side == "opponent":
+            raise ValueError("win_pct is the team's own record; use side 'team'.")
+        return self
+
+
 class Filters(BaseModel):
     """Which games count. Shared by QuerySpec and each side of a comparison."""
 
@@ -114,6 +128,12 @@ class Filters(BaseModel):
         description="Only games against a team and the teams most like it on some stats, e.g. 'against teams "
                     "like Virtus (similar pace and threes allowed)': {team: 'Virtus', stats: [{stat: 'pace'}, "
                     "{stat: 'fg3_attempted', side: 'opponent'}]}. Code picks the teams; the result names them.",
+    )
+    opponent_is: Optional[list[OpponentIs]] = Field(
+        None, min_length=1, max_length=4,
+        description="Only games against opponents whose own season number meets every condition, e.g. 'against teams "
+                    "with pace lower than 74': [{stat: 'pace', op: '<', value: 74}]; 'that allow over 85 points': "
+                    "[{stat: 'points', side: 'opponent', op: '>', value: 85}]. The result names those opponents.",
     )
     without_player: Optional[str] = Field(
         None,

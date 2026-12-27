@@ -127,6 +127,7 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
         </VersusCard>
         <div v-else class="table-block">
           <h2 v-if="c.title" class="sub">{{ c.title }}</h2>
+          <p v-if="c.note" class="muted small">{{ c.note }}</p>
           <GamesTable v-if="c.type === 'games'" :result="c.result" />
           <StatTable v-else :columns="c.columns" :rows="c.rows" :name-label="c.nameLabel" :show-rank="c.showRank" />
         </div>

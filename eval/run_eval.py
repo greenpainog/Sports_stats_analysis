@@ -74,6 +74,8 @@ def _resolve_names(data):
         match = resolve_team(similar["team"])
         similar["team"] = match.id if match.status == "match" else similar["team"]
         similar["stats"] = sorted(similar["stats"], key=lambda s: (s["stat"], s["side"]))
+    if data.get("opponent_is"):
+        data["opponent_is"] = sorted(data["opponent_is"], key=lambda c: (c["stat"], c["side"], c["op"]))
     return data
 
 

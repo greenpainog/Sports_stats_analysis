@@ -352,6 +352,7 @@ def query_stats(
     clutch=False,
     similar_to=None,
     opponent_stats=None,
+    opponent_is=None,
 ):
     """Return a QueryResult for one player or one team.
 
@@ -398,6 +399,8 @@ def query_stats(
         with clutch time (for a player: clutch time on the floor) count.
     opponent_stats: for a team, box-score stats its opponents had in the same games,
         reported as opp_<stat> (e.g. ["fg3_made"]: the threes it allowed).
+    opponent_is: [{"stat", "side", "op", "value"}]: only games against teams whose own number meets every
+        condition, e.g. pace < 74 (analysis/opponent_is.py), in that game's league and season.
     similar_to: {"team", "stats": [{"stat", "side"}], "count"}: only games against
         that team and the `count` teams most like it on those stats (analysis/similar.py),
         e.g. teams like Virtus on pace and threes allowed. Measured over the query's
@@ -602,9 +605,36 @@ def query_stats(
             where.append(f"EXISTS (SELECT 1 FROM game_stats ps WHERE {' AND '.join(condition)})")
             params += threshold_params
 
+        opponent_values_of = {}  # (season id, team id) -> its numbers, for the opponents that count
+        if opponent_is is not None:
+            from analysis import opponent_is as opponents
+
+            filters["opponent_is"] = opponents.words(opponent_is)
+            picked = conn.execute(f"""{TEAM_GAMES_CTE}
+                SELECT DISTINCT tg.season_id, (SELECT name FROM seasons WHERE id = tg.season_id), {GAME_LEAGUE_SQL}
+                FROM {source} WHERE {' AND '.join(where)}""", params).fetchall()
+            problems = []  # seasons of a league that doesn't record one of the stats
+            for season_id, season_name, code in picked:
+                try:
+                    teams = opponents.matching_teams(opponent_is, LEAGUE_OF_CODE[code], season_name)
+                except QueryError as exc:
+                    problems.append(str(exc))
+                    continue
+                for team_id, numbers in teams.items():
+                    opponent_values_of[season_id, team_id] = numbers
+            if picked and len(problems) == len(picked):
+                raise QueryError(problems[0])
+            by_season = {}
+            for season_id, team_id in opponent_values_of:
+                by_season.setdefault(season_id, []).append(team_id)
+            # The ids are integers from the database itself, so they can go in as they are.
+            where.append("(" + (" OR ".join(f"(tg.season_id = {sid} AND tg.opponent_id IN ({', '.join(map(str, ids))}))"
+                                            for sid, ids in by_season.items()) or "0") + ")")
+
         sql = f"""{TEAM_GAMES_CTE}
             SELECT tg.game_id, tg.start_time, opp.name, tg.venue, tg.team_score, tg.opponent_score,
-                   tg.rest_hours, ot.rest_hours, {GAME_LEAGUE_SQL}
+                   tg.rest_hours, ot.rest_hours, {GAME_LEAGUE_SQL}, tg.season_id, tg.opponent_id,
+                   (SELECT name FROM seasons WHERE id = tg.season_id)
             FROM {source}
             JOIN teams opp ON opp.id = tg.opponent_id
             JOIN team_games ot ON ot.game_id = tg.game_id AND ot.team_id = tg.opponent_id
@@ -639,11 +669,20 @@ def query_stats(
     finally:
         conn.close()
 
+    if opponent_is is not None:
+        faced = {}
+        for row in game_rows:
+            faced.setdefault((row[11], LEAGUE_OF_CODE[row[8]], row[2]), opponent_values_of[row[9], row[10]])
+        notes += [opponents.note(opponent_is, faced), *(f"Left out: {p}" for p in problems[:3])]
+        if 0 < len(game_rows) < SIMILAR_FEW_GAMES and similarity is None:
+            notes.append(f"SMALL SAMPLE: only {len(game_rows)} game{'s' if len(game_rows) != 1 else ''} "
+                         "against these teams.")
     if similarity is not None:
         notes += _similar_notes(similarity, subject, game_rows)
-        # The same question without similar_to: the number to compare with, in the same result.
+    if similarity is not None or opponent_is is not None:
+        # The same question against everyone: the number to compare with, in the same result.
         args = {k: v for k, v in locals().items() if k in QUERY_ARGS}
-        baseline = query_stats(**{**args, "similar_to": None})
+        baseline = query_stats(**{**args, "similar_to": None, "opponent_is": None})
         lines = baseline.describe().splitlines()
         shown = [line.strip() for line in lines[1:] if not line.strip().startswith("note:")]
         count = len(baseline.games)
@@ -652,7 +691,7 @@ def query_stats(
     scope = " with clutch time" if clutch else " with on-floor time" if on_floor else ""
     result = QueryResult(subject=subject, subject_type=subject_type, filters=filters,
                          on_floor=on_floor, scope=scope, notes=notes, subject_id=subject_id)
-    for game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest, code in reversed(game_rows):
+    for game_id, start_time, opp_name, game_venue, team_score, opp_score, rest, opp_rest, code, *_ in reversed(game_rows):
         # Basketball has no draws, so a game is either a win or a loss.
         values.setdefault(game_id, {})["win"] = 1 if team_score > opp_score else 0
         if subject_type == "team" and not pbp_mode:
