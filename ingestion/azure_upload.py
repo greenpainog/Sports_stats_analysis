@@ -91,8 +91,8 @@ def load_settings(env_file=db.PROJECT_ROOT / ".env"):
 # each player is registered with (ingestion/bios.fill_clubs). Table -> the columns that identify its content.
 CONTENT_TABLES = {
     "injuries": ("injuries", "player_id, team_id, status, note, reported_at"),
-    "injury_report": ("injury_report", "team_id, player_id, name, status, status_text, round, comment, new_until, "
-                                       "reported_at"),
+    "injury_report": ("injury_report", "competition, team_id, player_id, name, status, status_text, round, comment, "
+                                       "new_until, reported_at, source_url"),
     "clubs": ("players", "id, club_team_id, club_since"),
     "market_lines": ("market_lines", "competition, source_game_id, bookmaker, kind, side, line, price"),
     "market_history": ("market_history", "competition, source_game_id, kind, side, line, price, probability"),

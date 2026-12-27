@@ -37,7 +37,7 @@ import TriToggle from '../components/TriToggle.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { getPreview } from '../lib/api.js'
-import { REPORT_URLS, popupFeatures, reportName, reportUrl, teamReportUrl } from '../lib/injuries.js'
+import { REPORT_URLS, TEAM_PAGE_LEAGUES, popupFeatures, reportName, reportUrl, teamReportUrl } from '../lib/injuries.js'
 import {
   INJURY_STATUS, gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
   previewRoster, reportOnlyRows, reportSource, seasonHistory, teamStatRows,
@@ -155,9 +155,11 @@ const lineups = computed(() => (preview.value && tab.value === 'lineups' ? order
 const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
   rows: injuryRows(preview.value[side]), others: reportOnlyRows(preview.value[side]),
   source: reportSource(preview.value[side]),
-  reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name) })) : []))
+  reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name)
+    ?? reportSource(preview.value[side])?.url })) : []))
 const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
 const hasReport = computed(() => Boolean(preview.value && REPORT_URLS[preview.value.competition]))
+const onTeamPages = computed(() => Boolean(preview.value && TEAM_PAGE_LEAGUES.includes(preview.value.competition)))
 const anyStored = computed(() => injuries.value.some((t) => t.rows.length || t.others.length))
 
 /**
@@ -296,7 +298,7 @@ function openPlayer(id) {
                           <span v-if="r.position" class="muted small">{{ r.position }}</span>
                         </span>
                         <span class="muted small">{{ r.usage }}<template v-if="r.round"> · {{ r.round }}</template></span>
-                        <span v-if="r.note" class="muted small report-line">{{ r.note }}</span>
+                        <span v-if="r.note && r.note !== r.label" class="muted small report-line">{{ r.note }}</span>
                       </li>
                       <li v-for="r in t.others" :key="`report-${r.name}`">
                         <span class="injury-line">
@@ -317,6 +319,7 @@ function openPlayer(id) {
               </div>
               <p v-if="hasReport" class="muted small">Each button opens that team's part of Basketnews's report in a small window.</p>
               <p v-else-if="nba" class="muted small">{{ anyStored ? "The official status counts until that game starts; after it, ESPN's." : 'No report has been read yet.' }}</p>
+              <p v-else-if="onTeamPages" class="muted small">{{ anyStored ? 'Each button opens the Basketnews page the team\'s list comes from.' : 'Basketnews lists no injured players for these teams.' }}</p>
               <p v-else class="muted small">Basketnews has no injury report for the {{ leagueName(preview.competition) }} that we know of.
                 <a :href="reportLink" target="_blank" rel="noopener" class="source-link">Open Basketnews ↗</a></p>
             </section>
@@ -635,7 +638,7 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .injury-col { min-width: 0; display: flex; flex-direction: column; }
 .injury-list { list-style: none; margin: 0; padding: 0; }
 .injury-list li { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-top: 1px solid var(--border); min-width: 0; }
-.injury-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.injury-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
 .report-line { overflow-wrap: anywhere; }
 .new-badge {
   flex: none; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 999px; line-height: 16px;

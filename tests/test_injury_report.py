@@ -5,6 +5,7 @@ The hand-made league of tests/test_injuries.py: Alpha (Ace Hunter, Cal Rivers) a
 """
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 import database.db as db
@@ -95,3 +96,33 @@ def test_the_preview_shows_the_report(league):  # noqa: F811
     assert [(i["player"]["name"], i["status_text"], i["new"]) for i in away["injuries"]] == [
         ("Bo Hunter", "Game-time", False)]
     assert away["report_only"] == []
+
+
+def test_each_entry_keeps_its_league_and_page(league):  # noqa: F811
+    injury_report.load(REPORT, SAVED)
+    page = "https://basketnews.com/teams/1-beta/injuries.html"
+    seen = []
+    original = injury_report.latest_season
+    injury_report.latest_season = lambda c, code: seen.append(code) or original(c, injury_report.COMPETITIONS["euroleague"])
+    try:
+        injury_report.load([_entry("Alpha", "Ace Hunter", "Out") | {"competition": "euroleague"},
+                            _entry("Beta", "Bo Hunter", "Out") | {"competition": "greek_league", "source_url": page},
+                            _entry("Beta", "New Man", "Out") | {"competition": "greek_league",
+                                                               "source_url": "https://elsewhere.example/x"}], SAVED)
+    finally:
+        injury_report.latest_season = original
+    assert seen == [injury_report.COMPETITIONS["euroleague"], injury_report.COMPETITIONS["greek_league"]]
+    assert _rows("SELECT name, competition, source_url FROM injury_report ORDER BY name") == [
+        ("Ace Hunter", "euroleague", injury_report.REPORT_URL), ("Bo Hunter", "greek_league", page),
+        ("New Man", "greek_league", injury_report.REPORT_URL)]  # only Basketnews's own pages are linked
+    assert _rows("SELECT source_url FROM injuries WHERE team_id = ?", league["Beta"]) == [(page,)]
+    # The next file without the Greek League part empties it: the file is the whole report.
+    injury_report.load(REPORT[:1], SAVED)
+    assert _rows("SELECT DISTINCT competition FROM injury_report") == [("euroleague",)]
+
+
+def test_an_unknown_league_changes_nothing(league):  # noqa: F811
+    injury_report.load(REPORT, SAVED)
+    with pytest.raises(ValueError, match="moon_league"):
+        injury_report.load([_entry("Alpha", "Ace Hunter", "Out") | {"competition": "moon_league"}], LATER)
+    assert _rows("SELECT COUNT(*) FROM injury_report WHERE reported_at = ?", SAVED) == [(3,)]
