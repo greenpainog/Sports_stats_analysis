@@ -29,6 +29,7 @@ from pathlib import Path
 
 import database.db as db
 from analysis.nba import TEAMS
+from database.aliases import save_aliases
 from database.repositories import _find_or_create_named_row, save_game_bundle
 from database.schema import create_tables
 from ingestion.daily_update import current_season
@@ -47,6 +48,7 @@ FILES = {  # kind -> (release, file name)
     "players": ("espn_nba_player_boxscores", "player_box_{year}.csv"),
     "bios": ("espn_nba_player_core", "player_core_{year}.csv"),
 }
+ROTATIONS = {"rotations": ("nba_stats_game_rotations", "game_rotations_{year}.csv")}  # ingestion/nba_play_by_play.py
 REFRESH_HOURS = 20       # this season's files change daily; a finished season's are fetched once
 RELOAD_DAYS = 3          # games this recent are saved again: box scores get corrected in the days after
 SEASONS_LOADED = 3
@@ -99,7 +101,7 @@ def utc_time(text):
 
 def fetch_file(kind, year, current, download=True):
     """The path of a season's file, downloaded when it is missing or (this season's) a day old."""
-    release, name = FILES[kind]
+    release, name = {**FILES, **ROTATIONS}[kind]
     path = RAW_DIR / name.format(year=year)
     fresh = path.exists() and (not current or time.time() - path.stat().st_mtime < REFRESH_HOURS * 3600)
     if fresh or not download:
@@ -158,6 +160,21 @@ NICKNAMES = {
     "Pelicans": ["NOP", "Pels"], "Clippers": ["LA Clippers", "Los Angeles Clippers", "Clips"], "Lakers": ["LA Lakers"],
     "Grizzlies": ["Grizz"], "Jazz": ["UTA"], "Wizards": ["WAS"],
 }
+
+
+PLAYER_NICKNAMES = {
+    "Shai Gilgeous-Alexander": ["SGA"], "Kevin Durant": ["KD"], "Stephen Curry": ["Steph", "Steph Curry"],
+    "Victor Wembanyama": ["Wemby"], "Anthony Davis": ["AD"], "Karl-Anthony Towns": ["KAT"],
+    "Giannis Antetokounmpo": ["Greek Freak"], "Kentavious Caldwell-Pope": ["KCP"],
+    "Nickeil Alexander-Walker": ["NAW"], "Anthony Edwards": ["Ant", "Ant-Man"], "LaMelo Ball": ["Melo Ball"],
+}
+
+
+def save_player_nicknames(conn):
+    with conn:
+        for name, nicknames in PLAYER_NICKNAMES.items():
+            for (player_id,) in conn.execute("SELECT id FROM players WHERE name = ?", (name,)).fetchall():
+                save_aliases(conn.cursor(), "player", player_id, nicknames)
 
 
 def team_item(game, side):
@@ -315,6 +332,7 @@ def load_season(conn, year, current=False, download=True, reload=False, now=None
     fixtures = save_fixtures(conn, schedule, season)
     save_logos(conn, schedule)
     save_bios(conn, paths["bios"])
+    save_player_nicknames(conn)
     return saved, fixtures, notes
 
 

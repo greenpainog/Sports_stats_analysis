@@ -66,7 +66,7 @@ HALVES = {"points_first_half": ("points_q1", "points_q2"), "points_second_half":
 OPPONENT_PREFIX = "opp_"
 
 
-# Play-by-play questions (Euroleague and EuroCup; see analysis/pbp_query.py):
+# Play-by-play questions (Euroleague, EuroCup and the NBA; see analysis/pbp_query.py):
 # - on_floor_with / on_floor_without: the time a lineup condition held.
 #   minutes, plus_minus, points_for and points_against come from the stints;
 #   box-score stats (points, rebounds, fg_pct, ...) from the events.
@@ -444,7 +444,7 @@ def query_stats(
     if competition == ALL_LEAGUES and (pbp_mode or player_quarters or similar_to is not None):
         raise QueryError("Clutch time, on-floor, quarter and 'teams like' questions need one league: "
                          "name the Euroleague or the EuroCup.")
-    if (pbp_mode or player_quarters) and competition in ("greek_league", db.NBA):
+    if (pbp_mode or player_quarters) and competition == "greek_league":
         raise QueryError("This needs play-by-play (clutch time, who was on the floor, a player's quarters), "
                          f"which the {LEAGUE_NAMES[competition]} data doesn't have.")
     if (coach or referee) and competition == db.NBA:

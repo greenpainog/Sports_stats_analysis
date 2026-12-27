@@ -1,7 +1,7 @@
 // "Who steps up" without a player (GET /teams/{id}/without/{player_id}): the tables' rows and the
 // sentences around them. Two views: the games he missed (per game, box scores, every league) and the
 // minutes he sat in the games he played (per 40 minutes on the floor, play-by-play: Euroleague and
-// EuroCup only). Each cell is the teammate's number without him, with the change from his number
+// EuroCup, and the NBA). Each cell is the teammate's number without him, with the change from his number
 // with him. A missed game says nothing about why he missed it.
 import { LEAGUES, formatAverage } from './stats.js'
 

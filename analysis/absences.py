@@ -8,7 +8,7 @@ One team, one absent player, one season, seen two ways:
   where he played for the team that season (as stat_query's without_player: a league he never
   played in for them has no games "without" him). Each teammate's per-game numbers in the
   missed games he played himself, next to the games both played.
-- Minutes he sat (play-by-play, so Euroleague and EuroCup only): the games he played, split
+- Minutes he sat (play-by-play, so not the Greek league): the games he played, split
   by whether he was on the floor. Each teammate's numbers per 40 minutes of the teammate's own
   time on the floor, with the absent player on the floor and with him on the bench. Games whose
   substitutions don't add up (pbp_checks.problems) are left out.
@@ -41,7 +41,7 @@ SHOTS = ("fg2_attempted", "fg3_attempted")
 FG_ATTEMPTED = "fg_attempted"  # 2PA + 3PA, added to every line's values
 SMALL_SAMPLE_GAMES = 3
 PER_MINUTES = 40
-PBP_CODES = ("E", "U")  # leagues with play-by-play
+PBP_CODES = ("E", "U", LEAGUE_PAGES[NBA])  # leagues with play-by-play
 # The play-by-play types that count toward STATS, and the team's shots.
 PLAY_TYPES = sorted({play_type for stat in STATS for play_type in EVENT_STATS[stat]})
 SHOT_TYPES = sorted({play_type for stat in SHOTS for play_type in EVENT_STATS[stat]})
@@ -272,8 +272,7 @@ def _on_floor_view(conn, team_id, absent_id, games, people, competition):
     usable = _usable(conn, played)
     view = View(games=len(usable))
     if competition == "greek_league" or (games and not any(g[1] in PBP_CODES for g in games)):
-        league = "NBA" if league_file(team_id) == NBA else "Greek league"
-        view.note = f"The {league} has no play-by-play{' here' if league == 'NBA' else ''}, so who was on the floor isn't known."
+        view.note = "The Greek league has no play-by-play, so who was on the floor isn't known."
         return view
     if len(usable) < len(played):
         view.note = (f"{len(played) - len(usable)} of his {len(played)} games left out: no play-by-play, or "

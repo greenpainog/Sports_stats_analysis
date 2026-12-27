@@ -27,9 +27,8 @@ from dataclasses import dataclass, field
 from itertools import combinations
 
 from analysis.pbp_query import ratings, usable_games
-from analysis.stat_query import COMPETITIONS, QueryError, _resolve
+from analysis.stat_query import LEAGUE_PAGES, QueryError, _resolve, league_connection, question_phase
 from database.aliases import resolve_player, resolve_team
-from database.db import get_connection
 
 SMALL_SAMPLE_MINUTES = 40  # less than one full game together
 RANKED_FIRST_MINUTES = {2: 40, 3: 25, 4: 15, 5: 10}  # by group size: ranked ahead of the shorter groups
@@ -124,7 +123,7 @@ class LineupResult:
 
 def _team_games(conn, team_id, season, seasons, competition, phase, last_n):
     where = ["? IN (g.home_team_id, g.away_team_id)", "g.home_score IS NOT NULL", "c.source_competition_id = ?"]
-    params = [team_id, COMPETITIONS[competition]]
+    params = [team_id, LEAGUE_PAGES[competition]]
     if season is not None:
         where.append("s.name = ?")
         params.append(season)
@@ -154,10 +153,8 @@ def lineup_rankings(team, size=2, season=None, seasons=None, competition="eurole
         raise QueryError("Lineup size must be 2, 3, 4 or 5.")
     if sort not in SORTS:
         raise QueryError(f"sort must be one of {', '.join(SORTS)}.")
-    if competition == "nba":
-        raise QueryError("Lineups need play-by-play, which the NBA data doesn't have.")
-    if competition not in COMPETITIONS:
-        raise QueryError(f"competition must be one of {', '.join(COMPETITIONS)}.")
+    if competition not in LEAGUE_PAGES:
+        raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
     if competition == "greek_league":
         raise QueryError("Lineups need play-by-play, which the Greek league data doesn't have.")
     if season is not None and seasons:
@@ -166,8 +163,14 @@ def lineup_rankings(team, size=2, season=None, seasons=None, competition="eurole
     if len(with_players) >= size:
         raise QueryError(f"A {size}-man lineup can include at most {size - 1} named players.")
 
-    team_id, team_name = _resolve(resolve_team, team, "team")
-    named = [_resolve(resolve_player, name, "player") for name in with_players]
+    phase = question_phase(competition, phase, last_n)
+    conn = league_connection(competition)
+    try:
+        team_id, team_name = _resolve(lambda text: resolve_team(text, conn), team, "team")
+        named = [_resolve(lambda text: resolve_player(text, conn), name, "player") for name in with_players]
+    except Exception:
+        conn.close()
+        raise
 
     filters = {"competition": competition}
     for key, value in (("season", season), ("seasons", ", ".join(sorted(seasons or [])) or None),
@@ -178,7 +181,6 @@ def lineup_rankings(team, size=2, season=None, seasons=None, competition="eurole
         filters["with"] = ", ".join(name for _, name in named)
 
     notes = []
-    conn = get_connection()
     try:
         game_ids = usable_games(conn, _team_games(conn, team_id, season, seasons, competition, phase, last_n),
                                 need_lineups=True, notes=notes)

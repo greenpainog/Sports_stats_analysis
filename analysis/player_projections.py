@@ -201,9 +201,11 @@ class PlayerSettings:
 
 DEFAULT_SETTINGS = PlayerSettings()
 # The NBA's own, picked on 2024-26 as Europe's were (python -m eval.backtest_player_projections --nba): the miss
-# against the season-average baseline went from 0.9683 to 0.9665 of it, and on 2026-27 from 0.9816 to 0.9778.
+# against the season-average baseline went from 0.9683 to 0.9665 of it, and on 2026-27 from 0.9816 to 0.9778. Who comes on when he sits (the
+# play-by-play) and more of his minutes for his teammates (absence_minutes) took it to 0.9649 and 0.9755.
 NBA_SETTINGS = PlayerSettings(
     game_minutes=48, max_minutes=40, minutes_half_life=3, minutes_prior_games=0.25, blowout_weight=0.01,
+    absence_minutes=0.35,
     chance_shrink={
         "points": 0.9, "rebounds": 0.95, "assists": 1.0, "threes": 1.0, "threes_attempted": 1.0, "twos": 1.0,
         "twos_attempted": 0.95, "free_throws": 0.9, "free_throws_attempted": 0.85, "steals": 0.95, "blocks": 0.95,

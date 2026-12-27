@@ -462,8 +462,6 @@ def ranking_in_own_league(kind, spec, focus_team=None):
         nba = is_nba_name("team", focus_team or getattr(spec, "team", None), seasons)
     if not nba:
         return matchup_in_own_league(spec) if kind == "matchup" else spec
-    if kind == "lineups":
-        raise QueryError("Lineups need play-by-play, which the NBA data doesn't have.")
     return spec.model_copy(update={"competition": NBA})
 
 

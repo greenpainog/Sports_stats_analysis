@@ -794,7 +794,7 @@ def team_without(
 
     `missed`: the team's games he didn't play (every league, from the box scores), each teammate's
     per-game numbers in them next to the games both played. `on_floor`: the games he played, split by
-    whether he was on the floor (Euroleague and EuroCup play-by-play only), each teammate's numbers
+    whether he was on the floor (play-by-play: not the Greek league), each teammate's numbers
     per 40 minutes on the floor. Shot share is the teammate's part of the team's field-goal attempts
     in that time. Small samples are flagged, never left out. A missed game says nothing about injuries.
     """

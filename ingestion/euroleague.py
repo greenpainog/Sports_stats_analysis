@@ -18,7 +18,7 @@ import requests
 
 from database.db import get_connection
 from database.repositories import save_game_bundle
-from ingestion.play_by_play import (CLOCK_PROBLEM, CLOCK_UNUSABLE_SECONDS, POSSESSION_WEIGHTS, SHOT_CODES,
+from ingestion.play_by_play import (CLOCK_PROBLEM, CLOCK_UNUSABLE_SECONDS, POSSESSION_WEIGHTS, QUARTER_SECONDS, SHOT_CODES,
                                     build_stints, compare_with_box, parse_events)
 
 SOURCE = "euroleague"
@@ -779,19 +779,33 @@ def update_stint_possessions(conn, game_ids=None):
 
 
 def store_game_play_by_play(conn, game_id, data, home_code, away_code):
-    """Save one game's events, stints and their box-score check (no commit).
+    """Save one game's events, stints and their box-score check from its raw file (no commit).
 
-    Replaces whatever was stored for the game before, so it can be re-run
-    after a change to the stint builder. Returns the pbp_checks row as a dict.
+    Returns the pbp_checks row as a dict.
     """
     starters, box, player_ids = _box_for_stints(conn, game_id)
+    events = parse_events(data, player_code=_player_code)
+    return save_events(conn, game_id, events, starters, box, player_ids, home_code, away_code)
+
+
+def save_events(conn, game_id, events, starters, box, player_ids, home_code, away_code,
+                quarter=QUARTER_SECONDS, problems=(), minutes_problem=CLOCK_PROBLEM,
+                minutes_off=CLOCK_UNUSABLE_SECONDS):
+    """Build one game's stints and save them with its events and box-score check (no commit).
+
+    Replaces whatever was stored for the game before, so it can be re-run
+    after a change to the stint builder. `problems`: found while reading the
+    events. `minutes_problem`: what it means when stint minutes are more than
+    `minutes_off` seconds from the box score's. Returns the pbp_checks row as a dict.
+    """
     team_ids = {home_code: conn.execute("SELECT home_team_id FROM games WHERE id = ?", (game_id,)).fetchone()[0],
                 away_code: conn.execute("SELECT away_team_id FROM games WHERE id = ?", (game_id,)).fetchone()[0]}
-    events = parse_events(data, player_code=_player_code)
-    stints, problems = build_stints(events, starters, home_code, away_code)
+    stints, found = build_stints(events, starters, home_code, away_code, quarter)
+    problems = [*problems, *found]
     max_diff, mismatches = compare_with_box(stints, box)
-    if max_diff > CLOCK_UNUSABLE_SECONDS:
-        problems.append(f"{CLOCK_PROBLEM}: minutes up to {max_diff} s off")
+    max_diff = round(max_diff)
+    if max_diff > minutes_off:
+        problems.append(f"{minutes_problem}: minutes up to {max_diff} s off")
 
     for table in ("pbp_events", "stints", "pbp_checks"):
         conn.execute(f"DELETE FROM {table} WHERE game_id = ?", (game_id,))

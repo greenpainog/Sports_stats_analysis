@@ -229,7 +229,7 @@ def nba_rules(seasons):
   - Its numbers are the regular season's unless the question names the playoffs or play-in ("in the playoffs" -> phase "playoffs"). Leave phase null for a plain question. "the Finals"/"conference finals" alone can't be picked out: not answerable.
   - "back-to-back" -> max_rest_hours 30 (an NBA team often plays the next day).
   - "efficiency" -> pir (code uses the NBA's own efficiency).
-  - It has no play-by-play, coaches or referees: no clutch, on-floor, lineups, player's quarter points (a team's work), net rating of a player, coach or referee questions, and no fouls drawn, blocks against, second chance points or points off turnovers: those are not answerable for the NBA. A player has no paint or fast break points there (teams do).
+  - Clutch time, on-floor, lineups and a player's quarter points work there too. It has no coaches or referees: no coach or referee questions, and no fouls drawn, blocks against, second chance points or points off turnovers: those are not answerable for the NBA. A player has no paint or fast break points there (teams do).
   - "career"/"all-time" for the NBA only covers the seasons listed here, so answer it with seasons left null. Earlier seasons are not answerable."""
 
 
