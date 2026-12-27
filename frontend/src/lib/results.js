@@ -104,7 +104,9 @@ export function headline(result, spec) {
   const phrases = Object.entries(result.summary).map(([stat, s]) => statPhrase(stat, s)).filter(Boolean)
   if (!phrases.length) return `${result.subject}: no matching games.`
   const leagues = (result.by_league ?? []).map((split) => split.competition)
-  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length, leagues)}.`
+  // NBA averages are the regular season's unless the question names a phase: say so.
+  const phase = spec?.competition === 'nba' && result.filters?.phase === 'regular_season' ? ' (regular season)' : ''
+  return `${result.subject} had ${joinAnd(phrases)} ${spanWords(spec, result.games.length, leagues)}${phase}.`
 }
 
 /** The first line of the API's own text answer (the rest is the table). */

@@ -151,9 +151,18 @@ def phase_of(game):
     return CUP_FINAL if game["type_abbreviation"] == "CC" else PHASES[game["season_type"]]
 
 
+# How people call a team besides its city, nickname and abbreviation.
+NICKNAMES = {
+    "Cavaliers": ["Cavs"], "Mavericks": ["Mavs"], "Timberwolves": ["Wolves"], "76ers": ["Sixers", "Philly"],
+    "Trail Blazers": ["Blazers"], "Warriors": ["GSW", "Dubs"], "Knicks": ["NYK"], "Spurs": ["SAS"],
+    "Pelicans": ["NOP", "Pels"], "Clippers": ["LA Clippers", "Los Angeles Clippers", "Clips"], "Lakers": ["LA Lakers"],
+    "Grizzlies": ["Grizz"], "Jazz": ["UTA"], "Wizards": ["WAS"],
+}
+
+
 def team_item(game, side):
     city, nickname = game[f"{side}_location"], game[f"{side}_name"]
-    aliases = [nickname, game[f"{side}_abbreviation"]]
+    aliases = [nickname, game[f"{side}_abbreviation"], *NICKNAMES.get(nickname, [])]
     if city not in ("LA", "Los Angeles"):  # two teams
         aliases.append(city)
     return {"name": game[f"{side}_display_name"], "source_team_id": game[f"{side}_id"], "aliases": aliases}

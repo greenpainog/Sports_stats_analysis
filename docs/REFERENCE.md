@@ -607,7 +607,13 @@ back.
     `competition=nba` (`LEAGUE_PAGES` in `analysis/stat_query.py`; `get_connection("nba")` opens the file, at
     `NBA_DB_PATH` if set). Its games, teams and players are numbered from 1,000,000 (`db.NBA_FIRST_ID`), so an id
     tells which file it is in. Without the file, as on the public site, `/session` says `nba: false` and the menu
-    keeps "Soon". Questions, projections and game previews don't know the NBA yet.
+    keeps "Soon". Projections and game previews don't know the NBA yet.
+  - Questions (`/ask`, `/agent`, `/query`, the rankings): `competition: "nba"` reads the NBA's file
+    (`league_connection`). When none is named, `is_nba_name` in `api/service.py` decides: a name with games in
+    Europe in the asked season is Europe's, else the NBA's. No phase means the regular season, except for
+    `last_n`; `pir` means the NBA's `efficiency`. No clutch, on-floor, lineup, player-quarter, coach or referee
+    questions. `competition: "all"` is still the three European leagues. The prompts mention the NBA only
+    where its file is loaded.
   - `GET /teams/{id}`, `/players/{id}`, `/games/{id}/boxscore` and `/games/{id}/players/{id}` find the file by
     the id (`db.league_file`). What the NBA does differently there: averages, ranks and records are the regular
     season's, with the playoffs apart (play-in games and the Cup final are only in the game lists); pace is per

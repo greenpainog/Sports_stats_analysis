@@ -57,7 +57,7 @@ def test_stat_tools_return_data_for_the_cards():
 
 def test_team_roster_lists_who_played():
     text = run_tool("team_roster", {"team": "Alpha", "season": "2024-25"})
-    assert text.startswith("Alpha, euroleague 2024-25: 4 games played.")
+    assert text.startswith("Alpha, Euroleague 2024-25: 4 games played.")
     assert "Sam Shooter: 3 games" in text and "Sid Kick: 3 games" in text
     assert "Olly Kick" not in text  # plays for Gamma
 

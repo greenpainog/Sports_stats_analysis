@@ -1,13 +1,13 @@
 <script setup>
 import ExampleList from '../components/ExampleList.vue'
 import { EXAMPLES } from '../lib/examples.js'
-import { leagueName } from '../lib/stats.js'
+import { shownLeagues } from '../lib/session.js'
 </script>
 
 <template>
   <div class="examples">
     <h1>Examples</h1>
-    <ExampleList v-for="(questions, id) in EXAMPLES" :key="id" :title="leagueName(id)" :questions="questions" />
+    <ExampleList v-for="league in shownLeagues" :key="league.id" :title="league.name" :questions="EXAMPLES[league.id]" />
   </div>
 </template>
 

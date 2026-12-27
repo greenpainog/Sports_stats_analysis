@@ -25,13 +25,13 @@ from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
-from analysis.stat_query import COMPETITIONS, QueryError
+from analysis.stat_query import LEAGUE_NAMES, LEAGUE_PAGES, QueryError, league_connection
 from api.models import AgentQuerySpec, LineupSpec, MatchupSpec, PlayerProfileSpec, PlayerRankingSpec, QuerySpec, RankingSpec
 from api.service import (
     answer_ranking_for_question,
     answer_spec_for_question,
     lineups_spec,
-    matchup_in_own_league,
+    is_nba_name,
     matchup_spec,
     player_profile_spec,
     player_rankings_spec,
@@ -40,11 +40,11 @@ from api.service import (
     team_rankings_text,
 )
 from database.aliases import normalize_name, resolve_player, resolve_team
-from database.db import get_connection
+from database.db import NBA, get_connection, has_nba, league_file
 
 MAX_GAMES_TEXT = 20  # games listed one by one in the text the LLM reads
 
-Competition = Literal["euroleague", "eurocup", "greek_league"]
+Competition = Literal["euroleague", "eurocup", "greek_league", "nba"]
 
 
 # --- Argument models -----------------------------------------------------------
@@ -104,11 +104,11 @@ def _output(kind, answer):
             "season_fallback": answer.fallback, "fallback_season": answer.previous}
     ids = _team_ids(data)
     names = {}
-    if ids:
-        conn = get_connection()
+    for league in {league_file(i) for i in ids}:
+        conn = get_connection(league)
         try:
             marks = ",".join("?" * len(ids))
-            names = dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({marks})", sorted(ids)).fetchall())
+            names |= dict(conn.execute(f"SELECT id, name FROM teams WHERE id IN ({marks})", sorted(ids)).fetchall())
         finally:
             conn.close()
     logos = pictures(team_ids=ids)
@@ -125,9 +125,11 @@ def _other_team_in_labels(spec: QuerySpec):
     """
     if not spec.team or not spec.compare:
         return None
-    found = resolve_team(spec.team)
+    league = NBA if has_nba() and (spec.competition == NBA or "competition" not in spec.model_fields_set
+                                   and is_nba_name("team", spec.team, [spec.season] if spec.season else None)) else None
+    found = resolve_team(spec.team, competition=league)
     subject = found.candidates[0][0] if found.status == "match" else None
-    conn = get_connection()
+    conn = get_connection(league)
     try:
         aliases = conn.execute("SELECT a.normalized, t.id, t.name FROM team_aliases a JOIN teams t ON t.id = a.team_id "
                                "WHERE length(a.normalized) >= 4").fetchall()
@@ -188,7 +190,7 @@ def team_rankings(args: TeamRankingsArgs, season_named=True) -> ToolOutput:
 
 
 def matchup(spec: MatchupSpec, season_named=True) -> ToolOutput:
-    return _ranked("matchup", matchup_in_own_league(spec), season_named)
+    return _ranked("matchup", spec, season_named)
 
 
 def player_rankings(args: PlayerRankingsArgs, season_named=True) -> ToolOutput:
@@ -204,7 +206,17 @@ def lineup_rankings(spec: LineupSpec, season_named=True) -> ToolOutput:
 
 
 def resolve_name(args: ResolveNameArgs, season_named=True) -> str:
-    result = (resolve_team if args.kind == "team" else resolve_player)(args.name)
+    resolve = resolve_team if args.kind == "team" else resolve_player
+    result = resolve(args.name)
+    if has_nba():  # look in both files, and say which one a name is from
+        there = resolve(args.name, competition=NBA)
+        if there.status != "not_found" and (there.method == "exact" or result.status == "not_found"):
+            nba = ", ".join(name for _, name in there.candidates)
+            if result.method != "exact":
+                return (f"'{args.name}' is {nba} (NBA: competition 'nba')." if there.status == "match" else
+                        f"'{args.name}' is ambiguous in the NBA: {nba}. Ask the user which one they mean.")
+            ours = ", ".join(name for _, name in result.candidates)
+            return f"'{args.name}' is {ours} in the European leagues, and {nba} in the NBA (competition 'nba')."
     if result.status == "not_found":
         return f"No {args.kind} matches '{args.name}'."
     names = ", ".join(name for _, name in result.candidates)
@@ -231,33 +243,39 @@ ORDER BY minutes DESC, games DESC
 
 def team_roster(args: TeamRosterArgs, season_named=True) -> str:
     """Who played for a team in a season: games, starts and minutes per game, most minutes first."""
-    found = resolve_team(args.team)
+    if "competition" not in args.model_fields_set and is_nba_name("team", args.team, [args.season]):
+        args = args.model_copy(update={"competition": NBA})
+    conn = league_connection(args.competition)
+    try:
+        found = resolve_team(args.team, conn)
+    finally:
+        conn.close()
     if found.status != "match":
         names = ", ".join(name for _, name in found.candidates) or "none"
         raise QueryError(f"Team '{args.team}' is {found.status.replace('_', ' ')} (candidates: {names}).")
     team_id, team_name = found.candidates[0]
-    conn = get_connection()
+    conn = get_connection(args.competition)
     try:
         team_games = conn.execute(
             """SELECT COUNT(*) FROM games g JOIN seasons s ON s.id = g.season_id
                JOIN competitions c ON c.id = s.competition_id
                WHERE ? IN (g.home_team_id, g.away_team_id) AND s.name = ? AND c.source_competition_id = ?
                  AND g.home_score IS NOT NULL""",
-            (team_id, args.season, COMPETITIONS[args.competition]),
+            (team_id, args.season, LEAGUE_PAGES[args.competition]),
         ).fetchone()[0]
-        rows = conn.execute(ROSTER_SQL, (team_id, args.season, COMPETITIONS[args.competition])).fetchall()
+        rows = conn.execute(ROSTER_SQL, (team_id, args.season, LEAGUE_PAGES[args.competition])).fetchall()
         coaches = conn.execute(
             """SELECT st.name, COUNT(*) FROM game_staff st JOIN games g ON g.id = st.game_id
                JOIN seasons s ON s.id = g.season_id JOIN competitions c ON c.id = s.competition_id
                WHERE st.role = 'coach' AND st.team_id = ? AND s.name = ? AND c.source_competition_id = ?
                GROUP BY st.normalized ORDER BY MIN(g.start_time)""",
-            (team_id, args.season, COMPETITIONS[args.competition]),
+            (team_id, args.season, LEAGUE_PAGES[args.competition]),
         ).fetchall()
     finally:
         conn.close()
     if not rows:
-        return f"{team_name} has no players in {args.competition} {args.season}."
-    lines = [f"{team_name}, {args.competition} {args.season}: {team_games} games played."]
+        return f"{team_name} has no players in {LEAGUE_NAMES[args.competition]} {args.season}."
+    lines = [f"{team_name}, {LEAGUE_NAMES[args.competition]} {args.season}: {team_games} games played."]
     if coaches:
         lines.append("Head coach: " + ", ".join(f"{name} ({games} games)" for name, games in coaches))
     lines.append("Players (games, starts, minutes per game):")

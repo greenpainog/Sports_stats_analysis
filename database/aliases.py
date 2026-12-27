@@ -135,9 +135,9 @@ def _recent_players(cursor, found):
     return [entity for entity in found if entity[0] in recent] or found
 
 
-def _resolve(kind, text, conn=None):
+def _resolve(kind, text, conn=None, competition=None):
     own_connection = conn is None
-    conn = conn or get_connection()
+    conn = conn or get_connection(competition)
     try:
         cursor = conn.cursor()
         normalized = normalize_name(text)
@@ -178,14 +178,14 @@ def _resolve(kind, text, conn=None):
             conn.close()
 
 
-def resolve_team(text, conn=None):
-    """Resolve a team name such as 'Real', 'PAO' or 'Žalgiris'."""
-    return _resolve("team", text, conn)
+def resolve_team(text, conn=None, competition=None):
+    """Resolve a team name such as 'Real', 'PAO' or 'Žalgiris'. competition 'nba': in the NBA's file."""
+    return _resolve("team", text, conn, competition)
 
 
-def resolve_player(text, conn=None):
-    """Resolve a player name such as 'Nunn', 'K. Nunn' or 'Jerrian Grant'."""
-    return _resolve("player", text, conn)
+def resolve_player(text, conn=None, competition=None):
+    """Resolve a player name such as 'Nunn', 'K. Nunn' or 'Jerrian Grant'. competition 'nba': in the NBA's file."""
+    return _resolve("player", text, conn, competition)
 
 
 def resolve_staff(role, text, conn=None):

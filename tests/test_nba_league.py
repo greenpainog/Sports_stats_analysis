@@ -3,18 +3,25 @@ import pytest
 from fastapi.testclient import TestClient
 
 import database.db as db
+from agent.graph import system_prompt
+from agent.tools import run_tool, run_tool_output
 from analysis.boxscore import game_advanced
 from analysis.images import pictures
 from analysis.nba import Conferences
+from analysis.player_rankings import player_rankings
 from analysis.players import player_page
 from analysis.schedule import games_between, season_games, season_names
-from analysis.stat_query import QueryError
+from analysis.stat_query import QueryError, query_stats
 from analysis.standings import TeamRow, standings
 from analysis.teams import team_page
 from api.main import app
+from api.models import LineupSpec, QuerySpec, RankingSpec
+from api.service import answer_ranking_for_question, is_nba_name, ranking_in_own_league, with_own_league
+from database.aliases import save_aliases
 from database.repositories import save_game_bundle
 from database.schema import create_tables
 from ingestion import nba
+from llm.question_parser import RankingRequest, build_instructions
 from tests.test_stat_query import build_test_league
 
 BOS, NYK, MIA, LAL, DEN = "2", "18", "14", "13", "7"
@@ -27,8 +34,8 @@ def _game(number, home, away, score, phase="regular_season", day=None):
     return {
         "source": nba.SOURCE, "source_game_id": str(number), "competition": nba.COMPETITION, "season": "2026-27",
         "start_time": f"2026-11-{day or number:02d}T00:30:00Z", "status": "finished", "phase": phase,
-        "home_team": {"name": NAMES[home], "source_team_id": home},
-        "away_team": {"name": NAMES[away], "source_team_id": away},
+        "home_team": {"name": NAMES[home], "source_team_id": home, "aliases": [NAMES[home].split()[-1], NAMES[home].split()[0]]},
+        "away_team": {"name": NAMES[away], "source_team_id": away, "aliases": [NAMES[away].split()[-1], NAMES[away].split()[0]]},
         "home_score": score[0], "away_score": score[1],
         "stats": [{"entity_type": "player", "team": "home", "player": {"name": f"Star {home}", "source_player_id": home},
                    "stat_name": name, "stat_value": value + number} for name, value in STATS.items()] + [
@@ -218,3 +225,65 @@ def test_three_level_teams_put_the_division_leader_first():
     # A (2-0) leads the Atlantic. B, C and D are 1-1: C leads the Central on its win over D.
     order = _east("AX", "AX", "CD", "XC", "DB", "BX")
     assert order == "ACDB"
+
+
+# --- Questions ------------------------------------------------------------------
+
+def test_a_name_picks_the_file(league):
+    assert is_nba_name("team", "Celtics") and is_nba_name("team", "Lakers", ["2026-27"])
+    assert not is_nba_name("team", "Alpha") and not is_nba_name("team", "Nobody")
+    spec = with_own_league(QuerySpec(team="Boston", stats=["points"]))
+    assert spec.competition == "nba"
+    # Named by the user: kept, even when the name isn't there.
+    assert with_own_league(QuerySpec(team="Boston", stats=["points"], competition="eurocup")).competition == "eurocup"
+
+
+def test_a_name_in_both_files_goes_by_the_season(league):
+    conn = db.get_connection("nba")
+    with conn:
+        save_aliases(conn.cursor(), "team", db.NBA_FIRST_ID, ["Alpha"])
+    conn.close()
+    ours = query_stats(["win_pct"], team="Alpha").games
+    assert ours and not is_nba_name("team", "Alpha", ["2024-25"])  # the league with games that season
+    assert is_nba_name("team", "Alpha", ["2026-27"]) and is_nba_name("team", "Alpha")  # the newer games
+
+
+def test_an_nba_question_counts_the_regular_season(league):
+    boston = query_stats(["points", "pir"], team="Celtics", competition="nba")
+    assert [g.team_score for g in boston.games] == [100, 99, 100]  # not the Cup final
+    assert boston.filters["phase"] == "regular_season"
+    assert "The NBA data starts in 2026-27" in boston.notes[0]
+    assert len(query_stats(["points"], team="Celtics", competition="nba", last_n=5).games) == 4
+    star = query_stats(["pir"], player="Star 2", competition="nba")
+    assert list(star.summary) == ["efficiency"]  # Europe's PIR is the NBA's own efficiency
+
+
+def test_nba_rankings_and_what_it_cannot_answer(league):
+    ranked = answer_ranking_for_question(
+        RankingRequest("team_rankings", RankingSpec(stats=["points"], season="2026-27"), "Celtics"), True)
+    assert "Boston Celtics (3 games), ranks out of 5 teams" in ranked.text
+    players = player_rankings(["points"], competition="nba", min_games=1)
+    assert players.ranked_count == 1 or players.players[0].values["points"] >= players.players[-1].values["points"]
+    for kwargs in ({"player": "Star 2", "clutch": True}, {"team": "Celtics", "coach": "Someone"}):
+        with pytest.raises(QueryError, match="NBA data doesn't have"):
+            query_stats(["points"], competition="nba", **kwargs)
+    with pytest.raises(QueryError, match="Lineups need play-by-play"):
+        ranking_in_own_league("lineups", LineupSpec(team="Celtics"))
+
+
+def test_the_agents_tools_know_the_nba(league):
+    out = run_tool_output("query_stats", {"team": "Celtics", "stats": ["points"], "season": "2026-27"}, True)
+    assert "competition=nba" in out.text and out.data["teams"][str(db.NBA_FIRST_ID)]["name"] == "Boston Celtics"
+    assert "NBA" in run_tool("resolve_name", {"kind": "team", "name": "Lakers"})
+    assert run_tool("team_roster", {"team": "Celtics", "season": "2026-27"}).startswith("Boston Celtics, NBA 2026-27: 4")
+
+
+def test_prompts_name_the_nba_only_where_it_is_loaded(league, monkeypatch, tmp_path):
+    assert "The NBA is loaded too, seasons 2026-27" in build_instructions()
+    assert "The NBA is loaded too" in system_prompt()
+    monkeypatch.setattr(db, "NBA_DATABASE_FILE", str(tmp_path / "none.db"))
+    assert "NBA is loaded" not in build_instructions() + system_prompt()
+    assert "another competition (NBA, Basketball" in build_instructions()
+    with pytest.raises(QueryError, match="isn't loaded here"):
+        query_stats(["points"], team="Celtics", competition="nba")
+    assert not is_nba_name("team", "Celtics") and not (tmp_path / "none.db").exists()
