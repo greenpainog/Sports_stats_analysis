@@ -11,6 +11,8 @@ export const BASKETNEWS = 'https://basketnews.com/'
 export function reportName(competition) {
   return competition === 'nba' ? "the NBA's injury report and ESPN" : 'Basketnews'
 }
+/** Leagues whose injuries Basketnews lists on each team's own page (their address comes with the stored report). */
+export const TEAM_PAGE_LEAGUES = ['greek_league']
 /** A league's report, else Basketnews's front page. */
 export function reportUrl(competition) {
   return REPORT_URLS[competition] ?? BASKETNEWS
