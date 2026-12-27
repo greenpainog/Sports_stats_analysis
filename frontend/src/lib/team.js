@@ -2,7 +2,7 @@
 // Plain functions (no Vue), so they are easy to test.
 import { venueWord } from './matchup.js'
 import { formatDate } from './results.js'
-import { formatAverage, formatNumber, leagueName, longLabel, shortLabel, toFixed } from './stats.js'
+import { formatAverage, formatNumber, isOpponentStat, leagueName, longLabel, ownStat, shortLabel, toFixed } from './stats.js'
 import { leagueShort, signed } from './player.js'
 
 const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -35,7 +35,23 @@ export function statValue(stat, value) {
 }
 
 // Neither good nor bad: rank 1 is just the highest (pace: the fastest).
-export const NEUTRAL_STATS = new Set(['pace', 'possessions', 'fg3a_rate', 'pts_from_paint_pct'])
+export const NEUTRAL_STATS = new Set(['pace', 'possessions', 'fg3a_rate', 'pts_from_paint_pct', 'minutes', 'games'])
+
+// Less is better for a team's own number (the same rule as analysis/teams.py).
+const LOWER_IS_BETTER = new Set(['turnovers', 'fouls_committed', 'blocks_against', 'tov_pct', 'def_rating', 'points_against'])
+// What opponents did: less is better, except these (more is better: forced, drawn, blocked).
+const ALLOWED_HIGHER_IS_BETTER = new Set(['turnovers', 'fouls_committed', 'blocks_against', 'forced_turnovers', 'forced_tov_pct'])
+
+/**
+ * Which side's number is better: 'a', 'b' or null (equal, missing or neither good nor bad). By the numbers, not
+ * the ranks: a home and an away rank come from two different lists.
+ */
+export function betterSide(stat, a, b, allowed = false) {
+  if (isOpponentStat(stat)) return betterSide(ownStat(stat), a, b, true)
+  if (NEUTRAL_STATS.has(stat) || a === null || a === undefined || b === null || b === undefined || a === b) return null
+  const lower = allowed ? !ALLOWED_HIGHER_IS_BETTER.has(stat) : LOWER_IS_BETTER.has(stat)
+  return (lower ? a < b : a > b) ? 'a' : 'b'
+}
 
 /** "top" for ranks in the best quarter of the league, "bottom" for the worst quarter, else "". */
 export function rankTone(rank, teams, stat = null) {

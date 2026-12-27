@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_CARDS, agentCards, betterSide, filterWords, valueText } from './agentcards.js'
+import { MAX_CARDS, agentCards, filterWords, valueText } from './agentcards.js'
+import { betterSide } from './team.js'
 
 const teams = {
   94: { id: 94, name: 'Kolossos Rhodes', image: 'k.png' },
