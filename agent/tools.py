@@ -303,7 +303,7 @@ TOOLS = {tool.name: tool for tool in (
          "points_against, possessions, off/def/net_rating per 100 possessions and the subject's box-score stats in that time), clutch (last 5 minutes of the 4th quarter/OT, "
          "score within 5), player_threshold, similar_to (against a team and the teams most like it on "
          "stats you name: code picks them, and the result names them and gives the all-games number "
-         "too), rest, season(s), phase, "
+         "too), opponent_is (against opponents whose own number is above or below a value: pace < 74), rest, season(s), phase, "
          "competition, coach (the subject's own team's coach), referee, and compare: 2-4 sides, each with a label and at least one filter that differs "
          "(e.g. [{label: 'season', season: '2026-27'}, {label: 'last 6', last_n: 6}]). Top-level "
          "filters apply to EVERY side, so never put the filter that differs (like last_n) at the top level. "

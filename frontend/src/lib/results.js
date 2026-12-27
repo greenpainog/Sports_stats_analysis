@@ -90,10 +90,19 @@ export function joinAnd(parts) {
 
 /** The span of games in words, from the spec: "over the last 5 games against Real Madrid at home".
  * leagues: the leagues of an all-leagues answer, e.g. ['euroleague', 'greek_league']. */
+const OP_WORDS = { '<': 'under', '<=': 'at most', '>': 'over', '>=': 'at least' }
+
+/** "teams with pace under 74", "teams that allow over 85 points". */
+export function opponentWords(conditions) {
+  return `teams ${joinAnd(conditions.map(({ stat, side, op, value }) => (side === 'opponent'
+    ? `that allow ${OP_WORDS[op]} ${value} ${longLabel(stat)}` : `with ${longLabel(stat)} ${OP_WORDS[op]} ${value}`)))}`
+}
+
 export function spanWords(spec, games, leagues = []) {
   const parts = []
   parts.push(spec?.last_n ? `over the last ${spec.last_n} games` : `over ${games} game${games === 1 ? '' : 's'}`)
   if (spec?.opponent) parts.push(`against ${spec.opponent}`)
+  if (spec?.opponent_is?.length) parts.push(`against ${opponentWords(spec.opponent_is)}`)
   if (spec?.venue === 'home') parts.push('at home')
   if (spec?.venue === 'away') parts.push('on the road')
   if (spec?.season) parts.push(`in ${spec.season}`)

@@ -164,6 +164,12 @@ describe('games one by one', () => {
     expect(agentCards([a, b]).map((c) => c.type)).toEqual(['versus'])
     const cards = agentCards([lastN(a, 5), lastN(b, 5)])
     expect(cards.map((c) => [c.type, c.title])).toEqual([['versus', '2026-27 · per game'], ['games', 'Kolossos Rhodes'], ['games', 'Aris Thessaloniki']])
+    const slow = (step) => ({ data: { ...step.data, result: { ...step.data.result, notes: ['Opponents with pace under 74, season to date: AEK 73.4.', 'For comparison, ...'],
+      filters: { ...step.data.result.filters, opponent_is: 'pace under 74' } } } })
+    const picked = agentCards([slow(a), slow(b)]) // against a few chosen opponents: listed too, and named
+    expect(picked.map((c) => c.type)).toEqual(['versus', 'games', 'games'])
+    expect(picked[0].captions[0]).toBe('vs teams with pace under 74 · 5 games')
+    expect(picked[1].note).toBe('Opponents with pace under 74, season to date: AEK 73.4.')
     const sides = [5, 6, 7, 8].map((n) => ({ label: `Last ${n}`, result: lastN(teamQuery(94, 'Kolossos Rhodes', null, { points: per(75) }, n), n).data.result }))
     const split = { data: { ...a.data, result: { ...a.data.result, comparison: sides } } }
     expect(agentCards([split]).map((c) => c.type)).toEqual(['table', 'games', 'games', 'games', 'games']) // none is cut

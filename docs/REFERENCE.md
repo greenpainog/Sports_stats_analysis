@@ -119,6 +119,16 @@ counts either team, so teammates too). `seasons` takes several seasons at once, 
 {"stats": ["points"], "player": "Mitoglou", "against_player": "Milutinov",
  "seasons": ["2025-26", "2026-27"]}
 ```
+`opponent_is` keeps only games against teams whose own number is above or below a value ("against teams with pace
+lower than 74"), each opponent judged in that game's league and season, season to date
+([`analysis/opponent_is.py`](../analysis/opponent_is.py)). The notes name those opponents with their numbers and
+give the same query against everyone:
+
+```json
+{"stats": ["fg3_made", "ft_made"], "team": "PAOK", "competition": "all", "season": "2026-27",
+ "opponent_is": [{"stat": "pace", "op": "<", "value": 74}]}
+```
+
 `similar_to` keeps only games against a team and the teams most like it on 1-4 team stats
 (`side: "opponent"` for what a team allows). Code picks them, not the LLM
 ([`analysis/similar.py`](../analysis/similar.py)):

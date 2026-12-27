@@ -32,6 +32,7 @@ from api.models import (
     PlayerThreshold,
     QuerySpec,
     RankingSpec,
+    OpponentIs,
     SimilarStat,
     SimilarTo,
     Venue,
@@ -66,8 +67,12 @@ LLMSimilarStat = create_model(
 LLMSimilarTo = create_model(
     "LLMSimilarTo", __config__=ConfigDict(extra="forbid"),
     **_llm_fields(SimilarTo, stats=list[LLMSimilarStat], count=Optional[int]))
+LLMOpponentIs = create_model(
+    "LLMOpponentIs", __config__=ConfigDict(extra="forbid"),
+    **_llm_fields(OpponentIs, side=Optional[Literal["team", "opponent"]]))
 _THRESHOLD = {"player_threshold": Optional[LLMPlayerThreshold],
               "similar_to": Optional[LLMSimilarTo],
+              "opponent_is": Optional[list[LLMOpponentIs]],
               "competition": Optional[Literal["euroleague", "eurocup", "greek_league", "nba"]]}
 LLMCompareSide = create_model(
     "LLMCompareSide", __config__=ConfigDict(extra="forbid"), **_llm_fields(CompareSide, **_THRESHOLD)
@@ -259,6 +264,7 @@ How to fill the spec:
 - "at home" -> venue "home"; "on the road"/"away" -> venue "away".
 - "against <team>" or "<subject> vs <team>" -> opponent. For a team question like "Panathinaikos rebounds vs Zalgiris", the subject is the first team and the other is the opponent.
 - "against teams over .500"/"winning teams"/"teams with a winning record" -> opponent_over_500 true.
+- "against teams with <stat> lower/higher than N"/"against teams that allow over N points"/"against slow teams (pace under 72)" -> opponent_is: one {{stat, side, op, value}} per condition; side "opponent" for what those teams allow, else "team". It needs a number: without one ("against good defenses") it is not answerable. For ONE player or team only: when the question asks it for two teams or players ("Panathinaikos and PAOK threes against teams with pace under 74"), set answerable false.
 - "against teams like <team>"/"teams similar to <team>"/"teams that play like <team>"/"opponents ranked about the same as <team> in <stats>" -> similar_to {{team, stats, count}}: team is the named team as written; stats are what "like" means, each {{stat, side}} with side "opponent" for what a team allows ("allows", "gives up", "lets opponents take") and "team" for its own numbers; "tempo"/"speed of play" is pace. count null (5 teams) unless a number is given. With no stats named, use [pace, off_rating, def_rating], all side "team". E.g. "Hifi assists against teams like Virtus in pace and threes allowed" -> player "Hifi", stats [assists], similar_to {{team "Virtus", stats [{{stat "pace", side "team"}}, {{stat "fg3_attempted", side "opponent"}}], count null}}. The result already includes the number over all games, so no compare is needed for "vs his average".
 - "when X doesn't play"/"without X" -> without_player; "with X"/"when X plays" -> with_player.
 - ON THE FLOOR / ON THE COURT at the same time -> on_floor_with (teammates also on the floor) and on_floor_without (teammates on the bench), both lists: "on the floor with X", "on the court together", "shares the court with X", "in the lineup with X", "minutes together", "+/- when both are on the floor", "with X on the bench". Only explicit floor, court, lineup, bench or minutes-together wording; every other way of saying two players played together or apart ("with X", "when X plays", "alongside X", "teamed with X", "without X", "when X sits/is out") is game-level: with_player/without_player. A team subject works too ("Bayern with A and B on the court together" -> team "Bayern", on_floor_with ["A", "B"]). With on-floor filters: "+/-"/"plus-minus" -> plus_minus; the team's "points scored"/"points allowed" in that time -> points_for/points_against; "minutes together"/"how much they play together" -> minutes; "net rating" -> [minutes, plus_minus, net_rating]; "offensive rating"/"defensive rating" -> off_rating/def_rating; "possessions"/"pace" -> possessions (its per 40 minutes is the pace); "how they do" or no stat named -> [minutes, plus_minus, points_for, points_against]. The subject's own box-score stats in that time work too ("Hifi's points and assists when Theis is on the court" -> stats [points, assists], on_floor_with ["Theis"]).

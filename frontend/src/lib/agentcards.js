@@ -115,6 +115,7 @@ export function filterWords(filters = {}) {
   if (filters.venue) words.push(VENUE[filters.venue] ?? filters.venue)
   if (filters.last_n) words.push(`Last ${filters.last_n}`)
   if (filters.opponent) words.push(`vs ${filters.opponent}`)
+  if (filters.opponent_is) words.push(`vs teams with ${filters.opponent_is}`)
   if (filters.result) words.push(filters.result === 'won' ? 'Wins' : 'Losses')
   if (filters.phase) words.push(filters.phase.replace(/_/g, ' '))
   return words.join(', ')
@@ -147,12 +148,13 @@ function tableCard(title, table, nameLabel, showRank = false) {
 
 const RANKING_NAMES = { player_rankings: 'PLAYER', team_rankings: 'TEAM', player_profile: 'STAT', lineups: 'LINEUP' }
 
-/** The games one by one, a table per result with games: for one side of a comparison, only if it is about its last N games. */
+/** The games one by one, a table per result with games: for one side of a comparison, only if it is about its
+ * last N games or a few chosen opponents. */
 function gamesCards(data, alone = false) {
   const parts = data.result.comparison?.length ? data.result.comparison.map((s) => [s.label, s.result])
     : [[[data.result.filters?.season, filterWords(data.result.filters)].filter(Boolean).join(' · '), data.result]]
-  return parts.filter(([, r]) => r.games.length && (alone || data.show_games || r.filters?.last_n))
-    .map(([title, result]) => ({ type: 'games', title, result }))
+  return parts.filter(([, r]) => r.games.length && (alone || data.show_games || r.filters?.last_n || r.filters?.opponent || r.filters?.opponent_is))
+    .map(([title, result]) => ({ type: 'games', title, result, note: result.notes?.find((n) => n.startsWith('Opponents with')) ?? '' }))
 }
 
 /** Two lookups of the same team over the same games: not two sides to compare. */
