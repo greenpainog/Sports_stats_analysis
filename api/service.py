@@ -7,8 +7,9 @@ from analysis.advanced import ADVANCED_PLAYER_STATS, ADVANCED_TEAM_STATS
 from analysis.lineups import lineup_rankings
 from analysis.player_rankings import player_profile, player_rankings
 from analysis.rankings import matchup, team_rankings
-from analysis.stat_query import (ALL_LEAGUES, COMPETITIONS, LEAGUE_PAGES, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
+from analysis.stat_query import (ALL_LEAGUES, COMPETITIONS, LEAGUE_PAGES, PERCENTAGE_STATS, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
                                   _resolve, query_stats, stat_available, stored_stats)
+from analysis.teams import BOX_STATS
 from database.aliases import resolve_player, resolve_team
 from database.db import NBA, get_connection, has_nba
 from api.models import (
@@ -32,7 +33,18 @@ from api.models import (
 
 
 def _run(spec: QuerySpec) -> QueryResponse:
-    result = query_stats(**spec.model_dump(exclude={"compare", "show_games"}))
+    """The spec's result. A player's always starts with his minutes, asked for or not (the user's rule):
+    a number means little without them. Left out only where there are none: clutch time, or data without them."""
+    filters = spec.model_dump(exclude={"compare", "show_games"})
+    if spec.player is not None and not spec.clutch:
+        try:
+            return _response(query_stats(**{**filters, "stats": ["minutes", *(s for s in spec.stats if s != "minutes")]}))
+        except QueryError:  # no minutes stored; any other problem is raised again below
+            pass
+    return _response(query_stats(**filters))
+
+
+def _response(result) -> QueryResponse:
     return QueryResponse(
         subject=result.subject,
         subject_type=result.subject_type,
@@ -45,6 +57,10 @@ def _run(spec: QuerySpec) -> QueryResponse:
         by_league=[{"competition": s.competition, "games": s.games,
                     "summary": {stat: asdict(x) for stat, x in s.summary.items()}} for s in result.by_league],
     )
+
+
+# Box-score stats a list of games can show (ratings come only from play-by-play there, so they are left out).
+LISTED_STATS = {*BOX_STATS, *QUARTER_STATS, *PERCENTAGE_STATS, "win_pct"}
 
 
 def _value(s):
@@ -156,6 +172,25 @@ def best_ranks(rankings, row):
     return ranks
 
 
+MAX_LISTED_STATS = 8  # columns in a team's list of games
+
+
+def _last_games(spec: MatchupSpec, team, venue, stats) -> Optional[QueryResponse]:
+    """The last_n games behind one side of a matchup, one by one; None where query_stats can't pick the same games."""
+    if spec.last_n is None or spec.result or spec.max_margin:
+        return None
+    listed = [s for s in (stats if spec.stats else []) if s in LISTED_STATS][:MAX_LISTED_STATS]
+    allowed = listed if spec.side == "opponent" else []
+    if spec.stats and "forced_turnovers" in spec.stats:
+        allowed = [*allowed, "turnovers"]
+    try:
+        return _response(query_stats(
+            listed or ["points"], team=team, opponent_stats=allowed or None, venue=venue,
+            last_n=spec.last_n, season=spec.season, phase=spec.phase, competition=spec.competition))
+    except QueryError:
+        return None
+
+
 def matchup_spec(spec: MatchupSpec) -> MatchupResponse:
     filters = spec.model_dump(exclude={"team_a", "team_b"})
     m = matchup(spec.team_a, spec.team_b, **filters)
@@ -166,7 +201,9 @@ def matchup_spec(spec: MatchupSpec) -> MatchupResponse:
     return MatchupResponse(
         stats=r.stats, filters={**r.filters, "venue_b": spec.venue_b} if own_venue else r.filters,
         per=r.per, side=r.side, team_count=len(r.teams), team_b_count=len(m.rankings_b.teams) if own_venue else None,
-        team_a=a, team_b=b, answer=matchup_text(m))
+        team_a=a, team_b=b, answer=matchup_text(m),
+        team_a_games=_last_games(spec, m.team_a.team, spec.venue, r.stats),
+        team_b_games=_last_games(spec, m.team_b.team, spec.venue_b or spec.venue, r.stats))
 
 
 # --- Player rankings ---------------------------------------------------------

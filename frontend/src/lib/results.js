@@ -9,6 +9,11 @@ const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', 
 
 export const formatDate = (iso) => (iso ? DATE.format(new Date(iso)) : '–')
 
+/** Both teams' games behind a "last N games" matchup, one list each: [{ type: 'games', title, result }].
+ * The title names the league: a matchup covers one league only, even for "in all leagues". */
+export const matchupGames = (matchup) => [matchup?.team_a_games, matchup?.team_b_games]
+  .filter((r) => r?.games.length).map((result) => ({ type: 'games', title: [result.subject, leagueName(result.games[0].competition)].filter(Boolean).join(' · '), result }))
+
 /** The games table of a QueryResponse: one row per game, then Average and Total rows. */
 export function gamesTable(result) {
   const stats = Object.keys(result.summary)
@@ -98,10 +103,17 @@ export function spanWords(spec, games, leagues = []) {
   return parts.join(' ')
 }
 
+const ASKS_AVERAGE = /\b(average[sd]?|averaging|avg|mean|per[ -]game|ppg|rpg|apg)\b/i
+
 /** The sentence in the answer box for a single-subject answer, e.g.
- * "Carlik Jones had 17.2 points per game and a 2-1 record over the last 5 games." */
-export function headline(result, spec) {
-  const phrases = Object.entries(result.summary).map(([stat, s]) => statPhrase(stat, s)).filter(Boolean)
+ * "Carlik Jones had 17.2 points per game and a 2-1 record over the last 5 games."
+ * question: a "last N games" question that doesn't ask for an average gets the totals: "had 86 points". */
+export function headline(result, spec, question = null) {
+  const totals = Boolean(spec?.last_n) && question !== null && !ASKS_AVERAGE.test(question)
+  // A player's minutes always come with the answer (they lead the table); the sentence has them only when asked for.
+  const asked = Object.entries(result.summary).filter(([stat]) => stat !== 'minutes' || (spec?.stats ?? ['minutes']).includes('minutes'))
+  const phrases = asked.map(([stat, s]) => (
+    totals && s?.per_game != null && s.total != null ? `${formatNumber(s.total)} ${longLabel(stat)}` : statPhrase(stat, s))).filter(Boolean)
   if (!phrases.length) return `${result.subject}: no matching games.`
   const leagues = (result.by_league ?? []).map((split) => split.competition)
   // NBA averages are the regular season's unless the question names a phase: say so.
@@ -118,10 +130,11 @@ export function rankingTable(kind, result) {
   if (kind === 'player_rankings') {
     return {
       columns: [{ key: 'team', label: 'TEAM', text: true }, { key: 'games', label: 'GP' },
-        ...result.stats.map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
+        { key: 'mpg', label: 'MIN', title: 'Minutes per game' }, // always next to the games
+        ...result.stats.filter((s) => s !== 'minutes').map((s) => ({ key: s, label: shortLabel(s), title: longLabel(s) }))],
       rows: result.players.map((p, i) => ({
         rank: p.ranks[result.stats[0]] ?? i + 1, name: p.player,
-        values: { team: p.team, games: p.games, ...fmt(result.stats, p.values) },
+        values: { team: p.team, games: p.games, mpg: formatAverage(p.minutes_per_game), ...fmt(result.stats, p.values) },
       })),
     }
   }
@@ -148,9 +161,13 @@ export function rankingTable(kind, result) {
     const p = result.player
     return {
       columns: [{ key: 'value', label: 'VALUE' }, { key: 'rank', label: `RANK / ${result.ranked_count}` }],
-      rows: result.stats.map((s) => ({
-        rank: null, name: longLabel(s), values: { value: formatNumber(p.values[s]), rank: p.ranks[s] ?? '–' },
-      })),
+      rows: [ // the games and the minutes first, always
+        { rank: null, name: 'games', values: { value: formatNumber(p.games), rank: '–' } },
+        { rank: null, name: 'minutes per game', values: { value: formatAverage(p.minutes_per_game), rank: p.ranks.minutes ?? '–' } },
+        ...result.stats.filter((s) => s !== 'minutes').map((s) => ({
+          rank: null, name: longLabel(s), values: { value: formatNumber(p.values[s]), rank: p.ranks[s] ?? '–' },
+        })),
+      ],
     }
   }
   if (kind === 'lineups') {

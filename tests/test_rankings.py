@@ -154,6 +154,19 @@ def test_matchup_endpoint():
     assert body["team_a"]["best_ranks"] == {"total_rebounds": 1, "win_pct": 2}
 
 
+def test_matchup_over_the_last_games_lists_each_teams_games():
+    ask = {"team_a": "Alpha", "team_b": "Beta", "season": "2024-25", "stats": ["total_rebounds"]}
+    assert not client.post("/matchup", json=ask).json().get("team_a_games")
+    for more in ({}, {"venue": "home", "venue_b": "away"}, {"side": "opponent", "stats": ["total_rebounds"]}):
+        body = client.post("/matchup", json={**ask, "last_n": 2, **more}).json()
+        for side in ("team_a", "team_b"):
+            listed, row = body[f"{side}_games"], body[side]
+            assert listed["subject"] == row["team"] and len(listed["games"]) == row["games"]
+            stat = "opp_total_rebounds" if "side" in more else "total_rebounds"
+            assert list(listed["summary"]) == ["total_rebounds", "opp_total_rebounds"][:2 if "side" in more else 1]
+            assert round(listed["summary"][stat]["per_game"], 1) == row["values"]["total_rebounds"]
+
+
 def test_matchup_endpoint_with_a_venue_for_each_team():
     body = client.post("/matchup", json={"team_a": "Alpha", "team_b": "Beta", "season": "2024-25",
                                          "stats": ["total_rebounds"], "venue": "home", "venue_b": "away"}).json()

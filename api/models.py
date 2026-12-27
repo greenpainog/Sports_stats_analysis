@@ -299,7 +299,8 @@ class AgentQuerySpec(QuerySpec):
                      "allowed. Reported next to the team's own stats, as opp_<stat>. Box-score stats only."))
     show_games: bool = Field(
         False, description="Also list every matching game (date, opponent, score and each stat). Use it when the user "
-                           "asks for the games themselves: 'show those games', 'game by game', 'in each game'.")
+                           "asks for the games themselves: 'show those games', 'game by game', 'in each game'. "
+                           "The page lists the games of one player or team anyway.")
 
     @model_validator(mode="after")
     def check_opponent_stats(self):
@@ -584,6 +585,9 @@ class MatchupResponse(BaseModel):
     team_a: RankingRow
     team_b: RankingRow
     answer: str = Field(description="A readable side-by-side table.")
+    team_a_games: Optional[QueryResponse] = Field(None, description=(
+        "With last_n: team_a's games one by one, with the box-score stats asked for (points if there are none)."))
+    team_b_games: Optional[QueryResponse] = Field(None, description="With last_n: team_b's games, the same way.")
 
 
 # --- Player rankings ---------------------------------------------------------

@@ -72,6 +72,22 @@ def test_one_league_questions_keep_the_euroleague():
     assert _league(stats=("points_q1",), player="Two Leagues") == "euroleague"
 
 
+def test_a_players_answer_always_starts_with_his_minutes():
+    def stats(**fields):
+        return list(answer_spec(QuerySpec(**fields)).summary)
+    assert stats(player="Two Leagues", stats=["points"]) == ["points"]  # no minutes in this data: still an answer
+    for code, league in (("E3", "E"), ("G3", "GBL")):
+        game = _game(code, league, "Alpha", "Beta", ["Two Leagues"], points=12)
+        game["stats"].append({**game["stats"][0], "stat_name": "minutes", "stat_value": 25})
+        save_game_bundle(game)
+    assert stats(player="Two Leagues", stats=["points"]) == ["minutes", "points"]
+    assert stats(player="Two Leagues", stats=["points", "minutes"]) == ["minutes", "points"]  # never twice
+    assert stats(team="Alpha", stats=["points"]) == ["points"]  # a team always plays them all
+    sides = answer_spec(QuerySpec(player="Two Leagues", stats=["points"], competition="all",
+                                  compare=[{"label": "home", "venue": "home"}, {"label": "away", "venue": "away"}]))
+    assert [list(s.result.summary) for s in sides.comparison] == [["minutes", "points"]] * 2
+
+
 def test_all_leagues_adds_up_both_and_splits_them():
     r = query_stats(["points", "plus_minus"], player="Two Leagues", competition="all")
     assert [g.competition for g in r.games] == ["greek_league", "euroleague"]
