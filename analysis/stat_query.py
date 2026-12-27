@@ -79,6 +79,19 @@ NOT_IN_CLUTCH = ("minutes", "possessions", "off_rating", "def_rating", "net_rati
 PBP_BOX_STATS = tuple(EVENT_STATS) + EVENT_PERCENTAGES
 MAX_ON_FLOOR_PLAYERS = 4
 
+# "His stats", "full stats": a box score's line, in its order. A question asks for it with the one name
+# BOX_SCORE; api.models.QuerySpec puts the stats in its place.
+BOX_SCORE = "box_score"
+BOX_LINE = ("minutes", "points", "fg2_made", "fg2_attempted", "fg3_made", "fg3_attempted", "ft_made", "ft_attempted",
+            "offensive_rebounds", "defensive_rebounds", "total_rebounds", "assists", "steals", "turnovers", "blocks",
+            "fouls_committed", "plus_minus", "pir")
+MAIN_STATS = ("minutes", "points", "total_rebounds", "assists")  # of a box score line, where only a few fit
+
+
+def is_box_line(stats):
+    """True when the stats hold a whole box score line (a team's has no minutes)."""
+    return set(BOX_LINE) - {"minutes"} <= set(stats)
+
 
 def period_stat_name(stat_name, period):
     """('points', 'match') -> 'points'; ('points', 'q1') -> 'points_q1'."""
@@ -682,9 +695,12 @@ def query_stats(
     if similarity is not None or opponent_is is not None:
         # The same question against everyone: the number to compare with, in the same result.
         args = {k: v for k, v in locals().items() if k in QUERY_ARGS}
-        baseline = query_stats(**{**args, "similar_to": None, "opponent_is": None})
+        few = [s for s in MAIN_STATS if s in stats] if is_box_line(stats) else stats
+        baseline = query_stats(**{**args, "stats": few, "similar_to": None, "opponent_is": None})
         lines = baseline.describe().splitlines()
         shown = [line.strip() for line in lines[1:] if not line.strip().startswith("note:")]
+        if is_box_line(stats):  # without the split by league
+            shown = shown[:len(few)]
         count = len(baseline.games)
         notes.append(f"For comparison, all {count} game{'s' if count != 1 else ''} without this filter: "
                      + "; ".join(shown))
@@ -891,7 +907,7 @@ def _league_summaries(stats, values, games, league_stats, notes):
         counted = [g.game_id for g in games if stat_available(stat, league_stats[g.competition])]
         summary[stat] = _summarise(stat, values, counted)
         missing = [LEAGUE_NAMES[name] for name in leagues if not stat_available(stat, league_stats[name])]
-        if missing and counted:
+        if missing and counted and not is_box_line(stats):  # one column of a whole line: its cells are empty
             notes.append(f"{stat}: not recorded in the {' or '.join(missing)}, so only the other games count.")
     if len(leagues) < 2:
         return summary, []

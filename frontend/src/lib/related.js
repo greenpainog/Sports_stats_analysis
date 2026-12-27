@@ -1,6 +1,6 @@
 // "Related searches" under an answer: follow-up questions built from the answer itself
 // (its subject, stats and filters). No extra LLM call, so they cost nothing.
-import { joinAnd } from './results.js'
+import { isBoxLine, joinAnd } from './results.js'
 import { longLabel } from './stats.js'
 
 const MAX = 4
@@ -15,7 +15,7 @@ export function relatedSearches(ask) {
 
 function forSpec(spec, result) {
   const who = result.subject
-  const what = joinAnd(Object.keys(result.summary)
+  const what = isBoxLine(Object.keys(result.summary)) ? 'full stats' : joinAnd(Object.keys(result.summary)
     .filter((stat) => stat !== 'minutes' || !spec.stats || spec.stats.includes('minutes')).map(longLabel))
   const out = []
   if (spec.last_n !== 5) out.push(`${who} ${what} last 5 games`)

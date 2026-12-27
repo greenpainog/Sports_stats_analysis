@@ -5,7 +5,7 @@ it as input, and in phase 5 the LLM's only job is to produce a valid QuerySpec.
 Field descriptions end up in the JSON schema, which the LLM will see.
 """
 import json
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
@@ -13,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from analysis.player_rankings import RANKABLE_PLAYER_STATS
 from analysis.rankings import RANKABLE_TEAM_STATS
 from analysis.stat_query import (
-    COUNTING_STATS, MAX_ON_FLOOR_PLAYERS, PBP_BOX_STATS, PERCENTAGE_STATS, QUARTER_STATS, RESULT_STATS,
-    NOT_IN_CLUTCH, STINT_ONLY_STATS,
+    BOX_LINE, BOX_SCORE, COUNTING_STATS, MAX_ON_FLOOR_PLAYERS, PBP_BOX_STATS, PERCENTAGE_STATS, QUARTER_STATS, RESULT_STATS,
+    NOT_IN_CLUTCH, STINT_ONLY_STATS, is_box_line,
 )
 
 # Literal[...] from the tuples gives the JSON schema an exact list of allowed
@@ -216,6 +216,9 @@ class CompareSide(Filters):
     label: Optional[str] = Field(None, max_length=60, description="Short name for this side, e.g. 'without Nunn'.")
 
 
+AskedStat = Literal[(*get_args(StatName), BOX_SCORE)]
+
+
 class QuerySpec(Filters):
     """A stat question about exactly one player or one team.
 
@@ -223,10 +226,12 @@ class QuerySpec(Filters):
     filters are added to the shared ones, e.g. 'with Nunn' vs 'without Nunn'.
     """
 
-    stats: list[StatName] = Field(
-        min_length=1, max_length=8,
+    stats: list[AskedStat] = Field(
+        min_length=1, max_length=len(BOX_LINE) + 8,
         description=(
-            "Stats to report. Percentages (fg3_pct, ...) are computed from makes and attempts; "
+            "Stats to report. 'box_score' is the whole box score line (minutes, points, shooting, rebounds, "
+            "assists, steals, turnovers, blocks, fouls, plus-minus, PIR): use it alone when the question names no "
+            "stat ('his stats', 'full stats', 'how did he play'). Percentages (fg3_pct, ...) are computed from makes and attempts; "
             "win_pct is the win-loss record of the subject's team in the matching games. "
             "points_for / points_against: the team's points scored / allowed while the subject (and any "
             "on-floor condition) was on the floor; possessions and off_rating / def_rating / net_rating "
@@ -245,6 +250,9 @@ class QuerySpec(Filters):
 
     @model_validator(mode="after")
     def check_combinations(self):
+        if BOX_SCORE in self.stats:
+            line = [s for s in BOX_LINE if self.player is not None or s != "minutes"]
+            self.stats = [*line, *(s for s in self.stats if s != BOX_SCORE and s not in line)]
         if (self.player is None) == (self.team is None):
             raise ValueError("Give exactly one of 'player' or 'team'.")
         if len(set(self.stats)) != len(self.stats):
@@ -260,6 +268,8 @@ class QuerySpec(Filters):
             allowed = {*PBP_BOX_STATS, "plus_minus", "win_pct", "minutes", *STINT_ONLY_STATS}
             if self.clutch:
                 allowed -= set(NOT_IN_CLUTCH)
+            if is_box_line(self.stats):  # the part of the line that the play-by-play has
+                self.stats = [s for s in self.stats if s in allowed or s not in BOX_LINE]
             other = sorted(set(self.stats) - allowed)
             if other:
                 raise ValueError(f"With clutch or on-floor filters these stats aren't available: {', '.join(other)} "
