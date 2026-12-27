@@ -12,11 +12,11 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
 <template>
   <div class="card table-card">
     <div class="scroll">
-      <table>
+      <table :class="{ many: table.columns.length > 4 }">
         <thead>
           <tr>
             <th class="left" />
-            <th class="left">NAME</th>
+            <th class="left name">NAME</th>
             <th class="left">DATE</th>
             <th />
             <th class="left">OPP</th>
@@ -34,7 +34,7 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
             </td>
             <td class="left">{{ row.date }}</td>
             <td class="muted">{{ row.at }}</td>
-            <td class="left">{{ row.opponent }}</td>
+            <td class="left opp" :title="row.opponent">{{ row.opponent }}</td>
             <td class="left" :class="row.won ? 'win' : 'loss'">{{ row.result }}</td>
             <td v-if="table.showLeague" class="left"><span class="league" :title="row.leagueName">{{ row.league }}</span></td>
             <td v-for="c in table.columns" :key="c.key">{{ row.values[c.key] }}</td>
@@ -43,7 +43,8 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
         <tfoot>
           <tr v-for="f in table.footer" :key="f.label">
             <td />
-            <td class="left" :colspan="table.showLeague ? 6 : 5">{{ f.label }}</td>
+            <td class="left" :colspan="table.showLeague ? 5 : 4">{{ f.label }}</td>
+            <td class="name" />
             <td v-for="c in table.columns" :key="c.key">{{ f.values[c.key] }}</td>
           </tr>
         </tfoot>
@@ -53,13 +54,13 @@ const playerId = computed(() => (props.result.subject_type === 'player' ? props.
 </template>
 
 <style scoped>
-.table-card { padding: 6px 0; overflow: hidden; }
+.table-card { padding: 6px 0; overflow: hidden; container-type: inline-size; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 10px 12px; text-align: right; white-space: nowrap; }
 th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .left { text-align: left; }
-.name { color: var(--accent); font-weight: 500; }
+td.name { color: var(--accent); font-weight: 500; }
 .name a { color: inherit; }
 .name a:hover { text-decoration: underline; }
 .win { color: var(--win); }
@@ -67,4 +68,18 @@ th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .league { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); }
 tbody tr { border-top: 1px solid var(--border); }
 tfoot tr { border-top: 1px solid var(--border); font-weight: 600; }
+/* Many stats, or little room: they matter more than the same name on every row. */
+.many .name { display: none; }
+.many th, .many td { padding: 9px 8px; }
+@container (max-width: 760px) {
+  .name { display: none; }
+  th, td { padding: 9px 7px; }
+}
+@container (max-width: 480px) {
+  table { font-size: 12px; }
+  th, td, .many th, .many td { padding: 8px 4px; }
+  th:first-child, td:first-child { display: none; } /* the row numbers */
+  td, th { padding-left: 5px; }
+  .opp { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
+}
 </style>

@@ -4,16 +4,18 @@
 //   sides of a team): a VersusCard, grouped like the preview's Compare tab.
 // - Rankings, lineups, a player's profile, comparisons of 3-4 sides or of players: the tables
 //   /ask shows (lib/results.js).
-// - One team's or player's stats on their own: a one-row table, or the games table when the
-//   agent asked for the games one by one (data.show_games).
+// - One team's or player's stats on their own: always every game, one by one, with the average and
+//   the total as its last rows (the user's rule); a one-row table only when there are no games.
+// - A comparison: also each side's games when it is about its last N games, or when the agent
+//   asked for them (data.show_games).
 // Plain functions (no Vue), so they are easy to test.
 import { ADVANCED_GROUPS, COMPARE_GROUPS } from './compare.js'
-import { comparisonTable, rankingTable } from './results.js'
+import { comparisonTable, matchupGames, rankingTable } from './results.js'
 import { formatAverage, longLabel, toFixed } from './stats.js'
 import { betterSide, ordinal, rankTone } from './team.js'
 import { signed } from './player.js'
 
-export const MAX_CARDS = 4
+export const MAX_CARDS = 4 // the lists of games come on top: they are never cut
 
 // The game preview's groups: Compare's box-score stats, then the Advanced tab's (the team's own
 // numbers; an agent card's Allowed side is said in its title).
@@ -145,27 +147,45 @@ function tableCard(title, table, nameLabel, showRank = false) {
 
 const RANKING_NAMES = { player_rankings: 'PLAYER', team_rankings: 'TEAM', player_profile: 'STAT', lineups: 'LINEUP' }
 
-/** The games one by one, when the agent asked for them: a table per result with games. */
-function gamesCards(data) {
-  if (!data.show_games) return []
+/** The games one by one, a table per result with games: for one side of a comparison, only if it is about its last N games. */
+function gamesCards(data, alone = false) {
   const parts = data.result.comparison?.length ? data.result.comparison.map((s) => [s.label, s.result])
     : [[[data.result.filters?.season, filterWords(data.result.filters)].filter(Boolean).join(' · '), data.result]]
-  return parts.filter(([, r]) => r.games.length).map(([title, result]) => ({ type: 'games', title, result }))
+  return parts.filter(([, r]) => r.games.length && (alone || data.show_games || r.filters?.last_n))
+    .map(([title, result]) => ({ type: 'games', title, result }))
 }
 
 /** Two lookups of the same team over the same games: not two sides to compare. */
 const sameGames = (a, b) => a.subject_id === b.subject_id && JSON.stringify(a.filters) === JSON.stringify(b.filters)
 
-/** The cards for an agent answer's steps, at most MAX_CARDS. */
+const single = (d) => d.kind === 'query' && !d.result.comparison?.length && d.result.games.length > 0
+
+/** Lookups of the same subject over the same games (points, then rebounds) as one, so its games are listed once. */
+function mergeSameGames(lookups) {
+  const merged = []
+  for (const d of lookups) {
+    const at = single(d) ? merged.findIndex((m) => single(m) && m.result.subject_type === d.result.subject_type
+      && sameGames(m.result, d.result) && m.result.games.length === d.result.games.length) : -1
+    if (at < 0) { merged.push(d); continue }
+    const first = merged[at]
+    const more = new Map(d.result.games.map((g) => [g.game_id, g.values]))
+    merged[at] = { ...first, show_games: first.show_games || d.show_games, result: { ...first.result,
+      summary: { ...first.result.summary, ...d.result.summary },
+      games: first.result.games.map((g) => ({ ...g, values: { ...g.values, ...more.get(g.game_id) } })) } }
+  }
+  return merged
+}
+
+/** The cards for an agent answer's steps: at most MAX_CARDS, and every list of games. */
 export function agentCards(steps = []) {
   const cards = []
-  const withData = steps.map((s) => s.data).filter((d) => d && d.result)
+  const withData = mergeSameGames(steps.map((s) => s.data).filter((d) => d && d.result))
   const isTeam = (d) => d.kind === 'query' && d.result.subject_type === 'team' && !d.result.comparison?.length
   for (let i = 0; i < withData.length; i += 1) {
     const d = withData[i]
     const r = d.result
     if (d.kind === 'matchup') {
-      cards.push(matchupCard(d))
+      cards.push(matchupCard(d), ...matchupGames(r))
     } else if (isTeam(d) && withData[i + 1] && isTeam(withData[i + 1]) && !sameGames(r, withData[i + 1].result)) {
       const next = withData[i + 1]
       cards.push(pairCard([d, next], r, next.result))
@@ -182,8 +202,8 @@ export function agentCards(steps = []) {
       cards.push(pairCard([d, d], x.result, y.result, [x.label, y.label]), ...gamesCards(d))
     } else if (d.kind === 'query' && r.comparison?.length) {
       cards.push(tableCard(r.subject, comparisonTable(r), 'SPLIT'), ...gamesCards(d))
-    } else if (d.kind === 'query' && d.show_games && r.games.length) {
-      cards.push(...gamesCards(d)) // its last rows are the average and the total
+    } else if (single(d)) {
+      cards.push(...gamesCards(d, true)) // its last rows are the average and the total
     } else if (d.kind === 'query') {
       const one = { summary: r.summary, comparison: [{ label: r.subject, result: r }] }
       const words = filterWords(r.filters)
@@ -194,5 +214,6 @@ export function agentCards(steps = []) {
         d.kind !== 'player_profile'))
     }
   }
-  return cards.filter(Boolean).slice(0, MAX_CARDS)
+  let others = 0
+  return cards.filter((c) => c && (c.type === 'games' || (others += 1) <= MAX_CARDS))
 }

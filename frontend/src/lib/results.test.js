@@ -69,6 +69,14 @@ describe('headline', () => {
     expect(headline(result, spec)).toBe(
       'Carlik Jones had 21.0 points per game, 40.0% three-point percentage (4/10) and a 2-1 record over the last 3 games.')
   })
+  it('gives the total for the last N games, and the average only when asked', () => {
+    const nunn = { subject: 'Kendrick Nunn', games: Array(10).fill({}), summary: {
+      minutes: { per_game: 22.3, total: 223 }, points: { per_game: 13.6, total: 136 } } }
+    const last = { player: 'Nunn', stats: ['points'], last_n: 10 }
+    expect(headline(nunn, last, 'Nunn points last 10 games')).toBe('Kendrick Nunn had 136 points over the last 10 games.')
+    expect(headline(nunn, last, 'Nunn average points last 10 games')).toBe('Kendrick Nunn had 13.6 points per game over the last 10 games.')
+    expect(headline(nunn, { stats: ['points'], season: '2026-27' }, 'Nunn points')).toBe('Kendrick Nunn had 13.6 points per game over 10 games in 2026-27.')
+  })
   it('names the filters', () => {
     expect(spanWords({ opponent: 'Real Madrid', venue: 'away', season: '2025-26' }, 4))
       .toBe('over 4 games against Real Madrid on the road in 2025-26')
@@ -126,7 +134,8 @@ describe('comparison and ranking tables', () => {
   }
   it('ranks players', () => {
     const table = rankingTable('player_rankings', players)
-    expect(table.rows[0]).toMatchObject({ rank: 1, name: 'Tj Shorts', values: { team: 'Valencia Basket', assists: '5.9' } })
+    expect(table.columns.map((c) => c.label)).toEqual(['TEAM', 'GP', 'MIN', 'AST']) // minutes always next to the games
+    expect(table.rows[0]).toMatchObject({ rank: 1, name: 'Tj Shorts', values: { team: 'Valencia Basket', mpg: '23.4', assists: '5.9' } })
     expect(rankingHeadline('player_rankings', players, '')).toBe('Tj Shorts (Valencia Basket) leads in assists with 5.9 per game.')
   })
   it('flags small-sample lineups and says so in the headline', () => {

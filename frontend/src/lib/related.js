@@ -15,7 +15,8 @@ export function relatedSearches(ask) {
 
 function forSpec(spec, result) {
   const who = result.subject
-  const what = joinAnd(Object.keys(result.summary).map(longLabel))
+  const what = joinAnd(Object.keys(result.summary)
+    .filter((stat) => stat !== 'minutes' || !spec.stats || spec.stats.includes('minutes')).map(longLabel))
   const out = []
   if (spec.last_n !== 5) out.push(`${who} ${what} last 5 games`)
   if (spec.last_n || spec.opponent || spec.venue) out.push(`${who} ${what} this season`)

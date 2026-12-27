@@ -14,7 +14,7 @@ import VersusCard from '../components/VersusCard.vue'
 import { agentCards } from '../lib/agentcards.js'
 import { search } from '../lib/api.js'
 import { relatedSearches } from '../lib/related.js'
-import { comparisonTable, firstLine, headline, leagueTable, rankingHeadline, rankingTable } from '../lib/results.js'
+import { comparisonTable, firstLine, headline, leagueTable, matchupGames, rankingHeadline, rankingTable } from '../lib/results.js'
 import { agentHtml } from '../lib/text.js'
 
 const route = useRoute()
@@ -57,7 +57,7 @@ const box = computed(() => {
   if (a.season_fallback === 'previous_season') notes.unshift(`No games this season, so these are from ${a.fallback_season}.`)
   if (a.season_fallback === 'with_previous_season') notes.unshift(`Small sample this season: ${a.fallback_season} is shown below too.`)
   if (result.value) {
-    const text = result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec)
+    const text = result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec, a.question)
     return { text, notes }
   }
   // The ranking's own answer, not the message: with last season added, the message opens with that note.
@@ -71,6 +71,8 @@ const previousRanking = computed(() => (ask.value?.ranking_kind && ask.value.pre
   ? rankingTable(ask.value.ranking_kind, ask.value.previous_season_result) : null))
 const comparison = computed(() => (result.value?.comparison ? comparisonTable(result.value) : null))
 const byLeague = computed(() => (result.value && !result.value.comparison ? leagueTable(result.value) : null))
+// "Last 5 games" of two teams: each one's games under the table.
+const teamGames = computed(() => (ask.value?.ranking_kind === 'matchup' ? matchupGames(ask.value.ranking_result) : []))
 const related = computed(() => relatedSearches(ask.value))
 const cards = computed(() => (agent.value ? agentCards(agent.value.steps) : []))
 const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 'TEAM', matchup: 'TEAM',
@@ -106,6 +108,10 @@ const rankingName = computed(() => ({ player_rankings: 'PLAYER', team_rankings: 
 
       <StatTable v-if="ranking" :columns="ranking.columns" :rows="ranking.rows" :name-label="rankingName"
                  :show-rank="ask.ranking_kind !== 'matchup' && ask.ranking_kind !== 'player_profile'" />
+      <div v-for="g in teamGames" :key="g.title" class="table-block">
+        <h2 class="sub">{{ g.title }}</h2>
+        <GamesTable :result="g.result" />
+      </div>
 
       <template v-if="ask?.previous_season_result">
         <h2 class="sub">{{ ask.fallback_season }}</h2>

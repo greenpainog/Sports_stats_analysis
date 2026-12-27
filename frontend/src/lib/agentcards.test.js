@@ -55,6 +55,16 @@ describe('cards under the agent answer', () => {
     expect(rows.pace).toMatchObject({ a: { rank: '' }, better: null })
   })
 
+  it("lists both teams' games under a matchup over the last N games", () => {
+    const row = (id, name) => ({ team: name, team_id: id, games: 2, values: { points: 80 }, ranks: {}, best_ranks: { points: 1 }, summary: {} })
+    const list = (subject) => ({ subject, summary: { points: per(80, 2) }, games: games(2).map((g) => ({ ...g, competition: 'eurocup' })) })
+    const result = { stats: ['points'], filters: { last_n: 2 }, per: 'game', side: 'team', team_count: 14,
+      team_a: row(94, 'Kolossos Rhodes'), team_b: row(42, 'Aris Thessaloniki') }
+    const cards = (more) => agentCards([{ data: { kind: 'matchup', teams, result: { ...result, ...more } } }]).map((c) => c.title)
+    expect(cards({ team_a_games: null, team_b_games: null })).toHaveLength(1)
+    expect(cards({ team_a_games: list('Kolossos Rhodes'), team_b_games: list('Aris Thessaloniki') }).slice(1)).toEqual(['Kolossos Rhodes · EuroCup', 'Aris Thessaloniki · EuroCup'])
+  })
+
   it("puts each team's own venue under its name", () => {
     const row = (id, name, games, values, best) => ({ team: name, team_id: id, games, values, ranks: {}, best_ranks: best, summary: {} })
     const steps = [{ tool: 'matchup', data: { kind: 'matchup', teams, result: {
@@ -70,16 +80,18 @@ describe('cards under the agent answer', () => {
     expect(card.groups[0].rows[0]).toMatchObject({ a: { rank: '3rd' }, b: { rank: '4th' }, better: 'a' })
   })
 
-  it('uses tables for rankings and for one team alone, and skips errors', () => {
+  it('uses a table for rankings, the games for one team alone, and skips errors', () => {
     const ranking = { tool: 'team_rankings', data: { kind: 'team_rankings', teams: {}, result: {
       stats: ['points'], teams: [{ team: 'Aris Thessaloniki', games: 16, values: { points: 85.8 }, ranks: { points: 1 } }] } } }
     const error = { tool: 'query_stats', result: 'Error: ...', data: null }
     const alone = teamQuery(94, 'Kolossos Rhodes', 'home', { points: per(75.2, 4) }, 4)
     const cards = agentCards([error, ranking, alone])
-    expect(cards.map((c) => c.type)).toEqual(['table', 'table'])
+    expect(cards.map((c) => c.type)).toEqual(['table', 'games'])
     expect(cards[0]).toMatchObject({ nameLabel: 'TEAM', showRank: true })
-    expect(cards[1]).toMatchObject({ title: '2026-27 · Home', nameLabel: 'TEAM' })
-    expect(cards[1].rows[0]).toMatchObject({ name: 'Kolossos Rhodes', values: { games: 4, points: '75.2' } })
+    expect(cards[1]).toMatchObject({ title: '2026-27 · Home', result: { subject: 'Kolossos Rhodes' } })
+    expect(cards[1].result.games).toHaveLength(4)
+    const none = teamQuery(94, 'Kolossos Rhodes', 'home', { points: per(75.2, 0) }, 0) // no list: its one row
+    expect(agentCards([none])[0]).toMatchObject({ type: 'table', nameLabel: 'TEAM' })
   })
 
   it('turns a two-sided comparison of one team into a card with the side labels', () => {
@@ -92,10 +104,10 @@ describe('cards under the agent answer', () => {
     expect(card.teams[0]).toEqual(teams[94])
   })
 
-  it(`shows at most ${MAX_CARDS} cards`, () => {
+  it(`shows at most ${MAX_CARDS} cards, and the games on top`, () => {
     const alone = teamQuery(94, 'Kolossos Rhodes', 'home', { points: per(75.2) }, 5)
     const ranking = { data: { kind: 'team_rankings', result: { stats: ['points'], teams: [] } } }
-    expect(agentCards([alone, ranking, ranking, ranking, ranking, ranking])).toHaveLength(MAX_CARDS)
+    expect(agentCards([alone, ranking, ranking, ranking, ranking, ranking])).toHaveLength(MAX_CARDS + 1)
   })
 
   it('formats and compares values', () => {
@@ -127,16 +139,34 @@ describe('games one by one', () => {
     return { ...step, data: { ...step.data, ...extra } }
   }
 
-  it('shows the games table instead of the one-row table', () => {
-    const cards = agentCards([zvezda({ fg3_made: per(11.6), opp_fg3_made: per(10.8) }, { show_games: true })])
+  it('always shows every game of one team or player, asked for or not', () => {
+    const cards = agentCards([zvezda({ fg3_made: per(11.6), opp_fg3_made: per(10.8) })])
     expect(cards).toHaveLength(1)
     expect(cards[0]).toMatchObject({ type: 'games', title: '2026-27 · Home' })
     expect(cards[0].result.games).toHaveLength(2)
   })
 
   it('never puts a team side by side with itself over the same games', () => {
-    const cards = agentCards([zvezda({ fg3_made: per(11.6) }), zvezda({ fg3_made: per(11.6) })])
-    expect(cards.map((c) => c.type)).toEqual(['table', 'table'])
+    const lookup = (stat, value) => {
+      const step = zvezda({ [stat]: per(value) })
+      return { data: { ...step.data, result: { ...step.data.result, games: [{ game_id: 1, values: { [stat]: value } }] } } }
+    }
+    const cards = agentCards([lookup('fg3_made', 11), lookup('points', 80)]) // its games once, with both stats
+    expect(cards.map((c) => c.type)).toEqual(['games'])
+    expect(cards[0].result.games).toEqual([{ game_id: 1, values: { fg3_made: 11, points: 80 } }])
+    expect(Object.keys(cards[0].result.summary)).toEqual(['fg3_made', 'points'])
+  })
+
+  it("lists each side's games in a comparison over the last N games", () => {
+    const lastN = (step, n) => ({ data: { ...step.data, result: { ...step.data.result, filters: { ...step.data.result.filters, last_n: n } } } })
+    const a = teamQuery(94, 'Kolossos Rhodes', null, { points: per(75) }, 5)
+    const b = teamQuery(42, 'Aris Thessaloniki', null, { points: per(80) }, 5)
+    expect(agentCards([a, b]).map((c) => c.type)).toEqual(['versus'])
+    const cards = agentCards([lastN(a, 5), lastN(b, 5)])
+    expect(cards.map((c) => [c.type, c.title])).toEqual([['versus', '2026-27 · per game'], ['games', 'Kolossos Rhodes'], ['games', 'Aris Thessaloniki']])
+    const sides = [5, 6, 7, 8].map((n) => ({ label: `Last ${n}`, result: lastN(teamQuery(94, 'Kolossos Rhodes', null, { points: per(75) }, n), n).data.result }))
+    const split = { data: { ...a.data, result: { ...a.data.result, comparison: sides } } }
+    expect(agentCards([split]).map((c) => c.type)).toEqual(['table', 'games', 'games', 'games', 'games']) // none is cut
   })
 
   it("names and judges the opponents' stats", async () => {
