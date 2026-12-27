@@ -22,7 +22,7 @@ def _row(period, clock, team=None, player=None, home=0, away=0, **values):
         ("is_free_throw", "scoring_play", "is_field_goal", "is_made_shot", "is_block", "is_rebound", "is_turnover",
          "is_steal", "is_foul", "is_substitution", "is_end_period_heave"), "false")
     row |= dict.fromkeys(("assist_player_id", "shooter_player_id", "block_player_id", "steal_player_id",
-                          "foul_player_id", "athlete_id_2", "points_attempted"), "")
+                          "foul_player_id", "athlete_id_2", "points_attempted", "coordinate_x_raw", "coordinate_y_raw"), "")
     return row | {"game_id": "77", "season": "2027", "v3_game_id": "22600077", "type_text": "", "period_number": str(period),
                   "clock_display_value": clock, "team_id": team or "", "athlete_id_1": player or "",
                   "home_team_id": HOME, "away_team_id": AWAY, "home_score": str(home), "away_score": str(away)} | values
@@ -43,7 +43,7 @@ def _sub(period, clock, team, on, off):
 
 # h6 comes on for h5 between two free throws at 6:00 of the first quarter, and a6 for a1 between the 3rd and the 4th.
 PLAYS = [
-    _shot(1, "11:30", HOME, "h1", 2, 0, assist_player_id="h2"),
+    _shot(1, "11:30", HOME, "h1", 2, 0, assist_player_id="h2", coordinate_x_raw="42.0", coordinate_y_raw="5.0"),
     _shot(1, "11:00", AWAY, "a1", 2, 0, value=3, made=False, is_block="true", block_player_id="h5"),
     _row(1, "10:58", HOME, None, 2, 0, is_rebound="true", type_text="Defensive Rebound"),
     _row(1, "6:00", AWAY, "a2", 2, 0, is_foul="true", type_text="Shooting Foul", foul_player_id="a2"),
@@ -160,6 +160,11 @@ def test_a_season_is_stored_with_sound_lineups(league, monkeypatch):
     lines = TestClient(app).get(f"/games/{game}/players/{player}").json()["periods"]
     assert [(line["period"], line["stats"]["minutes"], line["stats"]["points"]) for line in lines] == [
         (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 12, 3)]
+    with db.get_connection("nba") as conn:
+        shooter = conn.execute("SELECT id FROM players WHERE name = 'Player H1'").fetchone()[0]
+    # 17 feet to the right of the basket and 5 in front, in cm; his heave has no spot and isn't an attempt.
+    shots = TestClient(app).get(f"/games/{game}/players/{shooter}").json()["shots"]
+    assert shots == [{"x": 518, "y": 152, "value": 2, "made": True, "period": 1, "clock": "11:30", "zone": None}]
 
 
 def test_a_game_without_its_rotation_is_tried_again(league, monkeypatch):

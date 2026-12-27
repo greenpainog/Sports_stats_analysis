@@ -221,7 +221,7 @@ def update_nba(season_name):
     The file never goes online: update_azure sends the main database only."""
     if not db.has_nba():
         return 0
-    from ingestion import nba, nba_play_by_play  # here: they need this module's current_season
+    from ingestion import nba, nba_injuries, nba_play_by_play  # here: they need this module's current_season
 
     conn = db.get_connection(db.NBA)
     try:
@@ -233,7 +233,7 @@ def update_nba(season_name):
     log.info("NBA play-by-play: %s", nba_play_by_play.summary(checks))
     for note in notes:
         log.info("  %s", note)
-    return 0
+    return nba_injuries.update()
 
 
 def update_injury_report():

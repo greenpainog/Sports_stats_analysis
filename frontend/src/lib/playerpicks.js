@@ -158,6 +158,35 @@ export function marketRows(player) {
   return MARKET_ORDER.filter((k) => byKey[k]).map((k) => ({ ...byKey[k], averageLine: averageLine(byKey[k].season_average) }))
 }
 
+/** A game's bookmaker lines (getPlayerOdds) by "player id/market", each list in the bookmakers' order. */
+export function oddsByMarket(odds) {
+  const found = new Map()
+  for (const line of odds?.lines ?? []) {
+    const key = `${line.player_id}/${line.market}`
+    found.set(key, [...(found.get(key) ?? []), line])
+  }
+  return found
+}
+
+/** A line with its prices: "20.5 · over 1.78, under 1.93". */
+export function priceText(line) {
+  const sides = [['over', line.over_price], ['under', line.under_price]]
+    .filter(([, price]) => price != null).map(([side, price]) => `${side} ${price.toFixed(2)}`)
+  return [String(line.line), sides.join(', ')].filter(Boolean).join(' · ')
+}
+
+/**
+ * A pick against the bookmakers' own lines: [{ bookmaker, line, price, chance }] for the pick's side, the model's
+ * chance worked out at each bookmaker's line (it can be far from the season average the pick was made on).
+ */
+export function pickOffers(pick, player, offers) {
+  const market = player?.markets?.find((m) => m.market === pick.market)
+  return (offers ?? []).map((o) => ({
+    bookmaker: o.bookmaker, line: o.line, price: pick.side === 'over' ? o.over_price : o.under_price,
+    chance: lineChances(market, o.line)?.[pick.side] ?? null,
+  })).filter((o) => o.price != null)
+}
+
 /** The backtest in one sentence, or '' without one. */
 export function picksTrackText(record, league) {
   if (!record?.picks) return ''

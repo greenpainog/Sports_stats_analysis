@@ -3,8 +3,8 @@
 The game line comes from the box score (`game_stats`). Each quarter's line is
 counted from his play-by-play events (as in ingestion/play_by_play.EVENT_STATS)
 and his minutes from the stints, so it exists only for games with play-by-play
-(not the Greek league's). Shots (`shots`, ingestion/shots.py) have their spot on
-the floor; the Greek league and the NBA have none.
+(not the Greek league's). Shots (`shots`: ingestion/shots.py, and the NBA's from
+ingestion/nba_play_by_play.py) have their spot on the floor; the Greek league has none.
 """
 from dataclasses import dataclass, field
 

@@ -6,8 +6,11 @@ table. What is kept is shared between requests, so callers must never change it.
 import os
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 
 import database.db as db
+
+_same_games = {}  # path -> (a file's state after a write that touched no game, the state its results were made in)
 
 
 def database_version():
@@ -15,12 +18,27 @@ def database_version():
     return _file_version(db.DATABASE_FILE), _file_version(db.NBA_DATABASE_FILE)
 
 
-def _file_version(path):
+def _state(path):
     try:
         stat = os.stat(path)
     except OSError:
         return (path, None, None)
     return (path, stat.st_mtime_ns, stat.st_size)
+
+
+def _file_version(path):
+    state = _state(path)
+    after, made_in = _same_games.get(path, (None, None))
+    return made_in if state == after else state
+
+
+@contextmanager
+def keeping_results(path):
+    """Around a write that changes nothing the kept results are made from (an injury report): they stay, instead
+    of every model being worked out again (half a minute for the NBA)."""
+    made_in = _file_version(path)
+    yield
+    _same_games[path] = (_state(path), made_in)
 
 
 class Cache:

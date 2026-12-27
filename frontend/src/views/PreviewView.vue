@@ -37,7 +37,7 @@ import TriToggle from '../components/TriToggle.vue'
 import TeamBadge from '../components/TeamBadge.vue'
 import VersusCard from '../components/VersusCard.vue'
 import { getPreview } from '../lib/api.js'
-import { REPORT_URLS, popupFeatures, reportUrl, teamReportUrl } from '../lib/injuries.js'
+import { REPORT_URLS, popupFeatures, reportName, reportUrl, teamReportUrl } from '../lib/injuries.js'
 import {
   INJURY_STATUS, gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
   previewRoster, reportOnlyRows, reportSource, seasonHistory, teamStatRows,
@@ -278,8 +278,8 @@ function openPlayer(id) {
               <p class="foot muted small">Per game, {{ preview.season }}, {{ phases }}. Rank among {{ preview.team_count }} teams, 1st = best (pace: fastest).</p>
             </VersusCard>
 
-            <section v-if="!nba" class="card injuries">
-              <h2>Injury report <span class="muted small">per Basketnews</span></h2>
+            <section class="card injuries">
+              <h2>Injury report <span class="muted small">per {{ reportName(preview.competition) }}</span></h2>
               <div class="injury-grid">
                 <div v-for="t in injuries" :key="t.side" class="injury-col">
                   <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
@@ -316,6 +316,7 @@ function openPlayer(id) {
                 </div>
               </div>
               <p v-if="hasReport" class="muted small">Each button opens that team's part of Basketnews's report in a small window.</p>
+              <p v-else-if="nba" class="muted small">{{ anyStored ? "The official status counts until that game starts; after it, ESPN's." : 'No report has been read yet.' }}</p>
               <p v-else class="muted small">Basketnews has no injury report for the {{ leagueName(preview.competition) }} that we know of.
                 <a :href="reportLink" target="_blank" rel="noopener" class="source-link">Open Basketnews ↗</a></p>
             </section>

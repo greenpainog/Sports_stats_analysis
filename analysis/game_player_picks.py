@@ -28,6 +28,7 @@ from pathlib import Path
 
 from analysis.game_preview import _find_game, league_loaded
 from analysis.injuries import team_injuries
+from analysis.injury_report import report_name
 from analysis.player_projections import (DEFAULT_SETTINGS, MARKET_NAMES, MARKETS, PICK_FROM,
                                          PICK_MARKETS, PICK_MIN_MOVE, REGULAR_MINUTES, SAME_POSITION,
                                          cached_player_lines, game_player_projections, market_value,
@@ -268,7 +269,7 @@ def _reasons(row, market_line, history, possessions, opponent_name, missing=(), 
                        f"(not in the model: on earlier seasons a player's own games against a team added nothing "
                        f"to its record against everyone; weigh it yourself).")
     if row.injury:
-        reasons.append(f"On the latest injury report as {row.injury} (per Basketnews): a line is void if he "
+        reasons.append(f"On the latest injury report as {row.injury} (per {report_name(competition)}): a line is void if he "
                        f"doesn't play.")
     return reasons
 
@@ -327,7 +328,7 @@ def _method(possessions, competition=None):
         f"away from that average, and the model gives {PICK_FROM:.0%} or more. Players with {PICK_MIN_GAMES}+ "
         f"games this season and 15+ projected minutes, at most {PICKS_PER_PLAYER} per player; lines of 0.5 are "
         "left out (too obvious to price).",
-        _absences_method(settings, nba),
+        _absences_method(settings, competition),
         "The opponent's defence: what players got against this opponent this season next to what they usually "
         "get (so a team that faced good shooters isn't blamed for their usual threes), for guards, forwards and "
         f"centers. Recent games count more, {'' if nba else 'its games in its other league count half, '}and a few games say "
@@ -336,8 +337,8 @@ def _method(possessions, competition=None):
         "listed in the reasons but left out of the numbers.",
         _blowout_method(settings, nba),
         "A projection assumes he plays; bookmakers void a line when he doesn't. "
-        + ("No NBA injury report is loaded yet: check who plays, and mark who doesn't." if nba else
-           "Before tip-off, players the latest injury report (per Basketnews) lists as out or doubtful get no pick."),
+        f"Before tip-off, players the latest injury report (per {report_name(competition)}) lists as out or doubtful "
+        "get no pick.",
     ]
 
 
@@ -355,10 +356,11 @@ def _blowout_method(settings=DEFAULT_SETTINGS, nba=False):
             "its projections worse (garbage time often goes to players without a projection)."))
 
 
-def _absences_method(settings=DEFAULT_SETTINGS, nba=False):
+def _absences_method(settings=DEFAULT_SETTINGS, competition=None):
+    nba = competition == NBA
     share = settings.absence_minutes
-    who = ("the players you mark out" if nba else "before tip-off, the players the latest injury report (per "
-           "Basketnews) lists as out, or the ones you mark out")
+    who = (f"before tip-off, the players the latest injury report (per {report_name(competition)}) lists as out, or "
+           "the ones you mark out")
     text = (f"Who's missing: {who}. A missing regular ({REGULAR_MINUTES}+ projected minutes) leaves ")
     if share <= 0:
         return text + "nothing to hand out: on earlier seasons, handing out his minutes made the projections worse."

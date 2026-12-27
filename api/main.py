@@ -101,6 +101,8 @@ from api.models import (
     GamePreviewResponse,
     GameProjectionResponse,
     GamePlayerPicksResponse,
+    PlayerOddsLine,
+    PlayerOddsResponse,
     MissingPlayerResponse,
     AllowedResponse,
     OpponentAllowsResponse,
@@ -150,13 +152,13 @@ from api.models import (
 )
 from analysis.absences import without_player
 from analysis.boxscore import box_score
-from analysis.game_preview import game_preview
+from analysis.game_preview import _find_game, game_preview
 from analysis.game_player_picks import game_player_picks
 from analysis.game_projection import absence_shifts, game_projection
 from analysis.player_projections import player_model_before
 from analysis.projections import cached_models_before
-from analysis.injuries import SOURCE_NAMES, clear_team
-from analysis.injury_report import team_report
+from analysis.injuries import clear_team
+from analysis.injury_report import source_name, team_report
 from analysis.images import pictures
 from analysis.performances import MAX_LIMIT, round_leaders, season_leaders
 from analysis.players import player_page
@@ -164,6 +166,7 @@ from analysis.market_history import market_record
 from analysis.market_lines import SOURCE
 from analysis.odds import BOOKMAKER_NAMES, OddsError, store_page
 from analysis.player_game import player_game
+from analysis.player_odds import player_odds
 from analysis.teams import team_page
 from analysis.schedule import games_between, season_games, season_names
 from analysis.standings import standings as league_standings
@@ -172,8 +175,9 @@ from api import accounts
 from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 import database.db as db
-from database.db import get_connection
+from database.db import NBA, get_connection
 from database.remote import download_backtests, download_database
+from ingestion import nba_injuries, propline
 from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 
 # The public site (Azure, where SPORTS_API_KEY is set): anyone may read, so every GET is open
@@ -290,6 +294,9 @@ def _warm_projections():
     try:
         cached_models_before("9999")  # after every played game: what any upcoming game uses
         player_model_before("9999")  # ... and the player picks
+        if db.has_nba():
+            cached_models_before("9999", NBA)
+            player_model_before("9999", competition=NBA)
     except Exception:  # noqa: BLE001 - only a head start; the page computes it itself if this fails
         pass
 
@@ -848,6 +855,7 @@ def projection(competition: LeaguePage, source_game_id: str,
     A missing top scorer takes points off his team and adds some to the opponent (`missing`, `absence_points`).
     """
     absent = None if out is None else [int(part) for part in out.split(",") if part]
+    _fresh_injuries(competition, source_game_id)
     try:
         found = game_projection(competition, source_game_id, handicap=handicap, total=total, out=absent)
     except QueryError as exc:
@@ -929,6 +937,7 @@ def player_picks(competition: LeaguePage, source_game_id: str,
     opponent allows his position (`opponent_allows`); each market keeps its number without it.
     """
     absent = None if out is None else [int(part) for part in out.split(",") if part]
+    _fresh_injuries(competition, source_game_id)
     try:
         found = game_player_picks(competition, source_game_id, absent)
     except QueryError as exc:
@@ -969,6 +978,22 @@ def player_picks(competition: LeaguePage, source_game_id: str,
         method=found.method, track_record=found.track_record, out_from=found.out_from)
 
 
+@app.get("/previews/{competition}/{source_game_id}/player-odds", response_model=PlayerOddsResponse)
+def game_player_odds(competition: LeaguePage, source_game_id: str):
+    """Bookmakers' lines on the game's players, fetched when asked for (Euroleague and NBA, on the user's PC only).
+
+    One request brings the whole league's coming games, and a league is asked at most once in 15 minutes: until
+    then, and once the game has started, these are the saved lines. On the public site (SPORTS_API_KEY set)
+    nothing is fetched or shown: the lines are for the user alone.
+    """
+    if os.environ.get(API_KEY_SETTING) or competition not in propline.SPORTS:
+        return PlayerOddsResponse(available=False)
+    status = propline.refresh(competition) if _to_come(competition, source_game_id) else "closed"
+    found = player_odds(competition, source_game_id)
+    return PlayerOddsResponse(available=status != "no key" or bool(found.lines), status=status,
+                              fetched_at=found.fetched_at, lines=[PlayerOddsLine(**line) for line in found.lines])
+
+
 @app.post("/odds/page", response_model=OddsPageResponse,
           responses={400: {"model": ErrorResponse, "description": "Not a bookmaker's page, or no game of ours fits"},
                      403: {"model": ErrorResponse, "description": "On Azure: odds are kept on the user's PC only"}})
@@ -1006,6 +1031,7 @@ def preview(competition: LeaguePage, source_game_id: str):
     league ranks (all games, home games, away games), season leaders, and its roster with this season's averages and each player's games against the other
     team. Plus the table and every loaded meeting between them.
     """
+    _fresh_injuries(competition, source_game_id)
     found = game_preview(competition, source_game_id)
     if found is None:
         raise HTTPException(status_code=404, detail=f"No {competition} game with id {source_game_id}.")
@@ -1065,6 +1091,26 @@ def preview(competition: LeaguePage, source_game_id: str):
                       for m in found.head_to_head])
 
 
+def _to_come(competition, source_game_id):
+    """Whether the game is one of ours and hasn't started: only then is anything asked of another service."""
+    if competition == NBA and not db.has_nba():
+        return False
+    conn = get_connection(competition)
+    try:
+        game = _find_game(conn, LEAGUE_PAGES[competition], source_game_id)
+    finally:
+        conn.close()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return bool(game and not game["game_id"] and (game["start_time"] or "") > now)
+
+
+def _fresh_injuries(competition, source_game_id):
+    """The NBA's injury report, asked for when a coming game is opened and the stored one is old. The other
+    leagues' comes from a file (ingestion/injury_report.py)."""
+    if competition == NBA and _to_come(competition, source_game_id):
+        nba_injuries.refresh()
+
+
 def _injury(found, images=None, line=None):
     """One stored injury; line: his analysis.injury_report.ReportLine, for the report's own details."""
     image = images.player(found.player_id) if images else None
@@ -1074,7 +1120,7 @@ def _injury(found, images=None, line=None):
                        comment=line.comment, new=line.new)
     return Injury(player=Named(id=found.player_id, name=found.name, image=image), team_id=found.team_id,
                   status=found.status, note=found.note, reported_at=found.reported_at,
-                  source=SOURCE_NAMES.get(found.source, found.source), source_url=found.source_url, **details)
+                  source=source_name(found.source), source_url=found.source_url, **details)
 
 
 @app.delete("/injuries/teams/{team_id}", response_model=ClearInjuriesResponse)

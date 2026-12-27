@@ -7,6 +7,10 @@ export const REPORT_URLS = {
   euroleague: 'https://basketnews.com/news-212393-euroleague-injury-report-updated.html',
 }
 export const BASKETNEWS = 'https://basketnews.com/'
+/** Who writes a league's report, as shown after "per". The NBA's comes through PropLine (ingestion/nba_injuries.py). */
+export function reportName(competition) {
+  return competition === 'nba' ? "the NBA's injury report and ESPN" : 'Basketnews'
+}
 /** A league's report, else Basketnews's front page. */
 export function reportUrl(competition) {
   return REPORT_URLS[competition] ?? BASKETNEWS

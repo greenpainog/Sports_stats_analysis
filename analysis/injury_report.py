@@ -8,7 +8,18 @@ report names who have no game here yet.
 """
 from dataclasses import dataclass
 
-from analysis.injuries import STATUSES
+from analysis.injuries import SOURCE_NAMES, STATUSES
+from database.db import NBA
+
+
+def source_name(source):
+    """Who wrote a stored report, as shown after "per"."""
+    return {**SOURCE_NAMES, "nba_report": "the NBA's injury report and ESPN"}.get(source, source)
+
+
+def report_name(competition):
+    """The report a league's missing players come from, as shown after "per"."""
+    return source_name("nba_report" if competition == NBA else "basketnews")
 
 
 @dataclass

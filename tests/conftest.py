@@ -3,6 +3,8 @@ import pytest
 
 import api.main
 import database.db as db
+import ingestion.nba_injuries
+import ingestion.propline
 from api.accounts import SqliteAccounts
 
 
@@ -12,6 +14,14 @@ def accounts_in_memory():
     api.main._account_store = SqliteAccounts(":memory:")
     yield
     api.main._account_store = None
+
+
+@pytest.fixture(autouse=True)
+def no_requests(monkeypatch, tmp_path_factory):
+    """Opening a page may ask PropLine for injuries and lines: never in a test, whatever this PC's .env holds."""
+    monkeypatch.setattr(ingestion.nba_injuries, "api_key", lambda **_: None)
+    monkeypatch.setattr(ingestion.propline, "api_key", lambda **_: None)
+    monkeypatch.setattr(ingestion.propline, "RAW_DIR", tmp_path_factory.getbasetemp() / "no-propline")
 
 
 @pytest.fixture(autouse=True)
