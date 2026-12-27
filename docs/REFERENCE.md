@@ -463,6 +463,8 @@ lines (a surname of several players, not stored) and `unmatched` lines. Each inj
 /previews has `source` ("Basketnews", shown as "per Basketnews") and `source_url`.
 `DELETE /injuries/teams/{team_id}` forgets one team's list. On Azure the database is a downloaded
 copy, so sent reports last only until the app restarts.
+A reader's own changes are never stored here: `/projection` and `/players` take `add=` (ids to count as out) and
+`remove=` (ids to take off the report), which the page keeps in the browser (`frontend/src/lib/myinjuries.js`).
 
 ## Layout
 

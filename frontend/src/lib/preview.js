@@ -200,7 +200,7 @@ export function injuryRows(team) {
     const usage = a?.games
       ? `${formatAverage(a.per_game.minutes)} min · ${formatAverage(a.per_game.points)} pts · ${a.games} games`
       : 'No games for them this season'
-    return { player: i.player, ...reportDetails(i), usage }
+    return { player: i.player, ...reportDetails(i), usage, ...(i.mine ? { mine: true } : {}) }
   })
 }
 

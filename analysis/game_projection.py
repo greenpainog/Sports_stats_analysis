@@ -17,7 +17,7 @@ from pathlib import Path
 
 from analysis.edges import PERIOD_STATS, SCORING, team_edges
 from analysis.game_factors import game_factors
-from analysis.game_player_picks import who_is_missing
+from analysis.game_player_picks import MY_CHANGE, who_is_missing
 from analysis.game_preview import _find_game, _meetings, league_loaded
 from analysis.injury_report import report_name
 from analysis.market_lines import market_lines_for
@@ -373,13 +373,15 @@ def _reasons(line, projection, edges, names, missing=None):
     return reasons
 
 
-def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap=None, total=None, out=None):
+def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap=None, total=None, out=None,
+                    added=(), removed=()):
     """The GameProjection, or None when the league has no game with that id.
 
     handicap: a bookmaker's line for the home team (+6.5 = the home team gets 6.5 points);
     total: a bookmaker's total. Each comes back as a LineCheck with both sides' chances.
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
     injury report lists as out (nobody for a game already played).
+    added, removed: the reader's own changes to that report, as player ids.
     Raises QueryError when the model has no earlier games to go on.
     """
     if competition not in LEAGUE_PAGES:
@@ -393,7 +395,9 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
             return None
         rows = conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)", (game["home_id"], game["away_id"]))
         team_names = dict(rows.fetchall())
-        injuries, absent, out_from = who_is_missing(conn, game, out)
+        injuries, absent, out_from = who_is_missing(conn, game, out, added, removed)
+        if game["game_id"]:
+            added = removed = ()
     finally:
         conn.close()
     home_id, away_id, season = game["home_id"], game["away_id"], game["season"]
@@ -446,7 +450,8 @@ def game_projection(competition, source_game_id, confidence=CONFIDENCE, handicap
                           [(offer, price_lines(projection, names, offer.prices, confidence))
                            for offer in offers_for(competition, source_game_id)],
                           {side: f.sentences for side, f in game_factors(
-                              LEAGUE_PAGES[competition], season, home_id, away_id, game["start_time"]).items()},
+                              LEAGUE_PAGES[competition], season, home_id, away_id, game["start_time"],
+                              {i for i in added if i in injuries and injuries[i].source == MY_CHANGE}, removed, injuries).items()},
                           missing, out_from, _market(lines, projection, names, confidence))
 
 

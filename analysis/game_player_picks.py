@@ -24,10 +24,11 @@ Blowout risk: when the team model expects a lopsided game, a share of each start
 """
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from analysis.game_preview import _find_game, league_loaded
-from analysis.injuries import team_injuries
+from analysis.injuries import Injury, team_injuries
 from analysis.injury_report import report_name
 from analysis.player_projections import (DEFAULT_SETTINGS, MARKET_NAMES, MARKETS, PICK_FROM,
                                          PICK_MARKETS, PICK_MIN_MOVE, REGULAR_MINUTES, SAME_POSITION,
@@ -48,6 +49,7 @@ PICKS_SHOWN = 12
 LAST_GAMES = 5
 SMALL_SAMPLE_GAMES = 3
 OUT = "out"  # the report's status that counts as missing
+MY_CHANGE = "you"  # the source of an injury the reader added
 MOVED = 0.05  # a change smaller than this (minutes, or a market's mean) isn't shown
 
 
@@ -431,21 +433,40 @@ def _allows(team):
     return {"games": games, "items": items}
 
 
-def who_is_missing(conn, game, out=None):
+def with_my_changes(conn, game, injuries, added, removed):
+    """The report's {player_id: Injury} with a reader's own changes: `removed` players come off it, `added` ones are
+    out, on whichever of the game's two teams they played for last (someone with no game for either is ignored)."""
+    changed = {player_id: i for player_id, i in injuries.items() if player_id not in set(removed) - set(added)}
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for player_id in added:
+        row = conn.execute(
+            """SELECT p.name, a.team_id FROM game_appearances a JOIN games g ON g.id = a.game_id
+               JOIN players p ON p.id = a.player_id WHERE a.player_id = ? AND a.team_id IN (?, ?)
+               ORDER BY g.start_time DESC LIMIT 1""", (player_id, game["home_id"], game["away_id"])).fetchone()
+        if row:
+            changed[player_id] = Injury(player_id, row[0], row[1], OUT, "", now, MY_CHANGE)
+    return changed
+
+
+def who_is_missing(conn, game, out=None, added=(), removed=()):
     """(injuries, absent, out_from) for a game (game_preview._find_game's row): the latest injury report's players
     of both teams, {player_id: Injury} (none for a game already played: the report is about now); the ids of the
-    players missing the game; and who said so, 'report' (its "out") or 'page' (`out`, "what if he's out")."""
+    players missing the game; and who said so, 'report' (its "out") or 'page' (`out`, "what if he's out").
+    added, removed: the reader's own changes to the report (with_my_changes)."""
     injuries = {} if game["game_id"] else {
         i.player_id: i for tid in (game["home_id"], game["away_id"]) for i in team_injuries(conn, tid)}
+    if (added or removed) and not game["game_id"]:
+        injuries = with_my_changes(conn, game, injuries, added, removed)
     if out is None:
         return injuries, {player_id for player_id, i in injuries.items() if i.status == OUT}, "report"
     return injuries, set(out), "page"
 
 
-def game_player_picks(competition, source_game_id, out=None):
+def game_player_picks(competition, source_game_id, out=None, added=(), removed=()):
     """The GamePlayerPicks, or None when the league has no game with that id.
     out: the ids of the players missing the game (the page's "what if he's out"); None: those the latest
     injury report lists as out (nobody for a game already played).
+    added, removed: the reader's own changes to that report, as player ids.
     Raises QueryError when nothing earlier is known to project from."""
     if competition not in LEAGUE_PAGES:
         raise QueryError(f"competition must be one of {', '.join(LEAGUE_PAGES)}.")
@@ -458,7 +479,7 @@ def game_player_picks(competition, source_game_id, out=None):
             return None
         names = dict(conn.execute("SELECT id, name FROM teams WHERE id IN (?, ?)",
                                   (game["home_id"], game["away_id"])).fetchall())
-        injuries, absent, out_from = who_is_missing(conn, game, out)
+        injuries, absent, out_from = who_is_missing(conn, game, out, added, removed)
     finally:
         conn.close()
     home_id, away_id, season, start = game["home_id"], game["away_id"], game["season"], game["start_time"]

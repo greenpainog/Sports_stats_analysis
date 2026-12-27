@@ -6,7 +6,8 @@
      (loaded from the injury script's saved file, ingestion/injury_report.py) with the report's status,
      position, round, comment and a "New" badge for a line's first 24 hours; players with no game here yet
      are listed by name. A button per team opens that team's table of the report in a small window
-     (lib/injuries.js).
+     (lib/injuries.js); the + next to it marks a player out and the × on a line takes him off, for this
+     reader only (lib/myinjuries.js), and the projections count it.
      Lineups tab: both teams, one after the other: leaders and roster, with a Season / Career vs <opponent>
      switch for both, and each team's "Who steps up" without a player (components/StepUpCard.vue;
      ?without=<player id>&side=<home|away> picks him).
@@ -27,6 +28,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import AddInjury from '../components/AddInjury.vue'
 import AppIcon from '../components/AppIcon.vue'
 import PlayerPhoto from '../components/PlayerPhoto.vue'
 import PlayerPicks from '../components/PlayerPicks.vue'
@@ -42,6 +44,7 @@ import {
   INJURY_STATUS, gameInfo, headToHead, headerSide, injuryByPlayer, injuryRows, lastGameRows, leaderRows,
   previewRoster, reportOnlyRows, reportSource, seasonHistory, teamStatRows,
 } from '../lib/preview.js'
+import { change, changeParams, changesOf, undo, withChanges } from '../lib/myinjuries.js'
 import { ROSTER_COLUMNS, roundText } from '../lib/team.js'
 import { keepInView } from '../lib/anchor.js'
 import { timeLabel } from '../lib/dates.js'
@@ -137,13 +140,28 @@ const kickoff = computed(() => {
 const day = computed(() => (preview.value ? new Date(preview.value.start_time).toLocaleDateString('en-GB', {
   weekday: 'short', day: 'numeric', month: 'short' }) : ''))
 
+// The reader's own changes to the injury report, before the game only (a played one's lineups are known).
+const mineOf = (side) => (preview.value && preview.value.status !== 'final'
+  ? changesOf(preview.value.competition, preview.value[side].team.id) : [])
+const teams = computed(() => (preview.value ? { home: withChanges(preview.value.home, mineOf('home')),
+  away: withChanges(preview.value.away, mineOf('away')) } : {}))
+const mine = computed(() => changeParams([...mineOf('home'), ...mineOf('away')]))
+const canChange = computed(() => preview.value?.status !== 'final')
+const markOut = (t, player) => change(preview.value.competition, t.team.id, player, true)
+/** The × on a line: the reader's own addition goes, or the report's player comes off. */
+function takeOff(t, row) {
+  if (row.mine) undo(preview.value.competition, t.team.id, row.player.id)
+  else change(preview.value.competition, t.team.id, row.player, false)
+}
+const putBack = (t, player) => undo(preview.value.competition, t.team.id, player.id)
+
 // The Lineups tab: both teams in the order shown, each with the other (for "Career vs").
 const LEADER_LABELS = { points: 'PPG', total_rebounds: 'RPG', assists: 'APG', pir: 'PIR', efficiency: 'EFF' }
 const rosterColumns = computed(() => leagueColumns(ROSTER_COLUMNS, props.league))
 const nba = computed(() => props.league === 'nba')
 const phases = computed(() => (nba.value ? 'regular season' : 'all phases'))
 const lineups = computed(() => (preview.value && tab.value === 'lineups' ? order.value.map((side) => {
-  const team = preview.value[side]
+  const team = teams.value[side]
   return {
     side, team, opponent: preview.value[side === 'home' ? 'away' : 'home'],
     roster: previewRoster(team, mode.value), marks: injuryByPlayer(team),
@@ -153,14 +171,15 @@ const lineups = computed(() => (preview.value && tab.value === 'lineups' ? order
 
 // The injury report: each team's players on the latest Basketnews report (per Basketnews).
 const injuries = computed(() => (preview.value ? order.value.map((side) => ({ side, team: preview.value[side].team,
-  rows: injuryRows(preview.value[side]), others: reportOnlyRows(preview.value[side]),
+  full: teams.value[side], rows: injuryRows(teams.value[side]), takenOff: teams.value[side].taken_off ?? [], others: reportOnlyRows(preview.value[side]),
   source: reportSource(preview.value[side]),
   reportUrl: teamReportUrl(preview.value.competition, preview.value[side].team.name)
     ?? reportSource(preview.value[side])?.url })) : []))
 const reportLink = computed(() => (preview.value ? reportUrl(preview.value.competition) : ''))
 const hasReport = computed(() => Boolean(preview.value && REPORT_URLS[preview.value.competition]))
 const onTeamPages = computed(() => Boolean(preview.value && TEAM_PAGE_LEAGUES.includes(preview.value.competition)))
-const anyStored = computed(() => injuries.value.some((t) => t.rows.length || t.others.length))
+const anyStored = computed(() => Boolean(preview.value) && order.value.some((side) => preview.value[side].injuries?.length
+  || preview.value[side].report_only?.length))
 
 /**
  * One team's part of the Basketnews report, in a small window (the same one for both buttons).
@@ -285,10 +304,13 @@ function openPlayer(id) {
               <div class="injury-grid">
                 <div v-for="t in injuries" :key="t.side" class="injury-col">
                   <p class="last-team"><TeamBadge :team="t.team" :size="20" /> <span>{{ t.team.name }}</span></p>
+                  <div class="report-buttons">
                   <a v-if="t.reportUrl" :href="t.reportUrl" target="basketnews-injuries" rel="noopener" class="show-report"
                      @click="openReport($event, t.reportUrl)">Injury report <span aria-hidden="true">↗</span></a>
-                  <template v-if="anyStored">
-                    <p v-if="!t.rows.length && !t.others.length" class="muted small">Not on the report.</p>
+                  <AddInjury v-if="canChange" :team="t.full" @add="markOut(t, $event)" />
+                  </div>
+                  <template v-if="anyStored || t.rows.length">
+                    <p v-if="!t.rows.length && !t.others.length" class="muted small">{{ t.takenOff.length ? 'Nobody left on it.' : 'Not on the report.' }}</p>
                     <ul v-else class="injury-list">
                       <li v-for="r in t.rows" :key="r.player.id">
                         <span class="injury-line">
@@ -296,6 +318,9 @@ function openPlayer(id) {
                           <span v-if="r.isNew" class="new-badge" title="New on the report in the last 24 hours">New</span>
                           <RouterLink :to="{ name: 'player', params: { id: r.player.id } }" class="plink">{{ r.player.name }}</RouterLink>
                           <span v-if="r.position" class="muted small">{{ r.position }}</span>
+                          <span v-if="r.mine" class="muted small">added by you</span>
+                          <button v-if="canChange" type="button" class="take-off" :aria-label="`Take ${r.player.name} off the report`"
+                                  :title="r.mine ? 'Undo' : 'Take him off: he counts as playing'" @click="takeOff(t, r)"><AppIcon name="close" :size="14" /></button>
                         </span>
                         <span class="muted small">{{ r.usage }}<template v-if="r.round"> · {{ r.round }}</template></span>
                         <span v-if="r.note && r.note !== r.label" class="muted small report-line">{{ r.note }}</span>
@@ -311,6 +336,10 @@ function openPlayer(id) {
                         <span v-if="r.note" class="muted small report-line">{{ r.note }}</span>
                       </li>
                     </ul>
+                    <p v-if="t.takenOff.length" class="muted small updated">Taken off by you:
+                      <template v-for="(x, i) in t.takenOff" :key="x.id">{{ i ? ', ' : '' }}{{ x.name }}
+                        <button type="button" class="link-button" :aria-label="`Put ${x.name} back`" @click="putBack(t, x)">put back</button></template>
+                    </p>
                     <p v-if="t.source" class="muted small updated">
                       <a :href="t.source.url" target="_blank" rel="noopener" class="source-link">{{ t.source.text }}</a>
                     </p>
@@ -454,8 +483,8 @@ function openPlayer(id) {
           <button type="button" :class="{ active: projectionView === 'teams' }" @click="setProjectionView('teams')">Team projections</button>
           <button type="button" :class="{ active: projectionView === 'players' }" @click="setProjectionView('players')">Player picks</button>
         </div>
-        <ProjectionsTab v-if="projectionView === 'teams'" :league="league" :id="id" :order="order" />
-        <PlayerPicks v-else :league="league" :id="id" :order="order" />
+        <ProjectionsTab v-if="projectionView === 'teams'" :league="league" :id="id" :order="order" :mine="mine" />
+        <PlayerPicks v-else :league="league" :id="id" :order="order" :mine="mine" />
       </template>
 
       <!-- Lineups: both teams, one after the other -->
@@ -628,10 +657,14 @@ ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
 .injuries { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .injuries > p { margin: 0; }
 .show-report {
-  align-self: flex-start; margin-bottom: 8px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; border-radius: 999px;
+  font-size: 13px; display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; border-radius: 999px; white-space: nowrap;
   background: var(--accent); color: var(--surface); font-weight: 600; text-decoration: none;
 }
 .show-report:hover, .show-report:focus-visible { filter: brightness(1.08); }
+.report-buttons { position: relative; display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.injury-list li { position: relative; padding-right: 26px; }
+.take-off { position: absolute; top: 4px; right: 0; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.take-off:hover, .take-off:focus-visible { background: var(--surface-2); color: var(--loss); }
 .source-link { color: inherit; }
 .source-link:hover { color: var(--accent); }
 .injury-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }

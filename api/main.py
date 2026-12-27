@@ -833,6 +833,19 @@ def team_without(
         season=found.season, competition=found.competition, seasons=found.seasons, leagues=found.leagues,
         absent=line(found.absent), missed=view(found.missed), on_floor=view(found.on_floor))
 
+# A reader's own changes to the injury report (kept in their browser, frontend/src/lib/myinjuries.js): sent with
+# each request and never stored, so nobody changes the report for anyone else.
+ADDED = Query(None, max_length=500, pattern=r"^[0-9,]*$", examples=["44"], description=(
+    "Your own additions to the injury report: the ids of players to count as out, comma-separated."))
+REMOVED = Query(None, max_length=500, pattern=r"^[0-9,]*$", description=(
+    "Players to take off the injury report: they count as playing. Comma-separated ids."))
+
+
+def _ids(text):
+    """[82, 1043] from "82,1043"."""
+    return [int(part) for part in (text or "").split(",") if part]
+
+
 @app.get(
     "/previews/{competition}/{source_game_id}/projection",
     response_model=GameProjectionResponse,
@@ -845,7 +858,8 @@ def projection(competition: LeaguePage, source_game_id: str,
                total: Optional[float] = Query(None, ge=50, le=300, description="A bookmaker's total points line."),
                out: Optional[str] = Query(None, max_length=500, pattern=r"^[0-9,]*$", examples=["82,1043"], description=(
                    "\"What if he's out\": the ids of the players missing the game, comma-separated (empty: nobody). "
-                   "Default: those the latest injury report lists as out."))):
+                   "Default: those the latest injury report lists as out.")),
+               add: Optional[str] = ADDED, remove: Optional[str] = REMOVED):
     """One game's projection, as suggestions: each team's points, the total, the margin and lines.
 
     Made from the games before tip-off only. Every suggested line is the boldest one the model
@@ -854,10 +868,11 @@ def projection(competition: LeaguePage, source_game_id: str,
     With `handicap` and/or `total` (a bookmaker's lines), `line_checks` gives each side's chance.
     A missing top scorer takes points off his team and adds some to the opponent (`missing`, `absence_points`).
     """
-    absent = None if out is None else [int(part) for part in out.split(",") if part]
+    absent = None if out is None else _ids(out)
     _fresh_injuries(competition, source_game_id)
     try:
-        found = game_projection(competition, source_game_id, handicap=handicap, total=total, out=absent)
+        found = game_projection(competition, source_game_id, handicap=handicap, total=total, out=absent,
+                                added=_ids(add), removed=_ids(remove))
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:
@@ -928,7 +943,8 @@ def _market_response(market, competition):
 def player_picks(competition: LeaguePage, source_game_id: str,
                  out: Optional[str] = Query(None, max_length=500, pattern=r"^[0-9,]*$", examples=["82,1043"], description=(
                      "\"What if he's out\": the ids of the players missing the game, comma-separated (empty: nobody). "
-                     "Default: those the latest injury report lists as out."))):
+                     "Default: those the latest injury report lists as out.")),
+                 add: Optional[str] = ADDED, remove: Optional[str] = REMOVED):
     """Both rosters' projected lines for one game, and where the stats lean against each player's season average.
 
     Made from the games before tip-off only. Each market comes with its mean and spread, so the page can give
@@ -936,10 +952,10 @@ def player_picks(competition: LeaguePage, source_game_id: str,
     who play; each row keeps what he'd get if everyone played. Each player's output is scaled by what the
     opponent allows his position (`opponent_allows`); each market keeps its number without it.
     """
-    absent = None if out is None else [int(part) for part in out.split(",") if part]
+    absent = None if out is None else _ids(out)
     _fresh_injuries(competition, source_game_id)
     try:
-        found = game_player_picks(competition, source_game_id, absent)
+        found = game_player_picks(competition, source_game_id, absent, _ids(add), _ids(remove))
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:

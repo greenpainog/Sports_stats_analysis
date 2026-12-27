@@ -15,6 +15,7 @@ import PlayerPhoto from './PlayerPhoto.vue'
 import TeamBadge from './TeamBadge.vue'
 import { getPlayerOdds, getPlayerPicks } from '../lib/api.js'
 import { reportName } from '../lib/injuries.js'
+import { changesText } from '../lib/myinjuries.js'
 import { INJURY_STATUS } from '../lib/preview.js'
 import { percent } from '../lib/projection.js'
 import {
@@ -27,6 +28,7 @@ const props = defineProps({
   league: { type: String, required: true },
   id: { type: String, required: true },
   order: { type: Array, required: true }, // ['home', 'away'] in the order shown
+  mine: { type: Object, default: () => ({}) }, // the reader's changes to the injury report: { add, remove }
 })
 
 const route = useRoute()
@@ -44,7 +46,7 @@ const error = ref(null)
 const data = ref(null)
 let controller = null
 let shownGame = null
-watch([() => props.league, () => props.id, out], async ([league, id, outIds]) => {
+watch([() => props.league, () => props.id, out, () => props.mine.add, () => props.mine.remove], async ([league, id, outIds]) => {
   controller?.abort()
   controller = new AbortController()
   const { signal } = controller
@@ -57,7 +59,7 @@ watch([() => props.league, () => props.id, out], async ([league, id, outIds]) =>
   }
   error.value = null
   try {
-    const result = await getPlayerPicks(league, id, signal, outIds)
+    const result = await getPlayerPicks(league, id, signal, outIds, props.mine)
     if (signal.aborted) return
     error.value = result.error ?? (result.picks === null ? 'No game with this id.' : null)
     data.value = result.picks ?? null
@@ -193,7 +195,7 @@ async function choose(playerId, market = null) {
     <p class="small source">
       <template v-if="data.out_from === 'page'">Your what-if: the players marked out below.
         <button type="button" class="link-button" @click="setOut(undefined)">Back to the injury report</button></template>
-      <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out. Mark another player out,
+      <template v-else>Missing: whoever the latest injury report (per {{ reportName(league) }}) lists as out{{ changesText(mine) }}. Mark another player out,
         or put one back in, to see what changes.</template>
       <span v-if="updating" class="muted"> Updating…</span>
     </p>
