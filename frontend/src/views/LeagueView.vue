@@ -1,17 +1,18 @@
 <!-- One league's page. The green header has the season picker and the tabs:
      Preview: the season's latest games (this season: the next ones too), its standings and its best
      single games. Standings, Match history (every played game) and Schedule (games to come) are the
-     full lists. A finished season has a Playoffs tab too, with its bracket. The season and tab live in the address (/league/euroleague?season=2011-12&tab=history).
+     full lists. Projections: a round's picks, best first (components/RoundProjections.vue). A finished season has a Playoffs tab too, with its bracket. The season and tab live in the address (/league/euroleague?season=2011-12&tab=history).
      The parts load on their own (GET /seasons, /games, /standings, /performances), so a slow or
      failing one doesn't hold up the others. -->
 <script setup>
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ExampleList from '../components/ExampleList.vue'
 import GameRounds from '../components/GameRounds.vue'
 import GamesStrip from '../components/GamesStrip.vue'
 import PlayoffBracket from '../components/PlayoffBracket.vue'
 import PerformanceCard from '../components/PerformanceCard.vue'
+import RoundProjections from '../components/RoundProjections.vue'
 import StandingsTable from '../components/StandingsTable.vue'
 import { getPerformances, getSeasonGames, getSeasons, getStandings } from '../lib/api.js'
 import { bracket } from '../lib/bracket.js'
@@ -27,6 +28,7 @@ const known = computed(() => LEAGUES.some((l) => l.id === props.id))
 const TABS = [
   { id: 'preview', label: 'Preview' }, { id: 'standings', label: 'Standings' },
   { id: 'history', label: 'Match history' }, { id: 'schedule', label: 'Schedule' },
+  { id: 'projections', label: 'Projections' },
   { id: 'playoffs', label: 'Playoffs' },
 ]
 const tab = computed(() => (TABS.some((t) => t.id === route.query.tab) ? route.query.tab : 'preview'))
@@ -78,14 +80,23 @@ const played = computed(() => games.value.filter((g) => g.status === 'final'))
 const coming = computed(() => games.value.filter((g) => g.status !== 'final'))
 const playoffs = computed(() => bracket(games.value))
 // The Playoffs tab is there when the season has a bracket (or the address asks for it).
-const tabs = computed(() => TABS.filter((t) => t.id !== 'playoffs' || playoffs.value || tab.value === 'playoffs'))
+// Projections are about the newest season only.
+const tabs = computed(() => TABS.filter((t) => (t.id === 'playoffs' ? playoffs.value : t.id !== 'projections' || !past.value) || tab.value === t.id))
 const performances = computed(() => state.performances.data)
 const standings = computed(() => state.standings.data)
+
+// On a phone the tabs scroll: bring the open one into view.
+const tabBar = ref(null)
+watch([tab, tabBar], async () => {
+  await nextTick()
+  const open = tabBar.value?.querySelector('.active')
+  if (open) tabBar.value.scrollLeft = open.offsetLeft - tabBar.value.offsetLeft - 14
+}, { immediate: true })
 
 function setQuery(change) {
   router.replace({ query: { ...route.query, ...change } })
 }
-const tabLink = (id) => ({ query: { ...route.query, tab: id === 'preview' ? undefined : id } })
+const tabLink = (id) => ({ query: { ...route.query, tab: id === 'preview' ? undefined : id, round: undefined, stat: undefined } })
 const pickSeason = (event) => {
   const value = event.target.value
   setQuery({ season: value === latest.value ? undefined : value })
@@ -101,7 +112,7 @@ const pickSeason = (event) => {
           <option v-for="s in seasons" :key="s" :value="s">{{ s }}</option>
         </select>
       </div>
-      <nav class="tabs" :aria-label="`${leagueName(id)} pages`">
+      <nav ref="tabBar" class="tabs" :aria-label="`${leagueName(id)} pages`">
         <RouterLink v-for="t in tabs" :key="t.id" :to="tabLink(t.id)" replace class="tab"
                     :class="{ active: tab === t.id }" :aria-current="tab === t.id ? 'page' : undefined"
                     active-class="" exact-active-class="">{{ t.label }}</RouterLink>
@@ -168,6 +179,13 @@ const pickSeason = (event) => {
         <template v-else>No more games are scheduled for now. </template>
         <RouterLink :to="tabLink('history')" replace>See its match history ›</RouterLink>
       </p>
+    </section>
+
+    <section v-if="tab === 'projections'" class="block">
+      <div class="head"><h2>Projections</h2></div>
+      <p v-if="past" class="card note muted">Projections cover this season only.
+        <RouterLink :to="{ query: { ...route.query, season: undefined } }" replace>Go to this season ›</RouterLink></p>
+      <RoundProjections v-else :key="id" :league="id" />
     </section>
 
     <section v-if="tab === 'playoffs'" class="block">

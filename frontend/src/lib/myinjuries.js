@@ -50,6 +50,10 @@ function save() {
 
 export const changesOf = (league, teamId) => store.changes[keyOf(league, teamId)] ?? []
 
+/** Every change to a league's teams (the European leagues share their players): a round's projections take them all. */
+export const allChanges = (league) => Object.entries(store.changes)
+  .filter(([key]) => key.startsWith(league === 'nba' ? 'nba/' : 'europe/')).flatMap(([, list]) => list)
+
 /** Mark a player out (`out` true) or take him off the report (false). */
 export function change(league, teamId, player, out, now = new Date()) {
   const others = changesOf(league, teamId).filter((c) => c.id !== player.id)

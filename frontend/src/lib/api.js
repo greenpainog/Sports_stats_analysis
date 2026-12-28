@@ -210,6 +210,25 @@ export async function getPlayerOdds(competition, sourceGameId, signal) {
 }
 
 /**
+ * One round of a league projected, its team picks best first (GET /rounds/{competition}/projections).
+ * options: { round, stat }, the current round and every stat by default. Returns { data } or { error }.
+ */
+export async function getRoundProjections(competition, { round, stat } = {}, mine = {}, signal) {
+  const params = { ...(round && { round }), ...(stat && { stat }) }
+  addChanges(params, mine)
+  const { status, data } = await get(`/rounds/${encodeURIComponent(competition)}/projections`, params, signal)
+  return status === 200 && data?.round ? { data } : { error: failure(status, data) }
+}
+
+/** The round's player picks at the bookmakers' lines ({ available: false } on the public site). Returns { data } or { error }. */
+export async function getRoundPlayerPicks(competition, { round } = {}, mine = {}, signal) {
+  const params = round ? { round } : {}
+  addChanges(params, mine)
+  const { status, data } = await get(`/rounds/${encodeURIComponent(competition)}/player-picks`, params, signal)
+  return status === 200 && data ? { data } : { error: failure(status, data) }
+}
+
+/**
  * Answer a question: /ask first (it gives tables), then /agent when /ask can't
  * turn the question into one query.
  *

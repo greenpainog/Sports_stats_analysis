@@ -633,6 +633,9 @@ back.
     plain season averages (11.25 and 14.66); the winner was right in 64.6%. The chances hold: lines given 75% or
     more came in 77.3%. Player sides next to the season average came in 65.0%, where the model said 66.5% (the page picks only at real lines).
     With everyone healthy the projected minutes of a roster add up to well over 240.
+  - **Round projections** (`/rounds/nba/projections`): one night's games, by the American date (`round_key` in
+    `analysis/round_projections.py`). The team stats have settings of their own (`NBA_SETTINGS` in
+    `analysis/team_stat_model.py`; `python -m eval.backtest_team_stats --nba`).
   - **Play-by-play** (`python -m ingestion.nba_play_by_play`, and the daily update): clutch time, lineups, on-floor
     questions, a player's quarters and "Who steps up", as in Europe. Two files per season: ESPN's plays (over half a
     gigabyte for a season, kept as `.csv.gz`, about 65 MB) and the NBA's rotations, which say when each player came

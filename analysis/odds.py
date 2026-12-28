@@ -62,6 +62,24 @@ ODDS_SCHEMA = """
         line REAL,  -- handicap: added to that side's score; None for 'winner'
         price REAL NOT NULL  -- decimal odds
     );
+    -- The picks made at those lines before tip-off (analysis/round_player_picks.py), to see how they do.
+    CREATE TABLE IF NOT EXISTS player_picks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition TEXT NOT NULL,
+        source_game_id TEXT NOT NULL,
+        player_id INTEGER NOT NULL,
+        player_name TEXT NOT NULL,
+        market TEXT NOT NULL,
+        side TEXT NOT NULL,  -- 'over' or 'under'
+        line REAL NOT NULL,
+        bookmaker TEXT NOT NULL,
+        price REAL NOT NULL,
+        probability REAL NOT NULL,  -- the model's chance
+        book_probability REAL NOT NULL,
+        mean REAL NOT NULL,
+        picked_at TEXT NOT NULL,  -- ISO UTC
+        UNIQUE (competition, source_game_id, player_id, market)
+    );
     -- Lines on players (ingestion/propline.py). Every reading is kept: past ones can't be fetched again.
     CREATE TABLE IF NOT EXISTS player_lines (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

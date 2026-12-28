@@ -581,6 +581,28 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
   in 67.2% of the time where the model said 66.1%. That is no record of the picks above, which started
   on 2026-12-27.
 
+## Round projections (the Projections tab)
+
+Every league page has a **Projections** tab, on trial: one round's games projected, with its picks best first. It opens
+on the round coming next; a played round shows what each pick would have been and whether it came in. For the NBA a
+round is one night (the American date).
+
+- **Who wins, who gets more:** the winner, and the team with more rebounds, assists, 3-pointers and so on (11 stats
+  besides points), the surest first, from 60%. Finishing level doesn't count as a win.
+- **Overs and unders:** both teams together or one team, one pick per game and stat. The line is the model's own (the
+  boldest it still gives 75%), **not a bookmaker's**, so the list is ordered by how far the projection is from an
+  average game. Setting them against real odds is the next step.
+- **Player picks:** the round's picks at the bookmakers' real lines, on this PC only. Each is saved before tip-off in
+  `data/odds/odds.db` (`player_picks`) when the tab is opened and by the 17:00 and 21:00 odds job (Euroleague), then
+  scored after the game.
+- **How the team stats are made** (`analysis/team_stat_model.py`): what a team gets and what its opponent allows per 100
+  possessions, recent games counting more, at the expected pace. Missing players move the points, not these stats.
+- **Backtest** (`python -m eval.backtest_team_stats`, `--tune`, `--nba`): the settings were picked on the older seasons. On
+  2026-27 the over/under lines came in 78.4% of the time in the Euroleague (said 78.8%), 77.8% in the EuroCup (78.6%)
+  and 80.3% in the Greek league (78.7%); "who gets more" 67.6%, 73.0% and 73.3% (said 67-68%). The EuroCup's 15 best
+  overs and unders of each round did worse: 71.5%.
+- `GET /rounds/{league}/projections` (`round`, `stat`) and `GET /rounds/{league}/player-picks`.
+
 ## Market lines (The Odds API, public)
 
 `python -m ingestion.odds_api` fetches the Euroleague's game lines (winner, handicap, total) from

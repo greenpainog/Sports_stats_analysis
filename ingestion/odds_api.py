@@ -256,6 +256,11 @@ def _player_lines():
         propline.run()
     except Exception:
         log.exception("Player lines: not fetched")
+    try:
+        from analysis.round_player_picks import save_coming
+        log.info("Player picks: %d saved, to be scored after the games", save_coming("euroleague"))
+    except Exception:
+        log.exception("Player picks: not saved")
 
 
 def _upload():

@@ -87,6 +87,15 @@ from api.models import (
     ResolveResponse,
     ScheduleGame,
     ScheduleTeam,
+    PlayerPicksRecord,
+    RoundGameResponse,
+    RoundInfo,
+    RoundPickResponse,
+    RoundPlayerPickResponse,
+    RoundPlayerPicksResponse,
+    RoundProjectionsResponse,
+    RoundRecord,
+    StatChoice,
     SeasonsResponse,
     StandingGroup,
     StandingRow,
@@ -167,6 +176,9 @@ from analysis.market_lines import SOURCE
 from analysis.odds import BOOKMAKER_NAMES, OddsError, store_page
 from analysis.player_game import player_game
 from analysis.player_odds import player_odds
+from analysis.round_player_picks import round_player_picks
+from analysis.round_projections import STAT_NAMES, current_round, league_rounds, round_projections
+from analysis.round_projections import method as round_method
 from analysis.teams import team_page
 from analysis.schedule import games_between, season_games, season_names
 from analysis.standings import standings as league_standings
@@ -294,6 +306,7 @@ def _warm_projections():
     try:
         cached_models_before("9999")  # after every played game: what any upcoming game uses
         player_model_before("9999")  # ... and the player picks
+        round_projections("euroleague")  # ... and the Projections tab
         if db.has_nba():
             cached_models_before("9999", NBA)
             player_model_before("9999", competition=NBA)
@@ -617,10 +630,13 @@ def games(
         found = games_between(start, end, competition)
     images = pictures(team_ids=[i for g in found for i in (g.home_team_id, g.away_team_id)])
     return GamesResponse(start=start, end=end, season=season, competition=competition, games=[
-        ScheduleGame(**{k: v for k, v in vars(g).items() if not k.startswith(("home_team", "away_team"))},
-                     home=ScheduleTeam(id=g.home_team_id, name=g.home_team, image=images.team(g.home_team_id)),
-                     away=ScheduleTeam(id=g.away_team_id, name=g.away_team, image=images.team(g.away_team_id)))
-        for g in found])
+        _schedule_game(g, images) for g in found])
+
+
+def _schedule_game(g, images):
+    return ScheduleGame(**{k: v for k, v in vars(g).items() if not k.startswith(("home_team", "away_team"))},
+                        home=ScheduleTeam(id=g.home_team_id, name=g.home_team, image=images.team(g.home_team_id)),
+                        away=ScheduleTeam(id=g.away_team_id, name=g.away_team, image=images.team(g.away_team_id)))
 
 
 @app.get("/seasons", response_model=SeasonsResponse)
@@ -1004,6 +1020,87 @@ def player_picks(competition: LeaguePage, source_game_id: str,
         far_off=[FarOffResponse(player=named(f.player_id, f.name), label=f.label, line=f.line, bookmaker=f.bookmaker,
                                 mean=f.mean) for f in found.far_off],
         method=found.method, out_from=found.out_from)
+
+
+def _first_to_come(competition, round_key):
+    """The first game of a round (None: the current one) that hasn't started, or None."""
+    _season, rounds = league_rounds(competition)
+    if not rounds:
+        return None
+    key = round_key or current_round(rounds).key
+    return next((g.source_game_id for r, games in rounds if r.key == key for g in games if g.status == "scheduled"), None)
+
+
+def _no_round(competition):
+    return HTTPException(status_code=404, detail=f"No such round of the {competition} season, or no games.")
+
+
+ROUND = Query(None, alias="round", max_length=40, examples=["regular_season-20"], description=(
+    "The round's key (see `rounds`); default: the one being played or coming next."))
+
+
+@app.get("/rounds/{competition}/projections", response_model=RoundProjectionsResponse,
+         responses={404: {"model": ErrorResponse, "description": "No such round"}})
+def league_round_projections(competition: LeaguePage, round_key: Optional[str] = ROUND,
+                             stat: Optional[str] = Query(None, max_length=30, examples=["rebounds"], description=(
+                                 "Picks on one stat alone (see `stats`).")),
+                             add: Optional[str] = ADDED, remove: Optional[str] = REMOVED):
+    """A round's games projected, and its team picks, best first: who wins, who gets more of each stat, and the
+    overs and unders. The lines are the model's own, not a bookmaker's. A played round shows what came in."""
+    coming = _first_to_come(competition, round_key)
+    if coming:
+        _fresh_injuries(competition, coming)
+    found = round_projections(competition, round_key, _ids(add), _ids(remove), _player_lines, stat)
+    if found is None:
+        raise _no_round(competition)
+    images = pictures(team_ids=[tid for g in found.games for tid in (g.game.home_team_id, g.game.away_team_id)])
+
+    def one(value):
+        return None if value is None else round(value, 1)
+
+    def listed(picks):
+        return [RoundPickResponse(
+            source_game_id=p.source_game_id, stat=p.pick.stat, kind=p.pick.kind, who=p.pick.who, line=p.pick.line,
+            text=p.text, probability=round(p.pick.probability, 3), mean=one(p.pick.mean), usual=one(p.pick.usual),
+            result=p.result, actual=p.actual) for p in picks]
+
+    return RoundProjectionsResponse(
+        competition=competition, season=found.season, rounds=[RoundInfo(**vars(r)) for r in found.rounds],
+        round=RoundInfo(**vars(found.round)), stat=stat or None,
+        stats=[StatChoice(key=key, name=name) for key, name in STAT_NAMES.items()],
+        games=[RoundGameResponse(
+            game=_schedule_game(g.game, images), projected_home=one(g.home), projected_away=one(g.away),
+            home_wins=None if g.home_wins is None else round(g.home_wins, 3),
+            stats={key: (one(h), one(a)) for key, (h, a) in g.stats.items()}, missing=g.missing) for g in found.games],
+        matchups=listed(found.matchups), over_unders=listed(found.over_unders),
+        record={name: RoundRecord(**r) for name, r in found.record.items()}, method=round_method())
+
+
+@app.get("/rounds/{competition}/player-picks", response_model=RoundPlayerPicksResponse,
+         responses={404: {"model": ErrorResponse, "description": "No such round"}})
+def league_round_player_picks(competition: LeaguePage, round_key: Optional[str] = ROUND, add: Optional[str] = ADDED,
+                              remove: Optional[str] = REMOVED):
+    """A round's player picks at the bookmakers' real lines, best first (Euroleague and NBA, on the user's PC only).
+
+    Reads new lines when there are games to come (at most once in 15 minutes per league). The picks made before
+    tip-off are kept, and scored once their games are played."""
+    if os.environ.get(API_KEY_SETTING) or competition not in propline.SPORTS:
+        return RoundPlayerPicksResponse(available=False)
+    coming = _first_to_come(competition, round_key)
+    if coming:
+        propline.refresh(competition)
+        _fresh_injuries(competition, coming)
+    found = round_player_picks(competition, round_key, _ids(add), _ids(remove))
+    if found is None:
+        raise _no_round(competition)
+    images = pictures(player_ids=[p.player_id for p in found.picks])
+    return RoundPlayerPicksResponse(
+        available=True, priced=found.priced, left_out=found.left_out, record=PlayerPicksRecord(**found.record),
+        picks=[RoundPlayerPickResponse(
+            source_game_id=p.source_game_id, player=Named(id=p.player_id, name=p.name, image=images.player(p.player_id)),
+            market=p.market, side=p.side, line=p.line, text=p.text, bookmaker=p.bookmaker, price=p.price,
+            probability=p.probability, book_probability=p.book_probability, mean=p.mean, result=p.result,
+            actual=p.actual) for p in found.picks])
 
 
 @app.get("/previews/{competition}/{source_game_id}/player-odds", response_model=PlayerOddsResponse)
