@@ -477,6 +477,8 @@ class AskResponse(BaseModel):
         )
     )
     message: str
+    headline: Optional[str] = Field(None, description=(
+        "A ready answer in one sentence, for a question about a single game (\"most points in a game\")."))
     spec: Optional[QuerySpec] = Field(None, description="The structured query the question was turned into.")
     result: Optional[QueryResponse] = None
     ranking_kind: Optional[Literal["team_rankings", "matchup", "player_rankings", "player_profile", "lineups"]] = Field(

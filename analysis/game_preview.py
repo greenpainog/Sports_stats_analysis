@@ -122,7 +122,7 @@ class GamePreview:
 
 
 def league_loaded(competition):
-    """False only for the NBA where its file isn't there (the public site)."""
+    """False only for the NBA where its file isn't there."""
     return competition != NBA or has_nba()
 
 

@@ -226,7 +226,7 @@ def loaded_seasons(competition_id="E"):
 
 
 def nba_rules(seasons):
-    """The prompt's lines about the NBA, or "" where it isn't loaded (the public site)."""
+    """The prompt's lines about the NBA, or "" where it isn't loaded."""
     if not seasons:
         return ""
     return f"""
@@ -356,6 +356,11 @@ def _drop_unset_competition(fields):
     return fields
 
 
+SINGLE_GAME_RULE = """
+
+This question asks for ONE GAME ("most points in a game", "highest scoring game", "career high"), and code picks it. About one player or team it is answerable: fill the spec of that stat over the games asked about (stats [points] for "scoring" or no stat), with the usual season rule: the current season unless it says career, all-time or ever, which means every loaded season (season null). "Who had the most points in a game" -> player_rankings."""
+
+
 def parse_question(question, llm: LLM = None, today=None, seasons=None, max_attempts=2):
     """Ask the LLM for a spec and validate it, retrying once with the errors.
 
@@ -367,7 +372,11 @@ def parse_question(question, llm: LLM = None, today=None, seasons=None, max_atte
       error         the LLM call itself failed (network, key, quota, ...)
     """
     llm = llm or OpenAILLM()
+    from api.service import asks_best_game  # here: it imports this module too
+
     instructions = build_instructions(today, seasons)
+    if asks_best_game(question):  # only then: in every prompt it made other questions worse
+        instructions += SINGLE_GAME_RULE
     messages = [{"role": "user", "content": question}]
     result = ParseResult(status="invalid")
 

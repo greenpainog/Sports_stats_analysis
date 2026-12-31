@@ -18,13 +18,15 @@ import json
 import sys
 import time
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 from analysis.stat_query import QueryError
 from api.models import QuerySpec
-from api.service import answer_spec
+from api.service import answer_spec, ranking_in_own_league, with_best_first, with_own_league
 from database.aliases import resolve_player, resolve_team
+from database.db import NBA
 
 EVAL_DIR = Path(__file__).resolve().parent
 QUESTIONS_FILE = EVAL_DIR / "questions.jsonl"
@@ -169,7 +171,14 @@ def score(item, parsed):
     if parsed.status != "ok":
         return False, False, f"{parsed.status}: {parsed.reason}"
     if "ranking" in gold:
+        if gold["ranking"].get("competition") == NBA:  # as /ask does it: code finds the league and the order
+            r = parsed.ranking
+            if r is not None:
+                spec = with_best_first(r.kind, r.spec, item["question"])
+                parsed.ranking = replace(r, spec=ranking_in_own_league(r.kind, spec, r.focus_team))
         return score_ranking(gold, parsed)
+    if gold.get("competition") == NBA and parsed.spec is not None:
+        parsed.spec = with_own_league(parsed.spec)
     if parsed.spec is None:
         return False, False, f"expected a single-subject spec, got ranking {parsed.ranking.kind}"
 

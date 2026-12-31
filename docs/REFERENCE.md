@@ -614,14 +614,17 @@ back.
   `data/raw/nba/`). A season's schedule, team and player box scores and player bios are one file each; this
   season's are downloaded again when they are 20 hours old, a finished season's once. Their DATA-USE.md
   (read 2026-12-26) licenses their own work as CC BY 4.0, with credit, and says the providers' terms (ESPN,
-  the NBA) apply separately to the data, so the NBA stays on this PC until that is decided.
-  - It goes into **a database of its own, `data/nba.db`**, with the same tables: the daily job puts the main
-    database online, and NBA players mustn't appear in European rankings or name searches. The loader refuses
-    the main file. The daily update loads its new games where the file exists (`update_nba`); nothing uploads it.
+  the NBA) apply separately to the data. The user decided on 2026-12-31 to show the NBA publicly, with the credit
+  on its page.
+  - It goes into **a database of its own, `data/nba.db`**, with the same tables:
+    NBA players mustn't appear in European rankings or name searches. The loader refuses
+    the main file. The daily update loads its new games where the file exists (`update_nba`), and its
+    compact copy (about 180 MB, play-by-play included) goes to the public site next to the main one, after a first
+    upload by hand (`python -m ingestion.azure_upload`). The bookmakers' lines and player picks stay on the PC.
   - The league page and the calendar read it: `GET /games`, `/seasons`, `/standings` and `/performances` take
     `competition=nba` (`LEAGUE_PAGES` in `analysis/stat_query.py`; `get_connection("nba")` opens the file, at
     `NBA_DB_PATH` if set). Its games, teams and players are numbered from 1,000,000 (`db.NBA_FIRST_ID`), so an id
-    tells which file it is in. Without the file, as on the public site, `/session` says `nba: false` and the menu
+    tells which file it is in. Without the file, `/session` says `nba: false` and the menu
     keeps "Soon".
   - **Previews and projections** (`/previews/nba/{id}`, `/projection`, `/players`) use the same models as Europe,
     replayed on the NBA's games alone, with settings of its own, picked on 2024-26 and checked on 2026-27 (410

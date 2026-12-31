@@ -6,6 +6,8 @@ database/remote.py). So when the data on this PC has changed, this module:
 1. takes a SQLite snapshot of the database (safe while it is open), builds the compact copy from
    it (database/compact.py: the same answers in a third of the size) and checks that;
 2. uploads the compact copy over the blob (readers see the old file or the new one, never half of each);
+   The NBA's database (data/nba.db) goes up the same way, next to the main one, once its first upload was made
+   by hand;
 3. uploads each backtest result in data/projections/ that changed since the last upload, to
    projections/ next to the database (the game page's track records read them). A rerun
    backtest goes up even on a day with no new games;
@@ -24,7 +26,7 @@ never upload:
 
 What was last uploaded is kept in data/azure-upload.json, so a day with no new data uploads
 nothing, and a day whose upload failed is retried the next day even with no new games. Besides
-the database only those two backtest files leave data/: never anything else (the odds above all).
+the two databases only the backtest files leave data/: never anything else (the odds above all).
 
 The first compact upload must be started by hand with the command below, once the site runs the code
 made for it. Until then the scheduled jobs upload nothing. After it, they upload as before.
@@ -63,6 +65,10 @@ API_VERSION = "2024-03-01"
 # The public server has 1 GB of memory and 2 GB of disk, and downloads the file each time it wakes. The full
 # database with seasons back to 2007-08 is 1.5 GB, its compact copy about 475 MB. A copy over this is never sent.
 MAX_UPLOAD_BYTES = 600_000_000
+
+# The NBA's own database (three seasons with play-by-play) is 460 MB, its compact copy about 180. Both copies and
+# both models fit the server together: 650 MB of memory at most when measured (2026-12-31).
+MAX_NBA_BYTES = 300_000_000
 
 log = logging.getLogger("azure_upload")
 # The Azure libraries log every HTTP request at INFO; keep only their warnings in our logs.
@@ -256,27 +262,15 @@ def _publish(settings, force, by_hand, state_file, snapshot_file, compact_file, 
         return "paused"
     fingerprint = data_fingerprint()
     new_data = force or not state.get("compact") or fingerprint != state.get("fingerprint")
+    new_nba = _nba_fingerprint(state, force, by_hand)
     state["backtests"] = sent = dict(state.get("backtests") or {})
     backtests = backtest_fingerprints(projections_dir)
     new_backtests = [name for name, digest in backtests.items() if force or digest != sent.get(name)]
-    if not new_data and not new_backtests:
+    if not new_data and not new_backtests and not new_nba:
         log.info("Azure upload: no new data or backtests since the last upload, skipped")
         return "skipped"
     if new_data:
-        compact = Path(compact_file)
-        log.info("Azure upload: building the compact copy (about a minute)")
-        try:
-            size = build_compact(snapshot_database(target=snapshot_file), compact)
-            Path(snapshot_file).unlink(missing_ok=True)
-            games = check_database(compact)
-            if size > MAX_UPLOAD_BYTES:
-                raise RuntimeError(f"the compact copy is {size / 1e6:.0f} MB and the public site takes at most "
-                                   f"{MAX_UPLOAD_BYTES / 1e6:.0f}: nothing was sent")
-            log.info("Azure upload: sending %d games (%.0f MB) to %s", games, size / 1e6, settings.blob_url)
-            upload(compact, client_for(settings.blob_url))
-        finally:
-            Path(snapshot_file).unlink(missing_ok=True)
-            compact.unlink(missing_ok=True)
+        _send_copy(db.DATABASE_FILE, settings.blob_url, MAX_UPLOAD_BYTES, snapshot_file, compact_file, client_for)
         state["fingerprint"], state["compact"] = fingerprint, True
         save_state(state, state_file)
     for name in new_backtests:
@@ -285,13 +279,54 @@ def _publish(settings, force, by_hand, state_file, snapshot_file, compact_file, 
         upload(projections_dir / name, client_for(url))
         sent[name] = backtests[name]
         save_state(state, state_file)
+    nba_problem = None
+    if new_nba:
+        try:
+            _send_copy(db.NBA_DATABASE_FILE, remote.nba_url(settings.blob_url), MAX_NBA_BYTES, snapshot_file,
+                       compact_file, client_for)
+            state["nba"] = new_nba
+            save_state(state, state_file)
+        except Exception as error:  # noqa: BLE001 - raised below: what did go up is still loaded first
+            nba_problem = error
     log.info("Azure upload: done")
     try:
         log.info("Azure app: %s", restart_app(settings.app_id, management))
     except (urllib.error.URLError, KeyError, OSError) as error:
         # The data is uploaded; the app picks it up at its next start anyway.
         log.warning("Azure app: restart failed (%s); it loads the new database at its next start", error)
+    if nba_problem:
+        raise nba_problem
     return "uploaded"
+
+
+def _nba_fingerprint(state, force, by_hand):
+    """The NBA database's fingerprint when it should go up, else None. Its first upload is made by hand, like the
+    main one's."""
+    if not db.has_nba():
+        return None
+    if not state.get("nba") and not by_hand:
+        log.info("Azure upload: the NBA waits for its first upload by hand (python -m ingestion.azure_upload)")
+        return None
+    fingerprint = data_fingerprint(db.NBA_DATABASE_FILE)
+    return fingerprint if force or fingerprint != state.get("nba") else None
+
+
+def _send_copy(source, url, limit, snapshot_file, compact_file, client_for):
+    """Build, check and upload the compact copy of one database."""
+    compact = Path(compact_file)
+    log.info("Azure upload: building the compact copy of %s", Path(source).name)
+    try:
+        size = build_compact(snapshot_database(source, snapshot_file), compact)
+        Path(snapshot_file).unlink(missing_ok=True)
+        games = check_database(compact)
+        if size > limit:
+            raise RuntimeError(f"the compact copy is {size / 1e6:.0f} MB and the public site takes at most "
+                               f"{limit / 1e6:.0f}: nothing was sent")
+        log.info("Azure upload: sending %d games (%.0f MB) to %s", games, size / 1e6, url)
+        upload(compact, client_for(url))
+    finally:
+        Path(snapshot_file).unlink(missing_ok=True)
+        compact.unlink(missing_ok=True)
 
 
 def main():

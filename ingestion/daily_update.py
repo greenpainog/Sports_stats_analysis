@@ -218,7 +218,7 @@ def update_pictures(season_start):
 def update_nba(season_name):
     """This season's NBA games into its own database (data/nba.db), where it is loaded; failures.
 
-    The file never goes online: update_azure sends the main database only."""
+    update_azure sends it to the public site too."""
     if not db.has_nba():
         return 0
     from ingestion import nba, nba_injuries, nba_play_by_play  # here: they need this module's current_season

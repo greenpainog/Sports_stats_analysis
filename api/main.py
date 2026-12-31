@@ -10,6 +10,7 @@ import logging
 import os
 import secrets
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timezone
@@ -33,6 +34,9 @@ from analysis.stat_query import (
 )
 from api.service import (
     answer_ranking_for_question,
+    asks_best_game,
+    best_game_text,
+    with_best_first,
     answer_spec,
     answer_spec_for_question,
     lineups_spec,
@@ -188,7 +192,7 @@ from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 import database.db as db
 from database.db import NBA, get_connection
-from database.remote import download_backtests, download_database
+from database.remote import download_backtests, download_database, download_nba
 from ingestion import nba_injuries, propline
 from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 
@@ -295,8 +299,11 @@ async def lifespan(app):
     track records (see database/remote.py). Where the web app is served, also replay every game
     once in the background, so the first projection page after a restart doesn't wait for it
     (upcoming games all share that replay)."""
-    download_database()
-    download_backtests()
+    with ThreadPoolExecutor() as pool:  # at the same time: a visitor may be waiting for the app to wake
+        nba = pool.submit(download_nba)
+        download_database()
+        download_backtests()
+        nba.result()
     if os.environ.get("SPORTS_FRONTEND_DIR"):
         threading.Thread(target=_warm_projections, daemon=True).start()
     yield
@@ -310,6 +317,7 @@ def _warm_projections():
         if db.has_nba():
             cached_models_before("9999", NBA)
             player_model_before("9999", competition=NBA)
+            round_projections(NBA)
     except Exception:  # noqa: BLE001 - only a head start; the page computes it itself if this fails
         pass
 
@@ -1350,6 +1358,11 @@ def ask(request: AskRequest, http_request: Request, llm=Depends(get_llm), store=
 
     if parsed.ranking is not None:
         ranking = parsed.ranking
+        if ranking.kind == "player_rankings" and asks_best_game(question):
+            # The best single games of the league: the agent has a tool for them (best_games).
+            return AskResponse(question=question, status="unanswerable", message=(
+                "A ranking compares averages and totals, not single games."))
+        ranking = replace(ranking, spec=with_best_first(ranking.kind, ranking.spec, question))
         league_error = None
         try:  # no league named: the league the teams or the player play in
             ranking = replace(ranking, spec=ranking_in_own_league(ranking.kind, ranking.spec, ranking.focus_team))
@@ -1379,7 +1392,10 @@ def ask(request: AskRequest, http_request: Request, llm=Depends(get_llm), store=
             question=question, status="needs_clarification", message=str(exc), spec=spec,
             candidates=[{"id": i, "name": n} for i, n in exc.candidates],
         )
-    return AskResponse(question=question, status="answered", message=answer.text,
+    headline = best_game_text(question, spec if answer.fallback != "previous_season" else
+                              spec.model_copy(update={"season": answer.previous}), answer.result)
+    return AskResponse(question=question, status="answered", headline=headline,
+                       message=f"{headline}\n{answer.text}" if headline else answer.text,
                        spec=spec, result=answer.result, **_fallback_fields(answer))
 
 

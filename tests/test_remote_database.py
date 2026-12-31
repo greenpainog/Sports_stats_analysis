@@ -108,3 +108,14 @@ def test_backtests_download_without_stopping_on_a_bad_one(tmp_path, monkeypatch)
     assert json.loads((tmp_path / "player_backtest.json").read_text()) == {"older": True}  # kept
     assert not list(tmp_path.glob("*.partial"))
     assert download_backtests("https://x/c/sports.db", tmp_path / "new", lambda url: MissingBlob()) == []
+
+
+def test_the_nba_downloads_too_but_never_stops_the_app(tmp_path, league_bytes, monkeypatch):
+    monkeypatch.delenv(remote.BLOB_URL_SETTING, raising=False)
+    assert remote.download_nba() is None  # not on Azure
+    target = tmp_path / "nba.db"
+    assert remote.nba_url("https://x/c/sports.db") == "https://x/c/nba.db"
+    assert remote.download_nba("https://x/c/sports.db", target, MissingBlob()) is None and not target.exists()
+    assert remote.download_nba("https://x/c/sports.db", target, FakeBlobClient(b"broken")) is None and not target.exists()
+    assert remote.download_nba("https://x/c/sports.db", target, FakeBlobClient(league_bytes)) == target
+    assert target.read_bytes() == league_bytes
