@@ -543,7 +543,7 @@ Favourites above 90% get no winner pick (the 1.09 kind of bet).
 
 `GET /previews/{league}/{id}/players` gives both rosters' projected lines for a game (minutes, points,
 rebounds, assists, threes and the rest, and the combos like points + rebounds + assists), and
-**picks**: where the stats lean against a player's season average. On the game page: Projections →
+**picks**: sides of the bookmakers' real lines that the model backs. On the game page: Projections →
 **Player picks** (`components/PlayerPicks.vue`), with a box for the bookmaker's own line in every market.
 
 - **Model** (`analysis/player_projections.py`): his minutes from his recent games x his output per
@@ -567,13 +567,19 @@ rebounds, assists, threes and the rest, and the combos like points + rebounds + 
   stays as it is: giving it more minutes did worse. Each team card says so, and each pick it moves.
 - **Chances:** a count curve (negative binomial) whose spread is fitted to the model's past misses in
   each league, pulled toward 50-50 where the backtest said so.
-- **Picks:** the side of the half point next to his season average (near where a bookmaker sets his
-  line) where the projection moved at least 0.2 of its spread, at 60% or more. Players the report
-  lists as out or doubtful get none.
+- **Picks:** only at a line a bookmaker offers now (PropLine's, on your PC), never at one of ours: no
+  line, no pick, so the public site shows none. The model must give the side 60% or more at a price
+  of 1.30 or more. When it is over 10 points above the chance in the bookmaker's own prices (his
+  margin taken out) in any market, the player gets no pick at all: the bookmaker probably knows
+  something the model doesn't. Those players are listed under the picks. Players the report lists as
+  out or doubtful get none either.
+- **Uncertain players:** one the report calls uncertain counts as out when bookmakers price five or
+  more of his team but not him (lines read in the last 24 hours). × puts him back in.
 - **Backtest** (`python -m eval.backtest_player_projections`, `--tune` to re-pick the settings on the
-  older seasons): every player-game projected from the games before it. On 2026-27 the picks came in
-  67.2% of the time (6,583 picks) where the model said 66.1%. The newest season's record comes with
-  every game (`track_record`).
+  older seasons): every player-game projected from the games before it. It tests the chances at the half
+  point next to his season average, because no past real lines are at hand: on 2026-27 such sides came
+  in 67.2% of the time where the model said 66.1%. That is no record of the picks above, which started
+  on 2026-12-27.
 
 ## Market lines (The Odds API, public)
 

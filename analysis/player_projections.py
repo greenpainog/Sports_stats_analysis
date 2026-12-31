@@ -114,8 +114,12 @@ CHANCE_SHRINK = {
     "turnovers": 1.0, "pra": 0.85, "points_rebounds": 0.8, "points_assists": 0.8, "rebounds_assists": 1.0,
 }
 
-# Picks (the page's "where the stats lean", analysis/game_player_picks.py), judged at the half point next to his
-# season average (every league), near where a bookmaker usually sets his line. A pick needs the projection to move
+# Picks (analysis/game_player_picks.py) are judged at the bookmakers' real lines only (real_line_pick): the model
+# gives a side PICK_FROM or more, and is within PICK_MAX_GAP of the chance in the bookmaker's own prices. A wider
+# gap is nearly always something the model doesn't know (a new role, a teammate out): on 2026-12-27 its widest gaps
+# over 12 games were Keaton Wallace 6.6 points against a line of 9.5 and Micah Peavy 3.8 against 7.5.
+# season_average_pick is the backtest's stand-in, because no real lines of past games are at hand: the half point
+# next to his season average. The page shows none of these. A side there needs the projection to move
 # PICK_MIN_MOVE spreads from that average its way (else it's only the curve's shape: "under 1.5 threes" for a 1.04
 # shooter) and PICK_FROM or more. On the backtest (--tune seasons 2024-26, test 2026-27) those came in 65.7% and
 # 67.2%, where the model said 65.4% and 66.1% (with blowout risk; before it 65.8% and 67.4%, said 65.3% and 66.1%,
@@ -123,6 +127,8 @@ CHANCE_SHRINK = {
 PICK_MARKETS = ("points", "rebounds", "assists", "threes", "pra", "points_rebounds", "points_assists",
                 "rebounds_assists")
 PICK_FROM = 0.60
+PICK_MAX_GAP = 0.10  # between the model's chance and the bookmaker's
+PICK_MIN_PRICE = 1.30  # a real side paying less is too obvious
 PICK_MIN_MOVE = 0.2
 PICK_MIN_LINE = 1.5  # an "under 0.5" is too obvious to price
 PICK_MIN_MINUTES = 15  # projected
@@ -349,6 +355,51 @@ def season_average_pick(projection, market, average, shrink=None):
     if line < PICK_MIN_LINE or chance < PICK_FROM:
         return None
     return side, line, chance
+
+
+def fair_over(over_price, under_price):
+    """The over's chance in a bookmaker's two prices, his margin taken out; None without both."""
+    if not over_price or not under_price:
+        return None
+    over, under = 1 / over_price, 1 / under_price
+    return over / (over + under)
+
+
+@dataclass
+class LinePick:
+    """A side of a bookmaker's real line that the model backs."""
+
+    side: str  # 'over' or 'under'
+    line: float
+    chance: float  # the model's
+    book_chance: float  # in the bookmaker's own prices, his margin taken out
+    bookmaker: str
+    price: float
+
+    @property
+    def matches(self):
+        """False: too far from the bookmaker to be trusted."""
+        return self.chance - self.book_chance <= PICK_MAX_GAP + 1e-9
+
+
+def real_line_pick(projection, market, offers):
+    """The LinePick the model backs most among the bookmakers' lines ({bookmaker, line, over_price, under_price}),
+    or None. If it is far from any bookmaker who prices this market, that one is returned: check `matches`."""
+    if projection.variances.get(market) is None or projection.minutes < PICK_MIN_MINUTES:
+        return None
+    backed = []
+    for offer in offers:
+        fair = fair_over(offer["over_price"], offer["under_price"])
+        if fair is None or float(offer["line"]).is_integer():  # one side only, or a line that can push
+            continue
+        for side, book in (("over", fair), ("under", 1 - fair)):
+            chance = projection.chance(market, offer["line"], side)
+            if chance >= PICK_FROM:
+                backed.append(LinePick(side, offer["line"], chance, book, offer["bookmaker"], offer[f"{side}_price"]))
+    far = [p for p in backed if not p.matches]
+    if far:
+        return max(far, key=lambda p: p.chance - p.book_chance)
+    return max((p for p in backed if p.price >= PICK_MIN_PRICE), key=lambda p: (p.chance, p.price), default=None)
 
 
 @dataclass

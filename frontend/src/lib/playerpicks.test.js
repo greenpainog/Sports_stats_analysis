@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  allowsChips, averageLine, blowoutText, counts, direction, lineChances, marketRows, oddsByMarket,
-  pickOffers, picksTrackText, priceText, tableRows, toggleOut,
+  allowsChips, blowoutText, counts, direction, lineChances, marketRows, oddsByMarket,
+  farOffText, noPicksText, priceText, tableRows, toggleOut,
 } from './playerpicks.js'
 
 describe('lineChances', () => {
@@ -33,13 +33,7 @@ describe('lineChances', () => {
   })
 })
 
-describe('lines and moves', () => {
-  it('puts the line at the half point next to his average', () => {
-    expect(averageLine(2.3)).toBe(2.5)
-    expect(averageLine(20)).toBe(20.5)
-    expect(averageLine(null)).toBeNull()
-  })
-
+describe('moves', () => {
   it('marks a projection 0.2 spreads or more from his season average', () => {
     expect(direction({ mean: 14.3, season_average: 11.0, variance: 49 })).toBe('up') // +0.47
     expect(direction({ mean: 16.2, season_average: 18.4, variance: 49 })).toBe('down')
@@ -137,15 +131,15 @@ describe('rows', () => {
   it('orders a player\'s markets with the main ones first', () => {
     const rows = marketRows(team.players[0])
     expect(rows.map((r) => r.market)).toEqual(['points', 'rebounds', 'assists', 'pra', 'threes', 'steals'])
-    expect(rows[0].averageLine).toBe(7.5)
-    expect(rows.at(-1).averageLine).toBeNull()
   })
 
-  it('says how the picks did', () => {
-    expect(picksTrackText({ season: '2026-27', player_games: 1979, picks: 2604, hit_pct: 67.6, expected_pct: 65.8 }, 'Euroleague'))
-      .toBe('Tested on the 2026-27 Euroleague games so far (1,979 player-games): picks like these came in 67.6% of '
-        + 'the time (2,604 picks), where the model said 65.8%.')
-    expect(picksTrackText(null, 'Euroleague')).toBe('')
+  it('says why there are no picks, and who was left out', () => {
+    expect(noPicksText(null, 0)).toMatch(/none here/) // the public site
+    expect(noPicksText({ lines: [] }, 0)).toMatch(/^No picks yet/)
+    expect(noPicksText({ lines: [{}] }, 2)).toMatch(/left out below/)
+    const far = [{ player: { name: 'Keaton Wallace' }, label: 'points', mean: 6.6, line: 9.5 }]
+    expect(farOffText(far)).toBe('Keaton Wallace (points: we have 6.6, the line is 9.5)')
+    expect(farOffText(undefined)).toBe('')
   })
 })
 
@@ -161,13 +155,8 @@ describe("bookmakers' lines", () => {
     { player_id: 1, market: 'points', bookmaker: 'Stoiximan', line: 20.5, over_price: 1.78, under_price: 1.93 },
     { player_id: 1, market: 'points', bookmaker: 'Superbet', line: 24.5, over_price: null, under_price: 1.7 },
   ]
-  it('gives a pick the price of its side and the chance at the bookmaker\'s line', () => {
-    const offers = oddsByMarket({ lines }).get('1/points')
-    const player = { markets: [{ market: 'points', mean: 24, variance: 36 }] }
-    const found = pickOffers({ market: 'points', side: 'over', line: 19.5 }, player, offers)
-    expect(found).toHaveLength(1) // Superbet has no over
-    expect(found[0]).toMatchObject({ bookmaker: 'Stoiximan', line: 20.5, price: 1.78 })
-    expect(found[0].chance).toBeCloseTo(lineChances(player.markets[0], 20.5).over)
+  it('groups the lines by player and market', () => {
+    expect(oddsByMarket({ lines }).get('1/points')).toHaveLength(2)
     expect(oddsByMarket(null).size).toBe(0)
   })
   it('writes a line with its prices', () => {

@@ -150,6 +150,7 @@ const picksLink = computed(() => ({ query: { ...route.query, view: 'players' } }
               <span v-for="c in t.chips" :key="c.key" class="miss" :title="c.title">
                 {{ c.name }}
                 <span v-if="c.status" class="status" :class="c.status">{{ INJURY_STATUS[c.status] ?? c.status }}</span>
+                <span v-if="c.unpriced" class="muted">no line ·</span>
                 <span :class="c.counts ? 'down' : 'muted'">{{ c.text }}</span>
               </span>
             </div>

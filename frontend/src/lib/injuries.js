@@ -47,3 +47,11 @@ export function popupFeatures(win) {
   const top = Math.max(0, Math.round(win.screenY + (win.outerHeight - POPUP.height) / 2))
   return `popup,width=${POPUP.width},height=${POPUP.height},left=${left},top=${top}`
 }
+
+/** Counted as out though the report only calls him unsure: no bookmaker has a line on him (the page's own list aside). */
+export function unpriced(status, outFrom) {
+  return outFrom === 'report' && ['questionable', 'doubtful'].includes(status)
+}
+
+export const UNPRICED_TITLE = "The report isn't sure about him, and no bookmaker has a line on him while they price his "
+  + 'teammates, so he counts as out.'

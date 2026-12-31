@@ -108,7 +108,7 @@ from api.models import (
     OpponentAllowsResponse,
     BlowoutRisk,
     PlayerMarketLine,
-    PlayerPickResponse,
+    FarOffResponse, PlayerPickResponse,
     PlayerPicksRow,
     PlayerPicksTeam,
     LineCheckResponse,
@@ -841,6 +841,13 @@ REMOVED = Query(None, max_length=500, pattern=r"^[0-9,]*$", description=(
     "Players to take off the injury report: they count as playing. Comma-separated ids."))
 
 
+def _player_lines(competition, source_game_id):
+    """The bookmakers' saved lines on a game's players; None on the public site, where they stay out of everything."""
+    if os.environ.get(API_KEY_SETTING) or competition not in propline.SPORTS:
+        return None
+    return player_odds(competition, source_game_id)
+
+
 def _ids(text):
     """[82, 1043] from "82,1043"."""
     return [int(part) for part in (text or "").split(",") if part]
@@ -872,7 +879,7 @@ def projection(competition: LeaguePage, source_game_id: str,
     _fresh_injuries(competition, source_game_id)
     try:
         found = game_projection(competition, source_game_id, handicap=handicap, total=total, out=absent,
-                                added=_ids(add), removed=_ids(remove))
+                                added=_ids(add), removed=_ids(remove), odds=_player_lines(competition, source_game_id))
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:
@@ -945,17 +952,19 @@ def player_picks(competition: LeaguePage, source_game_id: str,
                      "\"What if he's out\": the ids of the players missing the game, comma-separated (empty: nobody). "
                      "Default: those the latest injury report lists as out.")),
                  add: Optional[str] = ADDED, remove: Optional[str] = REMOVED):
-    """Both rosters' projected lines for one game, and where the stats lean against each player's season average.
+    """Both rosters' projected lines for one game, and the sides of the bookmakers' lines the model backs.
 
     Made from the games before tip-off only. Each market comes with its mean and spread, so the page can give
-    both sides' chances for any bookmaker's line. A missing regular's minutes and output go to the teammates
+    both sides' chances for any bookmaker's line. The picks are judged at the lines saved by `/player-odds` (call it
+    first): without a bookmaker's line there is no pick, so the public site has none. A missing regular's minutes and output go to the teammates
     who play; each row keeps what he'd get if everyone played. Each player's output is scaled by what the
     opponent allows his position (`opponent_allows`); each market keeps its number without it.
     """
     absent = None if out is None else _ids(out)
     _fresh_injuries(competition, source_game_id)
     try:
-        found = game_player_picks(competition, source_game_id, absent, _ids(add), _ids(remove))
+        found = game_player_picks(competition, source_game_id, absent, _ids(add), _ids(remove),
+                                  _player_lines(competition, source_game_id))
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if found is None:
@@ -990,8 +999,11 @@ def player_picks(competition: LeaguePage, source_game_id: str,
         possessions=found.possessions, home=side("home"), away=side("away"),
         picks=[PlayerPickResponse(player=named(p.player_id, p.name), side_key=p.side_key, market=p.market,
                                   side=p.side, line=p.line, text=p.text, probability=p.probability, mean=p.mean,
+                                  bookmaker=p.bookmaker, price=p.price, book_probability=p.book_probability,
                                   reasons=p.reasons) for p in found.picks],
-        method=found.method, track_record=found.track_record, out_from=found.out_from)
+        far_off=[FarOffResponse(player=named(f.player_id, f.name), label=f.label, line=f.line, bookmaker=f.bookmaker,
+                                mean=f.mean) for f in found.far_off],
+        method=found.method, out_from=found.out_from)
 
 
 @app.get("/previews/{competition}/{source_game_id}/player-odds", response_model=PlayerOddsResponse)
