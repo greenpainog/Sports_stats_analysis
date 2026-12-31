@@ -222,6 +222,9 @@ question:
 A question counts as correct when its answer matches the gold answer's, so two different but
 equivalent queries both pass.
 
+`eval/nba_questions.jsonl` has 25 questions about the NBA (`--file`): first names ("Luka"), single games ("highest
+scoring game"), rankings. All 25 were right on 2026-12-31.
+
 `eval/heldout_questions.jsonl` has 12 questions written separately, in everyday wording with typos
 ("his season", "juancho plays"). None of them, and none of their names, appear in the prompt, so
 they test whether the parser generalizes rather than recognizes its own examples.

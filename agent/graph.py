@@ -88,7 +88,7 @@ def tool_schemas():
 
 
 def nba_rules(seasons):
-    """The prompt's rule about the NBA, or "" where it isn't loaded (the public site)."""
+    """The prompt's rule about the NBA, or "" where it isn't loaded."""
     if not seasons:
         return ""
     return f"""

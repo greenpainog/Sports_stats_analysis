@@ -226,7 +226,7 @@ def loaded_seasons(competition_id="E"):
 
 
 def nba_rules(seasons):
-    """The prompt's lines about the NBA, or "" where it isn't loaded (the public site)."""
+    """The prompt's lines about the NBA, or "" where it isn't loaded."""
     if not seasons:
         return ""
     return f"""
@@ -276,7 +276,6 @@ How to fill the spec:
 - Quarter and half points (teams only): "first/1st quarter points" -> points_q1, ... "fourth/4th quarter" -> points_q4; "first half" -> points_first_half; "second half" -> points_second_half. These work for a player too ("Hifi's 4th quarter points" -> player "Hifi", stats [points_q4]).
 - "playoffs" -> phase "playoffs"; "Final Four" -> "final_four"; "regular season" -> "regular_season"; "play-in" -> "play_in"; "Top 16" -> "second_round".
 - Stats: rebounds -> total_rebounds; "3-point %"/"three-point shooting" -> fg3_pct; "threes"/"3s made" -> fg3_made; "free throw %" -> ft_pct; "field goal %" or plain "shooting" -> fg_pct; "2-point %" -> fg2_pct; PIR/efficiency/index rating -> pir; "points in the paint"/"paint points" -> paint_points; "paint shooting"/"paint FG%" -> paint_fg_pct; "fast break points" -> fastbreak_points; "second chance points" -> second_chance_points; "points off turnovers" -> points_off_turnovers; fouls -> fouls_committed; "fouls drawn" -> fouls_received; "record"/"win percentage"/"how many wins"/"how did they do" -> win_pct. If no stat is named ("how did he play", "his stats", "X stats", "full stats", "all his numbers") -> stats [box_score] alone: code puts the whole box score line in its place. Never list the box score's stats one by one for that. In clutch time and on the floor their own rules above say what to use.
-- "most points in a game", "highest scoring game", "best game", "career high in assists" for ONE player or team is answerable: fill the spec as for that stat (stats [points]; season "{current}" unless it says career, all-time or ever) and code picks the game. "Who has the most points in a game" -> player_rankings.
 - Leave every filter that the question does not mention at null (or false for opponent_over_500 and clutch).
 - compare is null unless the question compares conditions for the same subject ("X vs Y", "when ... and when ...", "more or less"). Then put what both sides share (subject, stats, season, ...) at the top level and give each side a short label and only the filters that differ. Examples:
   "Punter points with and without Satoransky this season" -> player "Punter", season "{current}", compare [{{label "with Satoransky", with_player "Satoransky"}}, {{label "without Satoransky", without_player "Satoransky"}}].
@@ -357,6 +356,11 @@ def _drop_unset_competition(fields):
     return fields
 
 
+SINGLE_GAME_RULE = """
+
+This question asks for ONE GAME ("most points in a game", "highest scoring game", "career high"), and code picks it. About one player or team it is answerable: fill the spec of that stat over the games asked about (stats [points] for "scoring" or no stat), with the usual season rule: the current season unless it says career, all-time or ever, which means every loaded season (season null). "Who had the most points in a game" -> player_rankings."""
+
+
 def parse_question(question, llm: LLM = None, today=None, seasons=None, max_attempts=2):
     """Ask the LLM for a spec and validate it, retrying once with the errors.
 
@@ -368,7 +372,11 @@ def parse_question(question, llm: LLM = None, today=None, seasons=None, max_atte
       error         the LLM call itself failed (network, key, quota, ...)
     """
     llm = llm or OpenAILLM()
+    from api.service import asks_best_game  # here: it imports this module too
+
     instructions = build_instructions(today, seasons)
+    if asks_best_game(question):  # only then: in every prompt it made other questions worse
+        instructions += SINGLE_GAME_RULE
     messages = [{"role": "user", "content": question}]
     result = ParseResult(status="invalid")
 

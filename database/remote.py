@@ -13,6 +13,9 @@ The backtests' results come down too, from projections/ next to the database's b
 page's track records read them (data/projections/). They are optional: if one is missing or
 broken the app still starts, and that track record is left out.
 
+The NBA has a database of its own (nba.db, next to the main one). It is optional too: without it the app
+starts and shows the European leagues, as on a PC without the file.
+
 The app signs in with DefaultAzureCredential: on Azure that is the Container App's managed
 identity (an identity Azure gives the app, so no storage key is stored anywhere); on a PC it is
 the account of `az login`.
@@ -28,9 +31,10 @@ import database.db as db
 
 BLOB_URL_SETTING = "SPORTS_DB_BLOB_URL"
 
-# Written by eval/backtest_projections.py and eval/backtest_player_projections.py.
-BACKTEST_FILES = ("backtest.json", "player_backtest.json")
+# Written by eval/backtest_projections.py and eval/backtest_player_projections.py (_nba: with --nba).
+BACKTEST_FILES = ("backtest.json", "player_backtest.json", "backtest_nba.json", "player_backtest_nba.json")
 BACKTEST_FOLDER = "projections"
+NBA_BLOB = "nba.db"
 PROJECTIONS_DIR = db.PROJECT_ROOT / "data" / "projections"
 
 log = logging.getLogger(__name__)
@@ -82,6 +86,27 @@ def download_database(blob_url=None, target=None, client=None):
         partial.unlink(missing_ok=True)
     log.info("Database ready: %s games, %.0f MB", games, target.stat().st_size / 1e6)
     return target
+
+
+def nba_url(database_url):
+    """The NBA database's blob, next to the main one: .../data/sports.db -> .../data/nba.db."""
+    parts = urlsplit(database_url)
+    return urlunsplit(parts._replace(path=f"{parts.path.rsplit('/', 1)[0]}/{NBA_BLOB}"))
+
+
+def download_nba(blob_url=None, target=None, client=None):
+    """Download the NBA database if SPORTS_DB_BLOB_URL is set; return its path, or None without one.
+
+    Never stops the app: if it is missing or broken, the NBA is left out until the next start."""
+    blob_url = blob_url or os.environ.get(BLOB_URL_SETTING)
+    if not blob_url:
+        return None
+    url = nba_url(blob_url)
+    try:
+        return download_database(url, target or db.NBA_DATABASE_FILE, client or blob_client(url))
+    except Exception as error:  # noqa: BLE001 - optional: the European leagues don't wait for it
+        log.warning("No NBA database from %s (%s): the NBA is left out", url, type(error).__name__)
+        return None
 
 
 def backtest_url(database_url, name):

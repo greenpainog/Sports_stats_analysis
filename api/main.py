@@ -10,6 +10,7 @@ import logging
 import os
 import secrets
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timezone
@@ -191,7 +192,7 @@ from agent.graph import build_graph, openai_llm, run as run_agent
 from database.aliases import resolve_player, resolve_team
 import database.db as db
 from database.db import NBA, get_connection
-from database.remote import download_backtests, download_database
+from database.remote import download_backtests, download_database, download_nba
 from ingestion import nba_injuries, propline
 from llm.question_parser import OpenAILLM, loaded_seasons, parse_question
 
@@ -298,8 +299,11 @@ async def lifespan(app):
     track records (see database/remote.py). Where the web app is served, also replay every game
     once in the background, so the first projection page after a restart doesn't wait for it
     (upcoming games all share that replay)."""
-    download_database()
-    download_backtests()
+    with ThreadPoolExecutor() as pool:  # at the same time: a visitor may be waiting for the app to wake
+        nba = pool.submit(download_nba)
+        download_database()
+        download_backtests()
+        nba.result()
     if os.environ.get("SPORTS_FRONTEND_DIR"):
         threading.Thread(target=_warm_projections, daemon=True).start()
     yield
@@ -313,6 +317,7 @@ def _warm_projections():
         if db.has_nba():
             cached_models_before("9999", NBA)
             player_model_before("9999", competition=NBA)
+            round_projections(NBA)
     except Exception:  # noqa: BLE001 - only a head start; the page computes it itself if this fails
         pass
 

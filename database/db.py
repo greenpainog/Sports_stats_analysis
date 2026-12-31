@@ -11,7 +11,7 @@ DATABASE_FILE = os.environ.get(
 )
 
 # The NBA has a file of its own (ingestion/nba.py says why). Its games, teams and players are numbered from
-# NBA_FIRST_ID, so an id alone tells which file it is in. No file (the public site): no NBA.
+# NBA_FIRST_ID, so an id alone tells which file it is in. No file: no NBA.
 NBA = "nba"
 NBA_DATABASE_FILE = os.environ.get("NBA_DB_PATH", str(PROJECT_ROOT / "data" / "nba.db"))
 NBA_FIRST_ID = 1_000_000

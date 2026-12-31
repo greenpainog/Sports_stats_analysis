@@ -238,3 +238,55 @@ def test_two_uploads_never_run_together(tmp_path, monkeypatch):
                 pass
     with azure_upload.one_at_a_time(tmp_path / "lock.db"):
         pass
+
+
+# --- The NBA's own database ------------------------------------------------------
+
+NBA_URL = "https://account.blob.core.windows.net/data/nba.db"
+
+
+@pytest.fixture
+def with_nba(league, monkeypatch):
+    path = league / "nba.db"
+    path.write_bytes(open(db.DATABASE_FILE, "rb").read())
+    monkeypatch.setattr(db, "NBA_DATABASE_FILE", str(path))
+    return league
+
+
+def test_the_nba_goes_up_next_to_the_main_database(with_nba):
+    container = FakeContainer()
+    assert run(with_nba, client_for=container) == "uploaded"
+    assert list(container.uploads) == [SETTINGS.blob_url, NBA_URL]
+    (with_nba / "copy.db").write_bytes(container.uploads[NBA_URL])
+    with sqlite3.connect(with_nba / "copy.db") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM box_stats").fetchone()[0] > 0
+    assert run(with_nba) == "skipped"
+    with sqlite3.connect(db.NBA_DATABASE_FILE) as conn:
+        conn.execute("DELETE FROM game_stats WHERE rowid = (SELECT MIN(rowid) FROM game_stats)")
+    again = FakeContainer()
+    assert run(with_nba, client_for=again, by_hand=False) == "uploaded"
+    assert list(again.uploads) == [NBA_URL]  # the main one didn't change
+
+
+def test_the_nba_waits_for_its_first_upload_by_hand(with_nba):
+    (with_nba / "state.json").write_text('{"compact": true}')
+    container = FakeContainer()
+    assert run(with_nba, client_for=container, by_hand=False) == "uploaded"
+    assert list(container.uploads) == [SETTINGS.blob_url]
+
+
+def test_a_failed_nba_upload_keeps_the_rest_and_is_retried(with_nba):
+    management = FakeManagement()
+    with pytest.raises(RuntimeError, match="refused"):
+        run(with_nba, client_for=FakeContainer(fail={NBA_URL}), management=management)
+    assert any(method == "POST" for method, _ in management.calls)  # what went up is loaded
+    container = FakeContainer()
+    assert run(with_nba, client_for=container) == "uploaded" and list(container.uploads) == [NBA_URL]
+
+
+def test_an_nba_copy_too_big_is_never_sent(with_nba, monkeypatch):
+    monkeypatch.setattr(azure_upload, "MAX_NBA_BYTES", 10)
+    container = FakeContainer()
+    with pytest.raises(RuntimeError, match="takes at most"):
+        run(with_nba, client_for=container)
+    assert NBA_URL not in container.uploads

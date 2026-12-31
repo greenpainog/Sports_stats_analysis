@@ -6,8 +6,8 @@
 
 The files are release assets of github.com/sportsdataverse/sportsdataverse-data, rebuilt about once a day:
 "Data: SportsDataverse (sportsdataverse.org), CC BY 4.0". They start from ESPN's data, whose own terms
-still apply (their DATA-USE.md), so the NBA is for this PC only until the user decides otherwise. That is
-why it lives in a database of its own: the daily job uploads the main database to the public site, and
+still apply (their DATA-USE.md). The user decided on 2026-12-31 to show the NBA on the public site too, with the
+credit on its page. It lives in a database of its own, uploaded next to the main one (ingestion/azure_upload.py):
 NBA players must not turn up in European rankings or name searches.
 
 What differs from a Euroleague game:

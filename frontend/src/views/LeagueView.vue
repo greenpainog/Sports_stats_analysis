@@ -198,6 +198,11 @@ const pickSeason = (event) => {
       </p>
     </section>
 
+    <p v-if="id === 'nba'" class="muted sub">
+      NBA data: <a href="https://sportsdataverse.org" target="_blank" rel="noopener">SportsDataverse</a>
+      (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), adapted.
+      GreenStats isn't affiliated with the NBA.
+    </p>
     <ExampleList v-if="tab === 'preview' && !past && EXAMPLES[id]" :title="`Ask about the ${leagueName(id)}`" :questions="EXAMPLES[id]" />
   </div>
   <section v-else class="card note"><h1>Unknown league</h1></section>
