@@ -11,7 +11,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from database.db import get_connection
+from database.db import NBA_FIRST_ID, get_connection
 
 # Letters that Unicode decomposition does not turn into plain ASCII.
 _EXTRA_LETTERS = str.maketrans({
@@ -120,6 +120,24 @@ def _players_by_first_name(cursor, first):
     return [(pid, name) for pid, name in rows if normalize_name(name).split(" ")[0] == first]
 
 
+STAR_POINTS = 20  # points a game this season
+STAR_MARGIN = 2  # x the points of everyone else with that name
+
+
+def nba_star(cursor, found):
+    """[(id, name)] of the one player a first name or surname alone means in the NBA ("Luka": Doncic, not Garza;
+    "Curry": Stephen, not Seth), or []."""
+    marks = ", ".join("?" for _ in found)
+    points = dict(cursor.execute(
+        f"""SELECT gs.player_id, AVG(gs.stat_value) FROM game_stats gs JOIN games g ON g.id = gs.game_id
+            WHERE gs.player_id IN ({marks}) AND gs.entity_type = 'player' AND gs.period = 'match'
+              AND gs.stat_name = 'points' AND g.season_id = (SELECT id FROM seasons ORDER BY name DESC LIMIT 1)
+            GROUP BY gs.player_id""", [entity_id for entity_id, _ in found]).fetchall())
+    ranked = sorted(found, key=lambda entity: -(points.get(entity[0]) or 0))
+    best, second = (points.get(entity[0]) or 0 for entity in (ranked + [(None, None)])[:2])
+    return ranked[:1] if best >= STAR_POINTS and best >= STAR_MARGIN * second else []
+
+
 RECENT_SEASONS = 3
 
 
@@ -146,6 +164,9 @@ def _resolve(kind, text, conn=None, competition=None):
 
         found = _entities_for(cursor, kind, [normalized])
         method = "exact"
+        if not found and kind == "player" and " " not in normalized:  # before a close spelling: "Giannis" isn't "Giannikos"
+            found = _players_by_first_name(cursor, normalized)
+            method = "first_name"
         if not found:
             alias_table = _TABLES[kind][0]
             known = [row[0] for row in cursor.execute(
@@ -163,14 +184,12 @@ def _resolve(kind, text, conn=None, competition=None):
                 found = _entities_for(cursor, kind, closest)
                 method = "fuzzy"
 
-        if not found and kind == "player" and " " not in normalized:
-            found = _players_by_first_name(cursor, normalized)
-            method = "first_name"
-
         if not found:
             return Resolution(text, "not_found")
         if kind == "player" and len(found) > 1:
             found = _recent_players(cursor, found)
+        if len(found) > 1 and method != "fuzzy" and found[0][0] >= NBA_FIRST_ID:  # the NBA's file
+            found = nba_star(cursor, found) or found
         status = "match" if len(found) == 1 else "ambiguous"
         return Resolution(text, status, method, found)
     finally:

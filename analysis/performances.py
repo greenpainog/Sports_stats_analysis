@@ -167,6 +167,27 @@ def season_leaders(competition, season=None, limit=5):
                         _leaders(lines, limit, stats))
 
 
+def best_games(competition, stat, season=None, limit=5):
+    """(season, the season's `limit` best player lines in one stat, every phase); (season, []) without games."""
+    _check(competition, limit)
+    value = leader_stats(competition)[1]
+    stats = (stat, value) if stat != value else (stat, "points")
+    conn = get_connection(competition)
+    try:
+        row = conn.execute(
+            """SELECT s.name, s.id FROM games g JOIN seasons s ON s.id = g.season_id
+               JOIN competitions c ON c.id = s.competition_id
+               WHERE c.source_competition_id = ? AND (? IS NULL OR s.name = ?)
+               GROUP BY s.id ORDER BY s.name DESC LIMIT 1""", (LEAGUE_PAGES[competition], season, season)).fetchone()
+        if row is None:
+            return season, []
+        ids = _best_games(conn, row[1], limit, (stat,))
+        lines = _lines(conn, ids, stats) if ids else []
+    finally:
+        conn.close()
+    return row[0], _leaders(lines, limit, stats)[stat]
+
+
 def round_leaders(competition, limit=5):
     """The latest round's top `limit` player games for each of LEADER_STATS, or None if no games are loaded.
 

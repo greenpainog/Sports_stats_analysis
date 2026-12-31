@@ -1,6 +1,7 @@
 """Run a validated QuerySpec, including comparisons. Used by /query, /ask and the eval."""
 import re
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any, Callable, Optional
 
 from analysis.advanced import ADVANCED_PLAYER_STATS, ADVANCED_TEAM_STATS
@@ -10,7 +11,7 @@ from analysis.rankings import matchup, team_rankings
 from analysis.stat_query import (ALL_LEAGUES, BOX_LINE, COMPETITIONS, LEAGUE_PAGES, PERCENTAGE_STATS, QUARTER_STATS, STINT_ONLY_STATS, QueryError,
                                   _resolve, is_box_line, league_connection, query_stats, stat_available, stored_stats)
 from analysis.teams import BOX_STATS
-from database.aliases import resolve_player, resolve_team
+from database.aliases import nba_star, resolve_player, resolve_team
 from database.db import NBA, get_connection, has_nba
 from api.models import (
     ComparisonSide,
@@ -94,6 +95,69 @@ def _value(s):
     if s.stat == "minutes":
         return f"{s.per_game:.1f} per game ({s.total:g} total)"
     return f"{s.per_game:.1f} per game"
+
+
+# --- "The most points in a game": one game, not an average -------------------
+
+_BEST_GAME = re.compile(
+    r"\b(?:most|highest|high|best|max(?:imum)?|biggest|top|fewest|lowest|worst|least)\b[^?.]*?"
+    r"\b(?:in|of|for) (?:a|one|any|his)(?: single| best)? (?:game|night|match)\b"
+    r"|\bsingle[- ]game\b|\b(?:career|season|scoring)[- ]?(?:best|highs?|low)\b"
+    r"|\b(?:highest|lowest|best|worst|biggest|top)(?:[- ](?:scoring|rebounding|assists?|points?))? (?:game|night|performance|match)\b"
+    r"|\b(?:in|on) which (?:game|night)\b", re.IGNORECASE)
+_LOWEST = re.compile(r"\b(?:fewest|lowest|worst|least|low)\b", re.IGNORECASE)
+_AVERAGE = re.compile(r"\b(?:average[sd]?|averaging|avg|mean|per[ -]game|ppg|rpg|apg)\b|\brank", re.IGNORECASE)
+
+
+def asks_best_game(question: str) -> bool:
+    """True for "most points in a game", "highest scoring game", "career high": a single game is asked for."""
+    return bool(_BEST_GAME.search(question or "")) and not _AVERAGE.search(question)
+
+
+def _extreme(result: QueryResponse, stat, lowest=False):
+    """(value, [its games, oldest first]) of the best (or lowest) single game, or None for a stat without one."""
+    games = [g for g in result.games if isinstance(g.values.get(stat), (int, float))]
+    if not games or stat in PERCENTAGE_STATS or stat == "win_pct":
+        return None
+    value = (min if lowest else max)(g.values[stat] for g in games)
+    return value, sorted((g for g in games if g.values[stat] == value), key=lambda g: g.start_time)
+
+
+def _game_words(g):
+    day = datetime.strptime(g.start_time[:10], "%Y-%m-%d")
+    where = {"home": "vs", "away": "at"}.get(g.venue, "vs")
+    outcome = "" if g.team_score is None else f", {'W' if g.team_score > g.opponent_score else 'L'} {g.team_score}-{g.opponent_score}"
+    return f"{day.day} {day:%b %Y} {where} {g.opponent}{outcome}"
+
+
+def highs_text(result: QueryResponse) -> str:
+    """The highest single game of each stat, over every game of the result (an agent sees only the newest ones)."""
+    parts = []
+    for stat in [s for s in result.summary if s != "minutes"] or result.summary:
+        found = _extreme(result, stat)
+        if found:
+            value, games = found
+            parts.append(f"{stat} {value:g} ({_game_words(games[-1])}{f'; {len(games)} such games' if len(games) > 1 else ''})")
+    return "Highest in one game: " + "; ".join(parts) + "." if parts else ""
+
+
+def best_game_text(question: str, spec: QuerySpec, result: QueryResponse) -> Optional[str]:
+    """The sentence that answers "his most points in a game", or None when the question isn't that."""
+    if not asks_best_game(question) or result.comparison or not result.games:
+        return None
+    stats = ["points"] if is_box_line(spec.stats) else [s for s in spec.stats if s != "minutes"] or ["minutes"]
+    lowest = bool(_LOWEST.search(question))
+    found = _extreme(result, stats[0], lowest)
+    if found is None:
+        return None
+    value, games = found
+    names = {"total_rebounds": "rebounds", "fg3_made": "threes", "ft_made": "free throws made", "pir": "PIR"}
+    name = names.get(stats[0], stats[0].replace("_", " "))
+    when = " and ".join(_game_words(g) for g in games[:3]) + (f" and {len(games) - 3} more" if len(games) > 3 else "")
+    span = f"{len(result.games)} game{'s' if len(result.games) != 1 else ''}"
+    span += f" in {spec.season}" if spec.season else ""
+    span += " (regular season)" if result.filters.get("phase") == "regular_season" else ""
+    return f"{result.subject}'s {'lowest' if lowest else 'highest'} in one game is {value:g} {name}: {when} (out of {span})."
 
 
 def comparison_text(base: QueryResponse, sides: list[ComparisonSide]) -> str:
@@ -331,6 +395,15 @@ def lineups_spec(spec: LineupSpec) -> LineupsResponse:
                            lineup_count=r.lineup_count, lineups=rows, notes=r.notes, answer=r.describe())
 
 
+def with_best_first(kind, spec, question=None):
+    """Teams ranked by defensive rating with no order given: the best defence (the lowest) first, unless the
+    question asks for the worst."""
+    if (kind == "team_rankings" and "order" not in spec.model_fields_set and (spec.stats or [None])[0] == "def_rating"
+            and spec.side != "opponent" and not re.search(r"worst|highest|bottom|weakest", question or "", re.IGNORECASE)):
+        return spec.model_copy(update={"order": "lowest"})
+    return spec
+
+
 def answer_ranking(request):
     """Run a RankingRequest from /ask. Returns (message, response model)."""
     if request.kind == "lineups":
@@ -482,6 +555,14 @@ def _seasons_played(kind, resolution, competition=None):
         conn.close()
 
 
+def _is_star(resolution) -> bool:
+    conn = get_connection(NBA)
+    try:
+        return bool(nba_star(conn.cursor(), resolution.candidates))
+    finally:
+        conn.close()
+
+
 def is_nba_name(kind, name, seasons=None) -> bool:
     """Whether a question that names no league is about an NBA player or team.
 
@@ -496,6 +577,10 @@ def is_nba_name(kind, name, seasons=None) -> bool:
     if there.status == "not_found":
         return False
     here = resolve(name)
+    if there.method == "first_name" and there.status == "match" and _is_star(there):
+        # "Giannis", "Luka": the NBA's, unless it is the surname of someone who plays in Europe in those seasons
+        return here.method != "exact" or not _seasons_played(kind, here) & set(
+            seasons or [max(_seasons_played(kind, there, NBA))])
     if here.method != "exact" or there.method != "exact":  # a real name beats a close spelling or a first name
         return there.method == "exact" or here.status == "not_found"
     ours, theirs = _seasons_played(kind, here), _seasons_played(kind, there, NBA)
@@ -570,7 +655,8 @@ def with_own_league(spec: QuerySpec) -> QuerySpec:
     if "competition" in spec.model_fields_set or not (spec.player or spec.team):
         return spec
     kind, name = ("player", spec.player) if spec.player else ("team", spec.team)
-    if is_nba_name(kind, name, _asked_seasons(spec)):
+    if is_nba_name(kind, name, _asked_seasons(spec)) or (
+            spec.opponent and is_nba_name("team", spec.opponent, _asked_seasons(spec))):  # "Edwards against the Lakers"
         return spec.model_copy(update={"competition": NBA})
     found = (resolve_player if kind == "player" else resolve_team)(name)
     if found.status != "match":

@@ -33,6 +33,9 @@ from analysis.stat_query import (
 )
 from api.service import (
     answer_ranking_for_question,
+    asks_best_game,
+    best_game_text,
+    with_best_first,
     answer_spec,
     answer_spec_for_question,
     lineups_spec,
@@ -1350,6 +1353,11 @@ def ask(request: AskRequest, http_request: Request, llm=Depends(get_llm), store=
 
     if parsed.ranking is not None:
         ranking = parsed.ranking
+        if ranking.kind == "player_rankings" and asks_best_game(question):
+            # The best single games of the league: the agent has a tool for them (best_games).
+            return AskResponse(question=question, status="unanswerable", message=(
+                "A ranking compares averages and totals, not single games."))
+        ranking = replace(ranking, spec=with_best_first(ranking.kind, ranking.spec, question))
         league_error = None
         try:  # no league named: the league the teams or the player play in
             ranking = replace(ranking, spec=ranking_in_own_league(ranking.kind, ranking.spec, ranking.focus_team))
@@ -1379,7 +1387,10 @@ def ask(request: AskRequest, http_request: Request, llm=Depends(get_llm), store=
             question=question, status="needs_clarification", message=str(exc), spec=spec,
             candidates=[{"id": i, "name": n} for i, n in exc.candidates],
         )
-    return AskResponse(question=question, status="answered", message=answer.text,
+    headline = best_game_text(question, spec if answer.fallback != "previous_season" else
+                              spec.model_copy(update={"season": answer.previous}), answer.result)
+    return AskResponse(question=question, status="answered", headline=headline,
+                       message=f"{headline}\n{answer.text}" if headline else answer.text,
                        spec=spec, result=answer.result, **_fallback_fields(answer))
 
 

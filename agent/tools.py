@@ -30,6 +30,7 @@ from api.models import AgentQuerySpec, LineupSpec, MatchupSpec, PlayerProfileSpe
 from api.service import (
     answer_ranking_for_question,
     answer_spec_for_question,
+    highs_text,
     lineups_spec,
     is_nba_name,
     matchup_spec,
@@ -38,6 +39,7 @@ from api.service import (
     player_rankings_text,
     rankings_spec,
     team_rankings_text,
+    with_best_first,
 )
 from database.aliases import normalize_name, resolve_player, resolve_team
 from database.db import NBA, get_connection, has_nba, league_file
@@ -58,6 +60,13 @@ class TeamRankingsArgs(RankingSpec):
 class PlayerRankingsArgs(PlayerRankingSpec):
     # A shorter default than the endpoint's 50: every row costs the LLM tokens.
     limit: Optional[int] = Field(10, ge=1, le=50, description="Players listed; ranks are still out of everyone.")
+
+
+class BestGamesArgs(BaseModel):
+    stat: Literal["points", "total_rebounds", "assists", "steals", "blocks", "fg3_made", "ft_made", "turnovers", "pir"]
+    competition: Competition = "euroleague"
+    season: str = Field(pattern=r"^\d{4}-\d{2}$", description="e.g. '2026-27'.")
+    limit: int = Field(5, ge=1, le=10)
 
 
 class ResolveNameArgs(BaseModel):
@@ -168,6 +177,8 @@ def query_stats(spec: AgentQuerySpec, season_named=True) -> ToolOutput:
                          "filters (the same stats in both calls).")
     answer = answer_spec_for_question(spec, season_named)
     out = _output("query", answer)
+    if not answer.result.comparison and len(answer.result.games) > 1:
+        out.text += f"\n  {highs_text(answer.result)}"
     if spec.team and "turnovers" in spec.stats:  # the LLM has given these as forced turnovers
         out.text += (f"\n  note: turnovers are {spec.team}'s OWN, not the ones it forced (for those: team_rankings "
                      "with forced_turnovers).")
@@ -186,7 +197,8 @@ def _ranked(kind, spec, season_named, focus_team=None):
 
 
 def team_rankings(args: TeamRankingsArgs, season_named=True) -> ToolOutput:
-    return _ranked("team_rankings", RankingSpec(**args.model_dump(exclude={"team"})), season_named, args.team)
+    spec = RankingSpec(**args.model_dump(exclude={"team"}, exclude_unset=True))
+    return _ranked("team_rankings", with_best_first("team_rankings", spec), season_named, args.team)
 
 
 def matchup(spec: MatchupSpec, season_named=True) -> ToolOutput:
@@ -195,6 +207,19 @@ def matchup(spec: MatchupSpec, season_named=True) -> ToolOutput:
 
 def player_rankings(args: PlayerRankingsArgs, season_named=True) -> ToolOutput:
     return _ranked("player_rankings", args, season_named)
+
+
+def best_games(args: BestGamesArgs, season_named=True) -> str:
+    """The league's best single games of a season in one stat, playoffs included."""
+    from analysis.performances import best_games as find
+
+    stat = "efficiency" if args.competition == NBA and args.stat == "pir" else args.stat
+    season, lines = find(args.competition, stat, args.season, args.limit)
+    if not lines:
+        return f"No {LEAGUE_NAMES[args.competition]} games in {args.season}."
+    return "\n".join([f"Best single games by {stat}, {LEAGUE_NAMES[args.competition]} {season} (every phase):"] + [
+        f"  {i}. {l.player} ({l.team}) {l.stats[stat]:g} on {l.start_time[:10]} {'vs' if l.home else 'at'} {l.opponent}, "
+        f"{l.stats['minutes'] or 0:.0f} min" for i, l in enumerate(lines, 1)])
 
 
 def player_profile(spec: PlayerProfileSpec, season_named=True) -> ToolOutput:
@@ -320,6 +345,9 @@ TOOLS = {tool.name: tool for tool in (
          "instead, with the same stats in both calls."),
     Tool("player_rankings", PlayerRankingsArgs, player_rankings,
          "List the league's (or one team's) players by a stat: leaders, top N."),
+    Tool("best_games", BestGamesArgs, best_games,
+         "The league's best SINGLE games of a season in one stat ('who scored the most points in a game'). For one "
+         "player's or team's best game use query_stats: its text gives the highest single game."),
     Tool("player_profile", PlayerProfileSpec, player_profile,
          "One player's value and league rank in every player stat."),
     Tool("lineup_rankings", LineupSpec, lineup_rankings,

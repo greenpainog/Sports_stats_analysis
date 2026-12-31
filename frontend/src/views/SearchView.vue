@@ -57,7 +57,7 @@ const box = computed(() => {
   if (a.season_fallback === 'previous_season') notes.unshift(`No games this season, so these are from ${a.fallback_season}.`)
   if (a.season_fallback === 'with_previous_season') notes.unshift(`Small sample this season: ${a.fallback_season} is shown below too.`)
   if (result.value) {
-    const text = result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec, a.question)
+    const text = a.headline ?? (result.value.comparison ? firstLine(result.value.answer) : headline(result.value, a.spec, a.question))
     return { text, notes: notes.map(plainNote) }
   }
   // The ranking's own answer, not the message: with last season added, the message opens with that note.
