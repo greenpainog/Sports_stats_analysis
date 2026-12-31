@@ -1611,5 +1611,97 @@ class GamePlayerPicksResponse(BaseModel):
         "Who said who's missing: the latest injury report's out, or the `out` list sent with the request."))
 
 
+class RoundInfo(BaseModel):
+    key: str = Field(examples=["regular_season-20"], description="What `round` takes. For the NBA, the American date.")
+    title: str = Field(examples=["Round 20"])
+    start: str
+    end: str
+    games: int
+    played: int
+
+
+class RoundGameResponse(BaseModel):
+    game: ScheduleGame
+    projected_home: Optional[float] = Field(description="Projected points; null without earlier games to go on.")
+    projected_away: Optional[float]
+    home_wins: Optional[float] = Field(description="The home team's chance, 0-1.")
+    stats: dict[str, tuple[float, float]] = Field(description="stat -> projected (home, away).")
+    missing: list[str] = Field(description="Regulars counted as out (coming games only).")
+
+
+class RoundPickResponse(BaseModel):
+    source_game_id: str
+    stat: str
+    kind: Literal["win", "most", "over", "under"]
+    who: Literal["total", "home", "away"]
+    line: Optional[float] = Field(description="The model's own line, not a bookmaker's; null for win and most.")
+    text: str = Field(examples=["Both teams under 20.5 3-pointers made"])
+    probability: float
+    mean: float = Field(description="The projected number; for win and most, by how many more.")
+    usual: Optional[float] = Field(description="The league's average of the same number (overs and unders).")
+    result: Optional[bool] = Field(description="Did it come in? Null before the game is played.")
+    actual: Optional[str] = Field(description="What happened: '38-31' (home-away), or the number.")
+
+
+class RoundRecord(BaseModel):
+    rounds: int
+    picks: int
+    won: int
+    expected: Optional[float] = Field(description="The chance the model gave them, on average.")
+
+
+class StatChoice(BaseModel):
+    key: str
+    name: str
+
+
+class RoundProjectionsResponse(BaseModel):
+    competition: str
+    season: str
+    rounds: list[RoundInfo]
+    round: RoundInfo
+    stat: Optional[str]
+    stats: list[StatChoice] = Field(description="What `stat` takes.")
+    games: list[RoundGameResponse]
+    matchups: list[RoundPickResponse] = Field(description="Who wins and who gets more of a stat, the surest first.")
+    over_unders: list[RoundPickResponse] = Field(description=(
+        "The boldest line with a chance of 75%, ordered by how far the projection is from the league's average."))
+    record: dict[str, RoundRecord] = Field(description="How each list's picks did in the season's played rounds.")
+    method: list[str]
+
+
+class RoundPlayerPickResponse(BaseModel):
+    source_game_id: str
+    player: Named
+    market: str
+    side: Literal["over", "under"]
+    line: float = Field(description="The bookmaker's line.")
+    text: str
+    bookmaker: str
+    price: float
+    probability: float
+    book_probability: float
+    mean: float
+    result: Optional[Literal["won", "lost", "void"]] = Field(description="void: he didn't play. Null: not known yet.")
+    actual: Optional[float]
+
+
+class PlayerPicksRecord(BaseModel):
+    picks: int
+    won: int
+    void: int
+    expected: Optional[float]
+    book_expected: Optional[float] = Field(description="The bookmakers' own chance, their margin taken out.")
+    returned: float = Field(description="What 1 on each scored pick would have paid back in all.")
+
+
+class RoundPlayerPicksResponse(BaseModel):
+    available: bool = Field(description="False on the public site and for leagues without bookmakers' player lines.")
+    picks: list[RoundPlayerPickResponse] = []
+    priced: int = Field(0, description="The round's games with bookmakers' lines.")
+    left_out: int = Field(0, description="Players without a pick: the model is too far from a bookmaker.")
+    record: Optional[PlayerPicksRecord] = None
+
+
 class ClearInjuriesResponse(BaseModel):
     removed: int

@@ -773,10 +773,11 @@ def models_before(before=None, settings_by_competition=None, games_by_competitio
 # A replay of every game takes seconds, too slow for each page view on the public site. The replays
 # are kept until the database file changes, and every upcoming game shares one: the key is the last
 # played game before tip-off, not the tip-off itself.
-# Six results: every league's games, the players' lines, and the team and player replays of two dates
-# (with fewer, one page's results would push each other out and be made again on every view).
-_cache = Cache(6)
-_nba_cache = Cache(6)  # the NBA's own, so the two groups never push each other's out
+# Ten results: every league's games, the players' lines, the team and player replays of two dates, and the
+# Projections tab's replay with its record per league (analysis/round_projections). With fewer, one page's
+# results would push each other out and be made again on every view.
+_cache = Cache(10)
+_nba_cache = Cache(10)  # the NBA's own, so the two groups never push each other's out
 
 
 def cache_for(competition=None):
